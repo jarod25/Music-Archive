@@ -1,0 +1,7 @@
+services:
+  music-archive:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./data:/data
