@@ -1,0 +1,312 @@
+"""Local, single-user music analytics server."""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import os
+import sqlite3
+import zipfile
+from collections import Counter
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
+
+ROOT = Path(__file__).parent
+DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
+MAX_BYTES = 150 * 1024 * 1024
+app = FastAPI(title="Music Archive", version="0.2.1")
+
+@app.middleware("http")
+async def reject_cross_site(request: Request, call_next):
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
+        return JSONResponse({"detail": "Cross-site writes are not allowed"}, status_code=403)
+    return await call_next(request)
+
+@contextmanager
+def connect():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(DB, timeout=30)
+    c.row_factory = sqlite3.Row
+    try:
+        c.executescript("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS entries(playlist_id INTEGER NOT NULL, position INTEGER NOT NULL, uri TEXT, title TEXT NOT NULL, artist TEXT, album TEXT, duration INTEGER, added TEXT, release_date TEXT, PRIMARY KEY(playlist_id,position));
+        CREATE TABLE IF NOT EXISTS plays(id TEXT PRIMARY KEY, ts TEXT NOT NULL, uri TEXT, title TEXT NOT NULL, artist TEXT, album TEXT, ms INTEGER NOT NULL, skipped INTEGER, shuffle INTEGER, country TEXT);
+        CREATE INDEX IF NOT EXISTS plays_ts ON plays(ts);
+        CREATE INDEX IF NOT EXISTS plays_uri ON plays(uri);
+        CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
+        """)
+        with c:
+            yield c
+    finally:
+        c.close()
+
+@app.get("/")
+def home():
+    return FileResponse(ROOT / "static/index.html")
+
+app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")
+
+def timestamp(value):
+    if not value:
+        return None
+    try:
+        d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return d.replace(tzinfo=d.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
+    except (ValueError, OverflowError):
+        return None
+
+def num(value):
+    try:
+        return max(0, min(int(value), 2**53 - 1))
+    except (ValueError, TypeError, OverflowError):
+        return 0
+
+def added_timestamp(value):
+    ts = timestamp(value)
+    return ts if ts and ts[:4] != "1970" else None
+
+def import_saved_albums(c, raw):
+    rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    def pick(r, *keys):
+        return next((r.get(k) for k in keys if r.get(k)), None)
+    if not rows.fieldnames or not any(k in rows.fieldnames for k in ("Album URI", "URI de l’album", "URI de l'album")):
+        raise ValueError("Unrecognized album CSV")
+    vals = []
+    for r in rows:
+        uri = pick(r, "Album URI", "URI de l’album", "URI de l'album")
+        if uri:
+            vals.append((uri, pick(r, "Album Name", "Nom de l'album"), pick(r, "Album Artist Name(s)", "Nom(s) de l'artiste de l'album"), added_timestamp(pick(r, "Added At", "Ajouté le"))))
+    c.execute("DELETE FROM saved_albums")
+    c.executemany("INSERT OR REPLACE INTO saved_albums VALUES (?,?,?,?)", vals)
+    return len(vals)
+
+def import_csv(c, name, raw):
+    rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    aliases = {
+        "uri": ("Track URI", "URI du titre"),
+        "title": ("Track Name", "Nom du titre"),
+        "artist": ("Artist Name(s)", "Nom(s) de l'artiste"),
+        "album": ("Album Name", "Nom de l'album"),
+        "duration": ("Track Duration (ms)", "Duration (ms)", "Durée du titre (ms)"),
+        "added": ("Added At", "Ajouté le"),
+        "release_date": ("Album Release Date", "Date de sortie de l'album"),
+    }
+    def get(r, k):
+        return next((r.get(a) for a in aliases[k] if r.get(a)), None)
+    if not rows.fieldnames or not any(a in rows.fieldnames for a in aliases["title"]):
+        raise ValueError("Unrecognized Exportify CSV")
+    vals = []
+    for r in rows:
+        if not (get(r, "title") or get(r, "uri")):
+            continue
+        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date")))
+    name = name[:250]
+    c.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (name,))
+    pid = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()[0]
+    c.execute("DELETE FROM entries WHERE playlist_id=?", (pid,))
+    c.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
+    return len(vals)
+
+def import_json(c, raw):
+    data = json.loads(raw)
+    if not isinstance(data, list):
+        raise ValueError("Expected an Extended Streaming History JSON array")
+    if data and not any(isinstance(r, dict) and "ts" in r and "ms_played" in r for r in data):
+        raise ValueError("Unrecognized Extended Streaming History format")
+    vals = []
+    excluded = 0
+    for r in data:
+        if not isinstance(r, dict):
+            excluded += 1
+            continue
+        ts = timestamp(r.get("ts"))
+        title = r.get("master_metadata_track_name")
+        uri = r.get("spotify_track_uri")
+        artist = r.get("master_metadata_album_artist_name")
+        album = r.get("master_metadata_album_album_name")
+        if not ts or not isinstance(title, str) or not title:
+            excluded += 1
+            continue
+        uri, artist, album = (x if isinstance(x, str) else None for x in (uri, artist, album))
+        ms = num(r.get("ms_played"))
+        sk, sh, country = r.get("skipped"), r.get("shuffle"), r.get("conn_country")
+        sk = sk if isinstance(sk, bool) else None
+        sh = sh if isinstance(sh, bool) else None
+        country = country if isinstance(country, str) else None
+        key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, r.get("platform"), r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
+        vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country))
+    before = c.total_changes
+    c.executemany("INSERT OR IGNORE INTO plays VALUES (?,?,?,?,?,?,?,?,?,?)", vals)
+    return c.total_changes - before, excluded
+
+def import_archive(raw, filename):
+    result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, warnings=[])
+    def process(c, path, blob):
+        name, ext = Path(path).stem, Path(path).suffix.lower()
+        c.execute("SAVEPOINT file_import")
+        try:
+            if ext == ".csv":
+                if name.casefold() == "saved_albums":
+                    result["saved_albums"] += import_saved_albums(c, blob)
+                else:
+                    result["entries"] += import_csv(c, name, blob)
+                    if name.casefold() != "liked":
+                        result["playlists"] += 1
+            elif ext == ".json":
+                n, e = import_json(c, blob)
+                result["plays"] += n
+                result["excluded"] += e
+            else:
+                raise ValueError("Unsupported format")
+            c.execute("RELEASE file_import")
+            return True
+        except (ValueError, UnicodeError, TypeError, csv.Error, sqlite3.DataError, sqlite3.ProgrammingError) as e:
+            c.execute("ROLLBACK TO file_import")
+            c.execute("RELEASE file_import")
+            result["warnings"].append(f"{name}: {e}")
+            return False
+    with connect() as c:
+        c.execute("BEGIN")
+        accepted = 0
+        if filename.lower().endswith(".zip"):
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                items = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in (".csv", ".json") and "__MACOSX" not in i.filename]
+                if len(items) > 1000 or sum(i.file_size for i in items) > MAX_BYTES * 4:
+                    raise ValueError("Archive exceeds extraction limits")
+                for i in items:
+                    accepted += process(c, i.filename, z.read(i))
+        else:
+            accepted += process(c, filename, raw)
+        if not accepted:
+            raise ValueError("; ".join(result["warnings"]) or "No supported files")
+    return result
+
+@app.post("/api/import")
+async def upload(request: Request, filename: str = "export.json"):
+    raw = bytearray()
+    async for chunk in request.stream():
+        raw.extend(chunk)
+        if len(raw) > MAX_BYTES:
+            raise HTTPException(413, "File exceeds 150 MiB")
+    try:
+        return await run_in_threadpool(import_archive, bytes(raw), filename)
+    except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
+        raise HTTPException(400, str(e)) from e
+
+@app.post("/api/wrapped")
+def save_wrapped(values: dict[str, int]):
+    if any(not y.isascii() or not y.isdigit() or len(y) != 4 or not 1 <= int(y) <= 9999 or not 0 <= v <= 600000 for y, v in values.items()):
+        raise HTTPException(400, "Invalid year or minutes")
+    with connect() as c:
+        c.executemany("INSERT OR REPLACE INTO wrapped VALUES (?,?)", [(int(y), v) for y, v in values.items()])
+    return {"ok": True}
+
+@app.get("/api/playlists")
+def playlists():
+    with connect() as c:
+        rows = [dict(r) for r in c.execute("SELECT p.id,p.name,count(e.position) tracks,coalesce(sum(e.duration),0) duration,min(e.added) first_added FROM playlists p LEFT JOIN entries e ON e.playlist_id=p.id GROUP BY p.id ORDER BY tracks DESC,p.name")]
+        members = {r["id"]: set() for r in rows}
+        for r in c.execute("SELECT playlist_id,uri,title,artist FROM entries"):
+            members[r["playlist_id"]].add(r["uri"] or json.dumps([r["title"], r["artist"]], ensure_ascii=False))
+        groups = {}
+        for pid, items in members.items():
+            if items:
+                groups.setdefault(frozenset(items), []).append(pid)
+        names = {r["id"]: r["name"] for r in rows}
+        for r in rows:
+            r["kind"] = "liked" if r["name"].casefold() == "liked" else "playlist"
+            r["same_content"] = [names[i] for i in groups.get(frozenset(members[r["id"]]), []) if i != r["id"]]
+        return rows
+
+@app.get("/api/playlists/{pid}")
+def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
+    limit, offset = max(1, min(500, limit)), max(0, offset)
+    with connect() as c:
+        p = c.execute("SELECT * FROM playlists WHERE id=?", (pid,)).fetchone()
+        if not p:
+            raise HTTPException(404, "Playlist not found")
+        args = (pid, f"%{q}%", f"%{q}%")
+        clause = "playlist_id=? AND (title LIKE ? OR artist LIKE ?)"
+        tracks = [dict(r) for r in c.execute(f"SELECT * FROM entries WHERE {clause} ORDER BY position LIMIT ? OFFSET ?", (*args, limit, offset))]
+        total = c.execute(f"SELECT count(*) FROM entries WHERE {clause}", args).fetchone()[0]
+        growth = [dict(r) for r in c.execute("SELECT substr(added,1,7) month,count(*) count FROM entries WHERE playlist_id=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY month ORDER BY month", (pid,))]
+        return dict(playlist=dict(p), tracks=tracks, total=total, growth=growth)
+
+@app.get("/api/stats")
+def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = ""):
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(400, "Invalid timezone")
+    if year != "all" and (not year.isascii() or not year.isdigit() or len(year) > 4 or not 1 <= int(year) <= 9999):
+        raise HTTPException(400, "Invalid year")
+    try:
+        cutoff = date.fromisoformat(until) if until else None
+    except ValueError:
+        raise HTTPException(400, "Invalid cutoff")
+    if metric not in ("ms", "plays"):
+        raise HTTPException(400, "Invalid metric")
+    with connect() as c:
+        wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
+        artists, tracks, albums = {}, {}, {}
+        days, months, years, weeks, countries = (Counter() for _ in range(5))
+        all_years = set()
+        total = events = skips = skip_known = positive = 0
+        heat = [[0] * 24 for _ in range(7)]
+        def add(d, key, name, ms, artist=None):
+            x = d.setdefault(key, dict(name=name, artist=artist, ms=0, plays=0))
+            x["ms"] += ms
+            x["plays"] += 1
+        for r in c.execute("SELECT * FROM plays ORDER BY ts"):
+            dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
+            y = str(dt.year)
+            all_years.add(y)
+            if cutoff and dt.date() > cutoff:
+                continue
+            if year != "all" and int(year) != dt.year:
+                continue
+            ms = r["ms"]
+            total += ms
+            events += 1
+            if r["skipped"] is not None:
+                skip_known += 1
+                skips += r["skipped"]
+            if ms <= 0:
+                continue
+            positive += 1
+            artist, title, album = r["artist"] or "Unknown artist", r["title"], r["album"] or "Unknown album"
+            add(artists, artist, artist, ms)
+            add(tracks, r["uri"] or (artist, title), title, ms, artist)
+            add(albums, (artist, album), album, ms, artist)
+            day = dt.date().isoformat()
+            days[day] += ms
+            months[day[:7]] += ms
+            years[y] += ms
+            wk = dt.isocalendar()
+            weeks[f"{wk.year}-W{wk.week:02}"] += ms
+            heat[dt.weekday()][dt.hour] += ms
+            countries[r["country"] or "??"] += ms
+        def top(d):
+            return sorted(d.values(), key=lambda x: (-x[metric], x["name"]))[:100]
+        def series(d):
+            return [dict(label=k, ms=v) for k, v in sorted(d.items())]
+        def record(d):
+            return dict(label=max(d, key=d.get), ms=max(d.values())) if d else None
+        pcount = c.execute("SELECT count(*) FROM playlists WHERE lower(name)!='liked'").fetchone()[0]
+        ecount = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE uri LIKE 'spotify:track:%'").fetchone()[0]
+        local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE uri LIKE 'spotify:local:%'").fetchone()[0]
+        saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
+        bounds = c.execute("SELECT min(ts),max(ts) FROM plays").fetchone()
+        memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
+        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=bounds[0], history_end=bounds[1], until=until, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)

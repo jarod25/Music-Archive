@@ -1,0 +1,72 @@
+import io
+import json
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+from app import main
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB", tmp_path / "test.sqlite3")
+    with TestClient(main.app) as c:
+        yield c
+
+def event(ts, ms, title="Song", **kwargs):
+    return dict(ts=ts, ms_played=ms, master_metadata_track_name=title,
+                master_metadata_album_artist_name="Example Artist", **kwargs)
+
+def upload(client, name, raw):
+    return client.post("/api/import", params={"filename": name}, content=raw)
+
+def test_history_dedup_and_timezone(client):
+    events = [event("2013-12-31T23:00:00Z",120000,"Other",skipped=True),
+              event("2014-01-01T00:00:00Z",60000,skipped=False,ip_addr="sensitive-test-value"),
+              event("2014-01-01T00:01:00Z",0),
+              dict(ts="2014-01-01T00:00:00Z",ms_played=30000,episode_name="Podcast")]
+    raw = json.dumps(events)
+    assert upload(client,"history.json",raw).json()["plays"] == 3
+    assert upload(client,"history.json",raw).json()["plays"] == 0
+    d = client.get("/api/stats?year=2014&tz=Asia/Tokyo").json()
+    assert d["total_ms"] == 180000 and d["positive_events"] == 2
+    assert d["records"]["day"]["ms"] == 180000 and d["skip_rate"] == .5
+    assert client.get("/api/stats?year=2014").json()["total_ms"] == 60000
+    assert "sensitive-test-value" not in main.DB.read_bytes().decode(errors="ignore")
+    assert client.get("/api/stats?tz=Invalid/Zone").status_code == 400
+
+def test_playlist_snapshot_duplicates_and_special_collections(client):
+    raw = "Track URI,Track Name,Artist Name(s),Track Duration (ms),Added At\nspotify:track:1,<script>,Test,120000,1970-01-01T00:00:00Z\nspotify:local:a:b:c:30,Local,Test,30000,2036-01-01T00:00:00Z\n"
+    album = "Album URI,Album Name,Added At\nspotify:album:1,Example,2036-01-01T00:00:00Z\n"
+    z = io.BytesIO()
+    with zipfile.ZipFile(z,"w") as f:
+        for n in ["one.csv","two.csv","liked.csv"]:
+            f.writestr(n,raw)
+        f.writestr("saved_albums.csv",album)
+    r = upload(client,"all.zip",z.getvalue()).json()
+    assert r["playlists"] == 2 and r["saved_albums"] == 1 and not r["warnings"]
+    d = client.get("/api/stats").json()
+    assert d["library_tracks"] == 1 and d["local_tracks"] == 1 and d["library_entries"] == 6
+    p = client.get("/api/playlists").json()[0]
+    assert len(p["same_content"]) == 2
+    detail = client.get(f"/api/playlists/{p['id']}").json()
+    assert detail["tracks"][0]["added"] is None
+    assert detail["growth"] == [{"month":"2036-01","count":1}]
+    assert upload(client,"all.zip",z.getvalue()).json()["entries"] == 6
+    assert len(client.get("/api/playlists").json()) == 3
+
+def test_wrapped_is_separate_and_cutoff_inclusive(client):
+    assert client.post("/api/wrapped",json={"2036":12345}).status_code == 200
+    d = client.get("/api/stats").json()
+    assert d["total_ms"] == 0 and d["wrapped"] == [{"year":2036,"minutes":12345}]
+    upload(client,"history.json",json.dumps([event("2036-01-01T16:00:00Z",60000)]))
+    assert client.get("/api/stats?until=2036-01-01&tz=Asia/Tokyo").json()["total_ms"] == 0
+    assert client.get("/api/stats?until=2036-01-01&tz=UTC").json()["total_ms"] == 60000
+
+def test_invalid_inputs_and_static_assets(client):
+    assert upload(client,"bad.json","{}").status_code == 400
+    assert upload(client,"bad.zip","not a zip").status_code == 400
+    assert upload(client,"bad.csv","wrong,header\n1,2\n").status_code == 400
+    assert client.get("/").status_code == 200
+    assert client.get("/assets/app.js").status_code == 200
+    assert client.get("/api/playlists/999").status_code == 404
+    assert client.post("/api/wrapped",json={"2036":10},headers={"sec-fetch-site":"cross-site"}).status_code == 403
