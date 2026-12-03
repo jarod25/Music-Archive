@@ -1,0 +1,24 @@
+"""Build a public static edition without embedding any personal data."""
+from pathlib import Path
+import shutil
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "app/static"
+DIST = ROOT / "dist"
+
+def build():
+    if DIST.exists():
+        shutil.rmtree(DIST)
+    assets = DIST / "assets"
+    assets.mkdir(parents=True)
+    for name in ("app.js", "style.css", "local-api.js", "local-core.js", "local-zip.js"):
+        shutil.copyfile(SRC / name, assets / name)
+    html = (SRC / "index.html").read_text(encoding="utf-8")
+    html = html.replace('<html lang="en">', '<html lang="en" data-mode="local">')
+    html = html.replace("Single-user preview", "Browser-local workspace")
+    html = html.replace("Keep this preview private", "Your data stays in this browser")
+    (DIST / "index.html").write_text(html, encoding="utf-8")
+    print(f"Built static site at {DIST}")
+
+if __name__ == "__main__":
+    build()
