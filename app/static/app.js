@@ -1,9 +1,12 @@
+import {localApi, clearLocalData} from "./local-api.js";
+const localMode = document.documentElement.dataset.mode === "local";
 const $ = s => document.querySelector(s);
 const root = $("#content");
 const fmt = n => Number(n || 0).toLocaleString();
 const hours = ms => (ms / 3600000).toLocaleString(undefined, {maximumFractionDigits: 1}) + " h";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const api = async (path, options) => {
+    if (localMode) return localApi(path, options);
     const response = await fetch("api/" + path, options);
     const data = await response.json();
     if (!response.ok) throw Error(typeof data.detail === "string" ? data.detail : "Request failed");
@@ -93,7 +96,8 @@ async function detail(ticket) {
 function imports() {
     root.innerHTML=panel("Import archives","Exportify CSV / ZIP or Spotify Extended Streaming History JSON / ZIP",'<form id="upload" class="upload"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><p>Identical listening events are deduplicated. Playlists with the same filename replace their previous snapshot. IP addresses and account identifiers are not stored.</p><button>Import selected files</button></form><p><a class="accent" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">Exportify</a> · <a class="accent" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">Spotify privacy settings</a></p>')+
     panel("Wrapped archive","Optional official minutes",'<form id="wrapped" class="toolbar"><input name="year" type="number" min="1000" max="9999" placeholder="Year" required><input name="minutes" type="number" min="0" max="600000" placeholder="Minutes" required><button>Save</button></form>'+bars(wrappedSeries()))+
-    panel("Privacy","Development preview, single user only","<p>Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.</p>");
+    panel("Privacy",localMode?"Browser-local workspace":"Development preview, single user only",localMode?'<p>Imports stay in IndexedDB on this device and browser profile. Clearing site data removes your archive. Keep your original exports. Use a dedicated website origin.</p><button class="secondary" id="clear-local">Delete local data</button>':"<p>Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.</p>");
+    if(localMode)$("#clear-local").onclick=async()=>{if(!confirm("Delete every imported playlist, listening event and Wrapped total from this browser?"))return;try{await clearLocalData();await refresh();$("#status").textContent="Local data deleted.";}catch(err){$("#status").textContent=err.message;}};
     $("#upload").onsubmit=async e=>{
         e.preventDefault();const btn=e.target.querySelector("button"),files=Array.from($("#files").files),messages=[];btn.disabled=true;
         try{

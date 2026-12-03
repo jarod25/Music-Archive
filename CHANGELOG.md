@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — browser-local edition
+
+- Static site build with no server-side import or shared data store.
+- IndexedDB persistence, event fingerprinting, playlist snapshots and local deletion.
+- ZIP extraction with size and checksum validation; CSV and JSON parsers.
+- Reused dashboard and filters; lightweight JavaScript tests and browser smoke test.
+- Main CI produces a static deployment artifact; live deployment remains manual.
+
 ## 0.2.1 — repository bootstrap
 
 - Public-source adaptation of the 0.2 prototype, with no personal data.

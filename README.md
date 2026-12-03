@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: early single-user development preview (v0.2.1).** A public, browser-local edition is planned. Do not expose this version with real data on the public internet.
+**Status: v0.3 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
 
 ## Features
 
@@ -20,7 +20,16 @@ Explore your own music history, from your first stream to your latest playlist. 
 
 ## Quick start
 
-### Docker (recommended)
+### Browser-local edition (recommended for public hosting)
+
+Requires Python 3.10+ to build; no Python server or account is needed on the deployed website. Use a recent browser with IndexedDB and Web Crypto. For ZIP imports, raw DEFLATE support is required; otherwise extract ZIPs first.
+
+    python scripts/build_static.py
+    python -m http.server 8080 --bind 127.0.0.1 --directory dist
+
+Open http://127.0.0.1:8080. The build writes a static `dist/` directory that can be served under a dedicated HTTPS origin or a subpath. No Spotify credentials, backend or external runtime libraries are needed. Data stays in browser storage, not in the hosting server. Use the Import data page to erase the local archive. Keep original exports for backups and cross-device use; browser storage can be cleared or evicted.
+
+### Docker (single-user local server)
 
 Requires Docker with the Compose plugin.
 
@@ -83,20 +92,31 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 ## Privacy and deployment
 
-This version is a local **single-user** server. Docker binds to loopback by default. The browser sends imports to the local server and the normalized data stays in SQLite. IP addresses, account identifiers and user agents are not persisted; country and listening timestamps are retained. There is no telemetry or external runtime API dependency. Do not commit exports, databases or credentials. Back up the data directory locally.
+The **browser-local edition** parses files in JavaScript and stores normalized data in IndexedDB. No imported contents are transmitted to the host. Storage is per browser profile and origin, not an authenticated account; other scripts on that origin may access the same storage. Prefer a dedicated subdomain, use HTTPS, and avoid third-party scripts or analytics. The browser edition is intended for static hosting. It supports UTF-8 ZIP filenames, stored and DEFLATE entries, but not encrypted, multi-disk or ZIP64 archives. Large imports or histories can be memory-intensive; use individual files if needed. The browser edition processes archive members individually, so a partly successful ZIP is possible.
 
-There is **no authentication or multi-user isolation yet**. Do not expose the server publicly or reverse-proxy it without independently protecting every route. A public browser-local edition is a separate roadmap milestone. Use only synthetic data for demonstrations of this preview.
+The **Python edition** is a local single-user server. Docker binds to loopback by default. The browser sends imports to the local server and the normalized data stays in SQLite. IP addresses, account identifiers and user agents are not persisted; country and listening timestamps are retained. There is no telemetry or external runtime API dependency. Do not commit exports, databases or credentials. Back up the data directory locally.
+
+There is **no authentication or multi-user isolation yet**. Do not expose the server publicly or reverse-proxy it without independently protecting every route. For public deployment, use the browser-local static edition instead. Use only synthetic data for demonstrations of the Python preview.
 
 ## Development
 
     python -m pip install -r requirements-dev.txt
     python -m pytest -q
     node --check app/static/app.js
+    node --test tests/local.test.mjs
+    python scripts/build_static.py
 
-The small test suite covers imports, deduplication, date filters, duplicate playlists, privacy-sensitive field exclusion and invalid files. CI runs on pushes to main and pull requests; no additional notification integration is configured. It does not deploy the app.
+Optional browser smoke test (requires Playwright and Chrome/Chromium):
+
+    python -m pip install playwright==1.57.0
+    python -m playwright install chromium
+    python tests/browser_smoke.py
+
+The small test suite covers imports, deduplication, date filters, duplicate playlists, privacy-sensitive field exclusion and invalid files. CI runs on pushes to main and pull requests; it also builds and smoke-tests the static edition, and publishes the static site as a downloadable artifact on main. No additional notification integration is configured. Deployment itself is manual.
 
     app/main.py           FastAPI routes and import/statistics functions
-    app/static/           Native HTML, CSS and JavaScript UI
+    app/static/           Shared UI, local parsers and IndexedDB adapter
+    scripts/build_static.py  Static site builder
     tests/                Small synthetic integration test suite
     .github/workflows/    Continuous integration
     compose.yaml          Local Docker setup
@@ -107,7 +127,7 @@ The small test suite covers imports, deduplication, date filters, duplicate play
 - [x] Core charts, rankings, records and playlist exploration.
 - [ ] Validate compatibility with real extended-history exports and more schema variants.
 - [ ] Cross-reference track membership and listening time; add sessions and streaks.
-- [ ] Public browser-local storage/imports and optional self-hosted mode.
+- [x] Browser-local storage/imports and optional self-hosted mode.
 - [ ] Improved visual design, language support and accessible mobile layout.
 - [ ] Public deployment and stable v1.0.
 
