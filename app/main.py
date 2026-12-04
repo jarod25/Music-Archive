@@ -30,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.8", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.9", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -110,7 +110,7 @@ def home():
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")
 
 def timestamp(value):
-    if not value:
+    if not isinstance(value, str) or not re.match(r"^\d{4}-\d{2}-\d{2}", value):
         return None
     try:
         d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -118,9 +118,17 @@ def timestamp(value):
     except (ValueError, OverflowError):
         return None
 
+def public_timestamp(value):
+    return datetime.fromisoformat(value).isoformat(timespec="milliseconds").replace("+00:00", "Z") if value else None
+
+def utf16(value):
+    return value.encode("utf-16-be", errors="surrogatepass")
+
 def num(value):
     try:
-        return max(0, min(int(value), 2**53 - 1))
+        if not isinstance(value, (str, int, float)):
+            return 0
+        return max(0, min(int(float(value)), 2**53 - 1))
     except (ValueError, TypeError, OverflowError):
         return 0
 
@@ -141,7 +149,7 @@ def import_saved_albums(c, raw):
             vals.append((uri, pick(r, "Album Name", "Nom de l'album"), pick(r, "Album Artist Name(s)", "Nom(s) de l'artiste de l'album"), added_timestamp(pick(r, "Added At", "Ajouté le"))))
     c.execute("DELETE FROM saved_albums")
     c.executemany("INSERT OR REPLACE INTO saved_albums VALUES (?,?,?,?)", vals)
-    return len(vals)
+    return len({v[0] for v in vals})
 
 def safe_artwork(value):
     return value if value and re.fullmatch(r"https://i\.scdn\.co/image/[a-zA-Z0-9]+", value) else None
@@ -197,12 +205,12 @@ def import_json(c, raw):
         if not ts or not isinstance(title, str) or not title:
             excluded += 1
             continue
-        uri, artist, album = (x if isinstance(x, str) else None for x in (uri, artist, album))
+        uri, artist, album = (x if isinstance(x, str) and x else None for x in (uri, artist, album))
         ms = num(r.get("ms_played"))
         sk, sh, country = r.get("skipped"), r.get("shuffle"), r.get("conn_country")
         sk = sk if isinstance(sk, bool) else None
         sh = sh if isinstance(sh, bool) else None
-        country = country if isinstance(country, str) else None
+        country = country if isinstance(country, str) and country else None
         key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, r.get("platform"), r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
         vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country))
     before = c.total_changes
@@ -294,8 +302,11 @@ def _analytics_source(history: bool = False):
         collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists")}
         for r in c.execute("SELECT * FROM entries ORDER BY playlist_id,position"):
             row = dict(r)
+            row["added"] = public_timestamp(row["added"])
             collections[row.pop("playlist_id")]["tracks"].append(row)
         events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms FROM plays ORDER BY ts")] if history else []
+        for e in events:
+            e["ts"] = public_timestamp(e["ts"])
         return {"playlists": list(collections.values()), "events": events}
 
 @app.get("/api/analytics-source")
@@ -323,9 +334,11 @@ def _calculate_analysis(params):
     return json.loads(result.stdout)
 
 @app.get("/api/analysis")
-def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int = 25, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
+def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
     if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades") or len(q)>500 or len(entity)>2000 or len(tz)>100:
         raise HTTPException(400, "Invalid analysis request")
+    type = type or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
+    limit = limit if limit is not None else (5 if kind == "recap" else 25)
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
@@ -364,6 +377,7 @@ def playlists():
                 groups.setdefault(frozenset(items), []).append(pid)
         names = {r["id"]: r["name"] for r in rows}
         for r in rows:
+            r["first_added"] = public_timestamp(r["first_added"])
             r["kind"] = "liked" if r["name"].casefold() == "liked" else "playlist"
             r["same_content"] = [names[i] for i in groups.get(frozenset(members[r["id"]]), []) if i != r["id"]]
         return rows
@@ -375,9 +389,12 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
         p = c.execute("SELECT * FROM playlists WHERE id=?", (pid,)).fetchone()
         if not p:
             raise HTTPException(404, "Playlist not found")
-        args = (pid, f"%{q}%", f"%{q}%")
-        clause = "playlist_id=? AND (title LIKE ? OR artist LIKE ?)"
+        c.create_function("contains_text", 2, lambda value, needle: int(needle.lower() in (value or "").lower()), deterministic=True)
+        args = (pid, q)
+        clause = "playlist_id=? AND contains_text(title || ' ' || coalesce(artist, ''), ?)"
         tracks = [dict(r) for r in c.execute(f"SELECT * FROM entries WHERE {clause} ORDER BY position LIMIT ? OFFSET ?", (*args, limit, offset))]
+        for row in tracks:
+            row["added"] = public_timestamp(row["added"])
         total = c.execute(f"SELECT count(*) FROM entries WHERE {clause}", args).fetchone()[0]
         growth = [dict(r) for r in c.execute("SELECT substr(added,1,7) month,count(*) count FROM entries WHERE playlist_id=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY month ORDER BY month", (pid,))]
         return dict(playlist=dict(p), tracks=tracks, total=total, growth=growth)
@@ -416,6 +433,8 @@ def _calculate_stats(year, tz, metric, until):
             x = d.get(key)
             if x is None:
                 x = d[key] = dict(key=json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name=name, artist=artist, ms=0, plays=0)
+            if (utf16(name), utf16(artist or "")) < (utf16(x["name"]), utf16(x["artist"] or "")):
+                x["name"], x["artist"] = name, artist
             x["ms"] += ms
             x["plays"] += 1
         day_cache = {}
@@ -452,15 +471,15 @@ def _calculate_stats(year, tz, metric, until):
             heat[clock[1]][dt.hour] += ms
             countries[r["country"] or "??"] += ms
         def top(d):
-            return sorted(d.values(), key=lambda x: (-x[metric], x["name"]))[:100]
+            return sorted(d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))[:100]
         def series(d):
             return [dict(label=k, ms=v) for k, v in sorted(d.items())]
         def record(d):
-            return dict(label=max(d, key=d.get), ms=max(d.values())) if d else None
+            return dict(label=min(d, key=lambda k: (-d[k], k)), ms=max(d.values())) if d else None
         pcount = c.execute("SELECT count(*) FROM playlists WHERE lower(name)!='liked'").fetchone()[0]
-        ecount = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE uri LIKE 'spotify:track:%'").fetchone()[0]
-        local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE uri LIKE 'spotify:local:%'").fetchone()[0]
+        ecount = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:track:'").fetchone()[0]
+        local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'").fetchone()[0]
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
         bounds = c.execute("SELECT min(ts),max(ts) FROM plays").fetchone()
         memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
-        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=bounds[0], history_end=bounds[1], until=until, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
+        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)

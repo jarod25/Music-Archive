@@ -525,6 +525,7 @@ async function refresh(){
     finally{if(ticket===run){root.setAttribute("aria-busy","false");$("#loading-indicator").hidden=true;}}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
+$(".skip-link").onclick=e=>{e.preventDefault();root.focus();root.scrollIntoView({block:"start"});};
 window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}root.innerHTML=empty("Loading…");activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();$("#heading").setAttribute("tabindex","-1");$("#heading").focus({preventScroll:true});window.scrollTo(0,0);});
 ["year","tz","until"].forEach(id=>$("#"+id).onchange=()=>{timelineMode=null;$("#status").textContent="";refresh();});
 $("#clearfilters").onclick=()=>{$("#year").value="all";$("#tz").value="UTC";$("#until").value="";timelineMode=null;$("#status").textContent="";refresh();};

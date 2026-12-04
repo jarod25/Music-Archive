@@ -160,6 +160,7 @@ export function rankingComparison(events,params={}){
             p.ms+=e.ms;p.plays++;p.days.add(day);
             if(!p.first||day<p.first)p.first=day;if(!p.last||day>p.last)p.last=day;
             const r=p.items.get(id)||{id,name,artist:type==="artists"?null:artist,ms:0,plays:0};
+            if(name<r.name||(name===r.name&&(artist||"")<(r.artist||"")&&type!=="artists")){r.name=name;r.artist=type==="artists"?null:artist;}
             r.ms+=e.ms;r.plays++;p.items.set(id,r);
         }
     }
@@ -202,7 +203,8 @@ export function annualRankingHistory(events,params={}){
         const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
         const id=type==="artists"?artist:type==="tracks"?(e.uri||JSON.stringify([artist,e.title])):JSON.stringify([artist,album]);
         const name=type==="artists"?artist:type==="tracks"?e.title:album;
-        if(!catalog.has(id))catalog.set(id,{id,name,artist:type==="artists"?null:artist});
+        const existing=catalog.get(id);
+        if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||"")))catalog.set(id,{id,name,artist:type==="artists"?null:artist});
         const r=p.items.get(id)||{id,ms:0,plays:0};
         r.ms+=e.ms;r.plays++;p.items.set(id,r);p.ms+=e.ms;p.plays++;
     }

@@ -9,6 +9,8 @@ export const number = v => {
 };
 export function timestamp(v) {
     if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
+    const day=v.slice(0,10),check=new Date(day+"T00:00:00Z");
+    if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
     const candidate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(v) ? v : v + (v.length === 10 ? "T00:00:00Z" : "Z");
     const date = new Date(candidate);
     return Number.isFinite(date.getTime()) ? date.toISOString() : null;
@@ -55,7 +57,7 @@ export function parsePlaylist(name, input) {
         if (!f("uri") && !f("title")) continue;
         tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris"),artwork:safeArtwork(f("artwork"))});
     }
-    return {name:name.slice(0,250),tracks};
+    return {name:Array.from(name).slice(0,250).join(""),tracks};
 }
 export function parseAlbums(input) {
     const {header,rows}=parseCsv(input), uri=["Album URI","URI de l’album","URI de l'album"];
@@ -146,7 +148,7 @@ export function playlistSummary(playlists){
         kind:p.name.toLowerCase()==="liked"?"liked":"playlist",
         same_content:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name),
         same_content_labels:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(playlistLabel)
-    })).sort((a,b)=>b.tracks-a.tracks||a.name.localeCompare(b.name));
+    })).sort((a,b)=>b.tracks-a.tracks||codeSort(a.name,b.name));
 }
 export function playlistDetail(p,q="",limit=100,offset=0){
     const search=q.toLowerCase(),rows=p.tracks.filter(t=>!search||(t.title+" "+(t.artist||"")).toLowerCase().includes(search));
@@ -157,9 +159,9 @@ export function playlistDetail(p,q="",limit=100,offset=0){
 }
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     const {year="all",tz="UTC",metric="ms",until=""}=params;
-    if(year!=="all"&&!/^\d{1,4}$/.test(year))throw Error("Invalid year");
+    if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
-    if(until&&!/^\d{4}-\d{2}-\d{2}$/.test(until))throw Error("Invalid cutoff");
+    if(until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||!timestamp(until)))throw Error("Invalid cutoff");
     const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
@@ -167,6 +169,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     const dayCache=new Map();
     function add(map,key,name,ms,artist=null){
         const v=map.get(key)||{key,name,artist,ms:0,plays:0};
+        if(codeSort(name,v.name)<0||(name===v.name&&codeSort(artist||"",v.artist||"")<0)){v.name=name;v.artist=artist;}
         v.ms+=ms;v.plays++;map.set(key,v);
     }
     for(const r of events){
@@ -186,7 +189,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
         addCount(days,day,r.ms);addCount(months,day.slice(0,7),r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
         heat[clock.weekday][Number(parts.hour)]+=r.ms;
     }
-    const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||a.name.localeCompare(b.name)).slice(0,100);
+    const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||codeSort(a.name,b.name)||codeSort(a.key,b.key)).slice(0,100);
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
     const uris=new Set();let entries=0;
     for(const p of playlists)for(const t of p.tracks){entries++;if(t.uri)uris.add(t.uri);}
