@@ -2,16 +2,16 @@ import {validateWrappedDetails} from "./wrapped.js";
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,stats,playlistSummary,playlistDetail} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis} from "./analytics.js";
 import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false;
 const versions=new Map(),wrappedDetails=new Map();
-const cache=new Map();
+const cache=new Map(),pool=metadataPool();
 const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+export function clearMemory(){pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -30,7 +30,7 @@ async function importFile(filename,body,report){
                 result.entries+=p.tracks.length;if(name.toLowerCase()!=="liked")result.playlists++;
             }
         }else if(/\.json$/i.test(path)){
-            const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}));
+            const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}),pool.intern);
             for(const [id,e] of parsed.staged)events.set(id,e);
             for(const [id,platform] of parsed.enriched)events.get(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
@@ -74,6 +74,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="wrapped"&&options.method==="POST"){
         if(demoActive)throw Error("Clear the demo session before importing personal data.");
         const values=JSON.parse(options.body);
+        if(!values||typeof values!=="object"||Array.isArray(values))throw Error("Invalid year or minutes");
         for(const [y,v] of Object.entries(values))if(!/^\d{4}$/.test(y)||Number(y)<1||!Number.isInteger(v)||v<0||v>600000)throw Error("Invalid year or minutes");
         for(const [year,minutes] of Object.entries(values))wrapped.set(Number(year),{year:Number(year),minutes});
         cache.clear();return {ok:true};
@@ -101,14 +102,14 @@ export async function memoryApi(path,options={},report=()=>{}){
         if(!playlist)throw Error("Playlist not found");
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
-    if(route==="stats")return cached(path,()=>{const s=snapshot();return stats(s.events,s.playlists,s.wrapped,s.albums,Object.fromEntries(p));});
+    if(route==="stats")return cached(path,()=>stats([...events.values()],[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
     if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
         const s=await validateBackup(options.body);
         clearMemory();for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
-        for(const e of s.events)events.set(e.id,e);for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
+        for(const e of s.events){for(const k of ["uri","title","artist","album","country"])e[k]=pool.intern(e[k]);events.set(e.id,e);}for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
         return {ok:true};
     }
     throw Error("Unknown local API route");

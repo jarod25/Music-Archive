@@ -8,4 +8,12 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./data:/data:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=512m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 128
     restart: unless-stopped

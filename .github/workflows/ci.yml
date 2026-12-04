@@ -9,7 +9,7 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,6 +36,8 @@ jobs:
             python -m playwright install chromium --with-deps
           fi
           python tests/browser_smoke.py
+      - name: Production container smoke
+        run: bash tests/docker_smoke.sh
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main'
         with:

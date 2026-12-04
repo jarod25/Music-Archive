@@ -348,3 +348,71 @@ def test_wrapped_details_legacy_and_read_only(client, monkeypatch):
     monkeypatch.setattr(main,"MODE","prod")
     assert client.get("/api/wrapped-details").json()==expected
     assert client.post("/api/wrapped-details",json=v).status_code==405
+
+def test_bounded_requests_and_computation_slots(client, monkeypatch):
+    assert upload(client,"one.csv","Track Name\nSong\n").status_code==200
+    assert client.post("/api/wrapped",json={"2024":123},headers={"origin":"https://other.invalid"}).status_code==403
+    assert client.post("/api/wrapped",json={"2024":123},headers={"origin":"http://testserver"}).status_code==200
+    assert client.get("/api/stats?tz="+"A"*101).status_code==400
+    assert client.get("/api/playlists/1",params={"q":"x"*501}).status_code==400
+    assert client.get("/api/playlists/1?offset=9223372036854775808").status_code==400
+    assert client.get("/api/playlists/9223372036854775808").status_code==400
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    try:
+        assert client.get("/api/stats").status_code==503
+        assert client.get("/api/playlists").status_code==503
+        assert client.get("/api/analysis?kind=library").status_code==503
+    finally:
+        main.ANALYSIS_SLOTS.release()
+        main.ANALYSIS_SLOTS.release()
+    assert client.get("/api/stats").status_code==200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/stats").status_code==200
+    assert client.get("/api/analysis?kind=library").status_code==200
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    try:
+        assert client.get("/api/stats").status_code==200
+        assert client.get("/api/analysis?kind=library").status_code==200
+        assert client.get("/api/stats?year=2024").status_code==503
+    finally:
+        main.ANALYSIS_SLOTS.release()
+        main.ANALYSIS_SLOTS.release()
+    for r in (client.post("/api/wrapped",json={}),client.get("/api/analytics-source")):
+        assert r.status_code in (404,405)
+        assert r.headers["cache-control"]=="no-store"
+        assert r.headers["x-content-type-options"]=="nosniff"
+
+def test_large_import_batches_and_transactional_rollback(client):
+    from datetime import datetime, timezone, timedelta
+    start=datetime(2024,1,1,tzinfo=timezone.utc)
+    rows=[event((start+timedelta(seconds=i)).isoformat(),1000) for i in range(4100)]
+    raw=json.dumps(rows)
+    assert upload(client,"large.json",raw).json()["plays"]==4100
+    assert upload(client,"large.json",raw).json()["plays"]==0
+    assert client.get("/api/stats").json()["total_ms"]==4100000
+    newer=[event((start+timedelta(days=1,seconds=i)).isoformat(),1000) for i in range(2049)]
+    newer.append(event("2025-01-01T00:00:00Z",1000,title="\ud800"))
+    assert upload(client,"bad.json",json.dumps(newer)).status_code==400
+    assert client.get("/api/stats").json()["events"]==4100
+
+def test_owner_cli_end_to_end(tmp_path):
+    import subprocess, sys, os, sqlite3
+    from pathlib import Path
+    db=tmp_path/"archive.sqlite3"
+    csv=tmp_path/"one.csv";csv.write_text("Track Name\nSong\n",encoding="utf-8")
+    history=tmp_path/"history.json";history.write_text(json.dumps([event("2024-01-01T00:00:00Z",1000)]),encoding="utf-8")
+    labels=tmp_path/"labels.json";labels.write_text(json.dumps({"one":"My label"}))
+    details=tmp_path/"details.json";details.write_text(json.dumps([{"year":2024,"artists":[{"name":"Artist"}]}]))
+    args=[sys.executable,"-m","app.admin","--db",str(db),str(csv),str(history),"--wrapped","2024=123","--playlist-labels",str(labels),"--wrapped-details",str(details)]
+    subprocess.run(args,cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True,env={**os.environ,"MUSIC_ARCHIVE_MODE":"prod"},timeout=30)
+    with sqlite3.connect(db.resolve().as_uri()+"?mode=ro",uri=True) as c:
+        assert c.execute("PRAGMA journal_mode").fetchone()[0]=="delete"
+        assert c.execute("SELECT count(*) FROM plays").fetchone()[0]==1
+        assert c.execute("SELECT display_name FROM playlists").fetchone()[0]=="My label"
+        assert c.execute("SELECT minutes FROM wrapped").fetchone()[0]==123
+        assert c.execute("SELECT count(*) FROM wrapped_details").fetchone()[0]==1
