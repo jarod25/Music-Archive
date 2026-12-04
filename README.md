@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.15 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.16 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -242,3 +242,7 @@ The public service bounds concurrent expensive computations to two per process (
 DEV interns common metadata strings in a bounded pool and uses flat SHA-256 hex identifiers, without changing fingerprints. PROD inserts history in 2,048-record batches; both still parse individual JSON members in memory. The existing CI runs PyPA pip-audit against resolved Python runtime requirements and checks dependency consistency. It checks known Python package advisories, not container OS/Node CVEs or unknown vulnerabilities. No separate scheduled audit or automatic dependency update is enabled. CI includes a non-root read-only Docker smoke and actual offline admin CLI test. This is a defensive code review and synthetic validation, not an external penetration test or a guarantee of production capacity.
 
 The dependency scan found known Starlette advisories with the old FastAPI dependency range. The runtime now pins FastAPI 0.163.2 (GHSA-f56c-v883-vx8r fix) and Starlette 1.10.0; the CI rechecks the resolved dependency set and runtime behavior.
+
+## Bounded imports and hot-path refinement (0.7.16)
+
+Both editions reject supported ZIP members declaring more than 150 MiB before extraction, in addition to the existing 600 MiB total and 150 MiB archive limits. Split oversized individual JSON/CSV files into valid smaller exports before importing. DEV promotes cache hits to the most-recent position and iterates stored events directly for statistics; PROD avoids a per-row Python search callback when no playlist search is requested. The CI checkout does not persist Git credentials. Synthetic regressions cover oversized ZIP declarations and unfiltered/paginated results. No real data or deployment changes.

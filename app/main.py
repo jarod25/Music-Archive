@@ -31,7 +31,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.15", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.16", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -331,6 +331,8 @@ def import_archive(raw, filename):
                 items = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in (".csv", ".json") and "__MACOSX" not in i.filename]
                 if len(z.infolist()) > 10000 or len(items) > 1000 or sum(i.file_size for i in items) > MAX_BYTES * 4:
                     raise ValueError("Archive exceeds extraction limits")
+                if any(i.file_size > MAX_BYTES for i in items):
+                    raise ValueError("ZIP member exceeds 150 MiB; extract and split the file")
                 for i in items:
                     try:
                         if i.flag_bits & 1 or i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
@@ -568,9 +570,12 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
         p = c.execute("SELECT * FROM playlists WHERE id=?", (pid,)).fetchone()
         if not p:
             raise HTTPException(404, "Playlist not found")
-        c.create_function("contains_text", 2, lambda value, needle: int(needle.lower() in (value or "").lower()), deterministic=True)
-        args = (pid, q)
-        clause = "playlist_id=? AND contains_text(title || ' ' || coalesce(artist, ''), ?)"
+        args = (pid,)
+        clause = "playlist_id=?"
+        if q:
+            needle = q.lower()
+            c.create_function("contains_text", 1, lambda value: int(needle in (value or "").lower()), deterministic=True)
+            clause += " AND contains_text(title || ' ' || coalesce(artist, ''))"
         tracks = [dict(r) for r in c.execute(f"SELECT * FROM entries WHERE {clause} ORDER BY position LIMIT ? OFFSET ?", (*args, limit, offset))]
         for row in tracks:
             row["added"] = public_timestamp(row["added"])

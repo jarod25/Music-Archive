@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.16 — bounded imports and hot paths
+
+- Reject oversized ZIP members before allocation in both editions; validate stored member size and direct extraction bounds.
+- Promote DEV cache hits, iterate event storage directly for statistics and avoid unused playlist materialization in history-only analyses.
+- Optimize unfiltered PROD playlist pagination and avoid persisting CI checkout credentials.
+- Add synthetic regression coverage for import limits, cache eviction and pagination.
+
 ## 0.7.15 — pre-data hardening
 
 - Bound public computation concurrency and request parameters, harden origin checks and error headers.

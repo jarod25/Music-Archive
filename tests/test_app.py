@@ -416,3 +416,27 @@ def test_owner_cli_end_to_end(tmp_path):
         assert c.execute("SELECT display_name FROM playlists").fetchone()[0]=="My label"
         assert c.execute("SELECT minutes FROM wrapped").fetchone()[0]==123
         assert c.execute("SELECT count(*) FROM wrapped_details").fetchone()[0]==1
+
+
+def test_zip_member_size_bound_before_extraction(client, monkeypatch):
+    assert upload(client,"first.csv","Track Name\nExisting\n").status_code == 200
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("large.csv","Track Name\n"+"Song\n"*400)
+    raw=buf.getvalue()
+    assert len(raw)<1024
+    monkeypatch.setattr(main,"MAX_BYTES",1024)
+    response=upload(client,"large.zip",raw)
+    assert response.status_code==400
+    assert "ZIP member exceeds" in response.json()["detail"]
+    assert len(client.get("/api/playlists").json())==1
+
+
+def test_playlist_unfiltered_pagination_and_unicode_search(client):
+    assert upload(client,"list.csv","Track Name,Artist Name(s)\nFirst,One\nÉté,Deux\nThird,Three\n").status_code==200
+    pid=client.get("/api/playlists").json()[0]["id"]
+    base=f"/api/playlists/{pid}"
+    page=client.get(base,params={"limit":1,"offset":1}).json()
+    assert page["total"]==3 and [t["title"] for t in page["tracks"]]==["Été"]
+    found=client.get(base,params={"q":"ÉTÉ"}).json()
+    assert found["total"]==1 and found["tracks"][0]["title"]=="Été"
