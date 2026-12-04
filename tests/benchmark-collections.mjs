@@ -1,0 +1,20 @@
+// Actual CSV imports, not just direct analytics fixtures.
+import assert from "node:assert/strict";
+import {memoryApi,clearMemory} from "../app/static/memory-api.js";
+const size=10000,collections=24,step=100;
+const csv=(offset,n=size)=>["Track URI,Track Name,Artist Name(s),Album Name,Track Duration (ms),Added At",...Array.from({length:n},(_,i)=>{
+    const id=i+offset;return "spotify:track:collection"+id+",Synthetic song "+id+",Artist "+id%500+",Album "+id%1000+",180000,2024-01-01T00:00:00Z";
+})].join("\n");
+async function timed(path,check){const t=performance.now(),r=await memoryApi(path);check(r);return Math.round(performance.now()-t);}
+const t=performance.now();
+for(let i=0;i<collections;i++){
+    const r=await memoryApi("import?filename=Collection"+i+".csv",{method:"POST",body:new Blob([csv(i*step)])});assert.equal(r.entries,size);
+}
+const importMs=Math.round(performance.now()-t);
+const genealogy=await timed("analysis?kind=genealogy&id=1",r=>{assert.equal(r.unique,size);assert.equal(r.relations.length,collections-1);assert.equal(r.rows[0].collections,collections);});
+const candidates=await timed("analysis?kind=track-candidates&id=1",r=>assert.equal(r.identities,size));
+const diversity=await timed("analysis?kind=musical-chaos&mode=playlist&id=1",r=>{assert.equal(r.entries,size);assert.equal(r.transitions,size-1);});
+await memoryApi("import?filename=Collection0.csv",{method:"POST",body:new Blob([csv(1)])});
+const retention=await timed("playlists/1/snapshots?mode=retained",r=>{assert.equal(r.versions,2);assert.equal(r.retained,size-1);assert.equal(r.removed,1);});
+console.log("Collection benchmark "+JSON.stringify({collections,initial_entries:collections*size,import_ms:importMs,genealogy_ms:genealogy,candidates_ms:candidates,diversity_ms:diversity,retention_ms:retention,peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+clearMemory();

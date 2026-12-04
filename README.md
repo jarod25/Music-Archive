@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.27 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.28 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -290,3 +290,7 @@ Optional owner-supplied exact-track classifications (genre, subgenre, language) 
 ## Listening lifecycle and streamed core insights (0.7.27)
 
 New listening lifecycle view: first observed year, later observations, annual new/returning identities and listening share, second-observation delay and 7/30/90/365-day return cohorts. A full follow-up window before the archive's last positive observation is required for the rate denominator; missing history remains unknown. Core history and insights also stream ordered SQLite records into shared reducers, avoiding a full event array in production. Threshold and monthly top selection avoid repeated allocations. Benchmarks cover the new lifecycle endpoints.
+
+## High-cardinality scale and shared chronological order (0.7.28)
+
+DEV keeps at most one sorted event-reference index, switching between stable chronological order and descending journal order with its existing tie rule. New imports and session resets invalidate it. Multiple chronological analyses reuse the same references. The normal CI still verifies 2M events and now imports 24 collections of 10k rows each for genealogy/candidate/retention tests. A dedicated High-cardinality scale workflow exercises 5M events with 100k distinct tracks and 10k distinct artists (DEV and PROD), triggered by deliberate changes to scale harnesses or manual dispatch. Results must be read from the workflow; this is not a guarantee for all devices or real archives.

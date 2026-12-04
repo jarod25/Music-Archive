@@ -1,5 +1,5 @@
 import {localClock} from "./clock.js";
-import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch} from "./research.js";
+import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
 import {musicalProfile,musicalChaos} from "./musical-profile.js";
 import {classify} from "./classifications.js";
@@ -75,22 +75,7 @@ export function similarPlaylists(playlists,params={}){
 }
 // Preserve stable ordering for equal timestamps. Already sorted arrays can be
 // reused without a second million-element array.
-function chronologicalPositive(events){
-    if(Array.isArray(events)){
-        let ready=true;
-        for(let i=0;i<events.length;i++){
-            if(events[i].ms<=0||(i&&events[i].ts<events[i-1].ts)){ready=false;break;}
-        }
-        if(ready)return events;
-    }
-    const rows=[];
-    let ordered=true,last=null;
-    for(const e of events)if(e.ms>0){if(last!==null&&e.ts<last)ordered=false;rows.push(e);last=e.ts;}
-    if(!ordered)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
-    return rows;
-}
-
-export function historyAnalysis(events,playlists=[],params={}){return consumeResearch(historyReducer(playlists,params),chronologicalPositive(events));}
+export function historyAnalysis(events,playlists=[],params={}){return consumeResearch(historyReducer(playlists,params),chronological(events));}
 export function* historyReducer(playlists=[],params={}){
     const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
     checkPeriod(params);
@@ -307,7 +292,7 @@ function checkPeriod({year="all",since="",until=""}={}){
 function inPeriod(day,{year="all",since="",until=""}){
     return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
 }
-export function listeningInsights(events,params={}){return consumeResearch(insightsReducer(params),chronologicalPositive(events));}
+export function listeningInsights(events,params={}){return consumeResearch(insightsReducer(params),chronological(events));}
 export function* insightsReducer(params={}){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
