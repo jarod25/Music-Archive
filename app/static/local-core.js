@@ -118,26 +118,68 @@ export async function fingerprint(events){
     for(let i=0;i<events.length;i+=512)result.push(...await hashBatch(events.slice(i,i+512),enc));
     return result;
 }
-// Parse one JSON member at a time; normalize/hash bounded batches and release raw records.
+// Index only batch boundaries, not every record. JSON.parse remains the syntax
+// validator for each batch; quoted strings and nested structures are never split.
+function historyBatches(input,size=512){
+    const white=c=>c===32||c===9||c===10||c===13;
+    let i=0;
+    while(white(input.charCodeAt(i)))i++;
+    if(input.charCodeAt(i++)!==91)throw Error("Expected an Extended Streaming History JSON array");
+    let start=i,depth=0,quoted=false,hasValue=false,total=0;
+    const slices=[];
+    for(;i<input.length;i++){
+        const c=input.charCodeAt(i);
+        if(quoted){
+            if(c===92)i++;
+            else if(c===34)quoted=false;
+            continue;
+        }
+        if(c===34){quoted=true;hasValue=true;continue;}
+        if(c===91||c===123){depth++;hasValue=true;continue;}
+        if(depth){
+            if(c===93||c===125)depth--;
+            continue;
+        }
+        if(c===44||c===93){
+            if(!hasValue){
+                if(c!==93||total!==0)throw Error("Invalid JSON array element");
+            }else{
+                total++;
+                if(c===93||total%size===0){slices.push([start,i]);start=i+1;}
+            }
+            if(c===93){
+                for(i++;i<input.length;i++)if(!white(input.charCodeAt(i)))throw Error("Unexpected data after JSON array");
+                return {total,slices};
+            }
+            hasValue=false;
+        }else if(c===125)throw Error("Invalid JSON array");
+        else if(!white(c))hasValue=true;
+    }
+    throw Error("Incomplete JSON array");
+}
+// Normalize/hash bounded batches without materializing the entire raw record array.
 // Stage only new IDs until this member has finished, preserving file-level atomicity.
 export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern){
-    const data=historyArray(input),total=data.length,staged=new Map(),enriched=new Map(),enc=new TextEncoder();
-    let excluded=0,duplicates=0;
+    const {total,slices}=historyBatches(input),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
+    let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
-    for(let i=0;i<total;i+=512){
-        const batch=[],end=Math.min(i+512,total);
-        for(let j=i;j<end;j++){
-            const e=historyEvent(data[j],intern);data[j]=null;
+    for(const [start,end] of slices){
+        const data=JSON.parse("["+input.slice(start,end)+"]"),batch=[];
+        for(const r of data){
+            if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
+            const e=historyEvent(r,intern);
             if(e)batch.push(e);else excluded++;
         }
+        done+=data.length;
         for(const e of await hashBatch(batch,enc)){
             if(existing.has(e.id)||staged.has(e.id)){
                 duplicates++;
                 if(existing.has(e.id)&&!existing.get(e.id).platform&&e.platform)enriched.set(e.id,e.platform);
             }else staged.set(e.id,e);
         }
-        if(end===total||end%8192===0)report({stage:"history",done:end,total});
+        if(done===total||done%8192===0)report({stage:"history",done,total});
     }
+    if(done!==total||total&&!recognized)throw Error("Expected an Extended Streaming History JSON array");
     return {staged,enriched,excluded,duplicates};
 }
 const sortedSeries = m => [...m].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms}));
@@ -193,8 +235,13 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     }
     for(const r of events){
         if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
-        const parts=tz==="UTC"?{year:r.ts.slice(0,4),month:r.ts.slice(5,7),day:r.ts.slice(8,10),hour:r.ts.slice(11,13)}:Object.fromEntries(formatter.formatToParts(new Date(r.ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
-        const day=parts.year.padStart(4,"0")+"-"+parts.month+"-"+parts.day,y=String(Number(parts.year));
+        let day,hour;
+        if(tz==="UTC"){day=r.ts.slice(0,10);hour=Number(r.ts.slice(11,13));}
+        else{
+            let y,m,d,h;for(const {type,value} of formatter.formatToParts(new Date(r.ts))){if(type==="year")y=value;else if(type==="month")m=value;else if(type==="day")d=value;else if(type==="hour")h=value;}
+            day=y.padStart(4,"0")+"-"+m+"-"+d;hour=Number(h);
+        }
+        const y=String(Number(day.slice(0,4)));
         allYears.add(y);
         if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until)||(since&&day<since))continue;
         count++;total+=r.ms;
@@ -206,7 +253,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
         if(!dayCache.has(day))dayCache.set(day,{week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7});
         const clock=dayCache.get(day);
         addCount(days,day,r.ms);addCount(months,day.slice(0,7),r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
-        heat[clock.weekday][Number(parts.hour)]+=r.ms;
+        heat[clock.weekday][hour]+=r.ms;
     }
     const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||codeSort(a.name,b.name)||codeSort(a.key,b.key)).slice(0,100);
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};

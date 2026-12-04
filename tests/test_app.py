@@ -440,3 +440,18 @@ def test_playlist_unfiltered_pagination_and_unicode_search(client):
     assert page["total"]==3 and [t["title"] for t in page["tracks"]]==["Été"]
     found=client.get(base,params={"q":"ÉTÉ"}).json()
     assert found["total"]==1 and found["tracks"][0]["title"]=="Été"
+
+
+def test_iter_history_records_late_failure_and_encoding(client):
+    from datetime import datetime, timedelta, timezone
+    start=datetime(2024,1,1,tzinfo=timezone.utc)
+    records=[event((start+timedelta(seconds=i)).isoformat(),1000,title='Song , ] } " \\ '+str(i),extra={"nested":[1,{"x":"[},]"},None]}) for i in range(2050)]
+    raw=json.dumps(records)
+    assert list(main.iter_history_records(raw.encode()))==records
+    assert list(main.iter_history_records(raw.encode("utf-16")))==records
+    assert upload(client,"first.json",raw).json()["plays"]==2050
+    newer=json.dumps([event((start+timedelta(days=1,seconds=i)).isoformat(),1000) for i in range(2050)])
+    for malformed in (newer[:-1]+",]",newer+" null",newer[:-1]+',{"broken":}]',"[{},null]"):
+        assert upload(client,"broken.json",malformed).status_code==400
+        assert client.get("/api/stats").json()["events"]==2050
+    assert upload(client,"empty.json","[ \r\n\t ]").json()["plays"]==0

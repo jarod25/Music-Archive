@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.17 — large-history processing
+
+- Parse history in bounded batches (DEV) or record-by-record (PROD), preserving member atomicity and fingerprints.
+- Avoid transient history arrays for single-pass analyses and redundant chronological sorts; cache a lazy journal index and materialize only the requested page.
+- Reduce timezone conversion allocations and bound PROD top-100 selection with a heap.
+- Expand the actual import/analysis benchmark to two million events and add late-malformed-import and journal regression tests.
+
 ## 0.7.16 — bounded imports and hot paths
 
 - Reject oversized ZIP members before allocation in both editions; validate stored member size and direct extraction bounds.

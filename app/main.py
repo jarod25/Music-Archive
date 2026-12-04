@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -31,7 +32,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.16", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.17", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -254,14 +255,45 @@ def classify_platform(value):
             return category
     return "other"
 
-def import_json(c, raw):
-    data = json.loads(raw)
-    if not isinstance(data, list):
+def iter_history_records(raw):
+    """Decode one top-level JSON record at a time, keeping member-level rollback."""
+    # Keep compatibility with non-UTF-8 BOM/zero-prefixed JSON accepted by json.loads.
+    if isinstance(raw, (bytes, bytearray)) and (b"\0" in raw[:4] or raw.startswith((b"\xff\xfe", b"\xfe\xff"))):
+        data = json.loads(raw)
+        if not isinstance(data, list):
+            raise ValueError("Expected an Extended Streaming History JSON array")
+        yield from data
+        return
+    source = raw if isinstance(raw, str) else raw.decode("utf-8-sig")
+    skip = re.compile(r"[ \t\r\n]*").match
+    decode = json.JSONDecoder().raw_decode
+    i = skip(source, 0).end()
+    if i >= len(source) or source[i] != "[":
         raise ValueError("Expected an Extended Streaming History JSON array")
-    if data and not any(isinstance(r, dict) and "ts" in r and "ms_played" in r for r in data):
-        raise ValueError("Unrecognized Extended Streaming History format")
+    i = skip(source, i + 1).end()
+    if i < len(source) and source[i] == "]":
+        i += 1
+    else:
+        while True:
+            record, i = decode(source, i)
+            yield record
+            i = skip(source, i).end()
+            if i >= len(source):
+                raise ValueError("Incomplete JSON array")
+            if source[i] == "]":
+                i += 1
+                break
+            if source[i] != ",":
+                raise ValueError("Invalid JSON array separator")
+            i = skip(source, i + 1).end()
+    if skip(source, i).end() != len(source):
+        raise ValueError("Unexpected data after JSON array")
+
+
+def import_json(c, raw):
     vals = []
-    excluded = inserted = 0
+    excluded = inserted = count = 0
+    recognized = False
     def flush():
         nonlocal inserted
         before = c.total_changes
@@ -269,10 +301,13 @@ def import_json(c, raw):
         inserted += c.total_changes - before
         c.executemany("UPDATE plays SET platform=? WHERE id=? AND platform IS NULL", [(v[-1],v[0]) for v in vals if v[-1] is not None])
         vals.clear()
-    for r in data:
+    for r in iter_history_records(raw):
+        count += 1
         if not isinstance(r, dict):
             excluded += 1
             continue
+        if "ts" in r and "ms_played" in r:
+            recognized = True
         ts = timestamp(r.get("ts"))
         title = r.get("master_metadata_track_name")
         uri = r.get("spotify_track_uri")
@@ -291,6 +326,8 @@ def import_json(c, raw):
         vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country, classify_platform(r.get("platform"))))
         if len(vals)>=2048:
             flush()
+    if count and not recognized:
+        raise ValueError("Unrecognized Extended Streaming History format")
     if vals:
         flush()
     return inserted, excluded
@@ -663,7 +700,7 @@ def _calculate_stats(year, tz, metric, until, since):
             heat[clock[1]][dt.hour] += ms
             countries[r["country"] or "??"] += ms
         def top(d):
-            return sorted(d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))[:100]
+            return heapq.nsmallest(100, d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))
         def series(d):
             return [dict(label=k, ms=v) for k, v in sorted(d.items())]
         def record(d):

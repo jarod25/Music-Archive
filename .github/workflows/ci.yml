@@ -29,8 +29,8 @@ jobs:
       - run: python -m pytest -q
       - run: for f in app/static/*.js; do node --check "$f" || exit 1; done
       - run: node --test tests/local.test.mjs
-      - name: Million-event import benchmark
-        run: node --max-old-space-size=4096 tests/benchmark-import.mjs 1000000
+      - name: Two-million-event import and analysis benchmark
+        run: node --max-old-space-size=4096 tests/benchmark-import.mjs 2000000
       - run: python scripts/build_static.py
       - name: Browser smoke
         run: |
