@@ -616,3 +616,34 @@ test("large research collections use distinct membership and bounded candidate o
     const r=genealogy(playlists,{id:"1"});assert.equal(r.unique,10000);assert.equal(r.relations.length,23);assert.equal(r.rows.length,50);assert.equal(r.rows[0].collections,24);
     const c=candidates(playlists,{id:"1"});assert.equal(c.identities,10000);assert.ok(c.rows.length<=50);
 });
+
+
+import {musicalProfile,musicalChaos} from "../app/static/musical-profile.js";
+test("musical eras use exact artist share shifts, do not bridge sparse or missing months",()=>{
+    const month=(m,artist,year=2024,n=24)=>Array.from({length:n},(_,i)=>({ts:new Date(Date.UTC(year,m-1,1+i%3,0,i)).toISOString(),title:artist,artist,uri:"spotify:track:"+artist,ms:1000}));
+    const events=[...month(1,"A"),...month(2,"A"),...month(3,"B"),...month(4,"A",2024,2),...month(6,"B"),...month(7,"B")].reverse();
+    const a=musicalProfile(events,{mode:"eras"});assert.equal(a.qualified_months,5);assert.equal(a.sparse_months,1);assert.equal(a.unobserved_months,1);
+    assert.deepEqual(a.rows.map(x=>[x.start,x.end,x.reason]),[["2024-01","2024-02","first"],["2024-03","2024-03","abrupt"],["2024-06","2024-07","gap"]]);
+    const t=musicalProfile(events,{mode:"eras",type:"transitions"});assert.deepEqual(t.rows.map(x=>x.distance),[0,1,null,null,0]);assert.equal(t.rows[3].missing_months,1);
+    const unknown=month(8,"A").map((x,i)=>({...x,artist:i<5?"A":null}));assert.equal(musicalProfile(unknown).qualified_months,0);
+});
+test("musical DNA reports presence only in qualified years and does not compare across gaps",()=>{
+    const year=(y,a,n=24)=>Array.from({length:n},(_,i)=>({ts:new Date(Date.UTC(y,0,1+i%3,0,i)).toISOString(),artist:a,title:a,ms:1000}));
+    const events=[...year(2020,"A"),...year(2021,"A"),...year(2021,"B"),...year(2023,"B")];
+    const a=musicalProfile(events,{mode:"dna"});assert.equal(a.qualified_years,3);assert.equal(a.persistent_count,0);assert.equal(a.rows[1].previous_distance,.5);assert.equal(a.rows[2].previous_distance,null);
+    assert.equal(musicalProfile(events,{mode:"dna",type:"movement"}).rows.length,0);
+    const m=musicalProfile(events.slice(0,72),{mode:"dna",type:"movement"});assert.equal(m.movement_from,"2020");assert.equal(m.movement_to,"2021");assert.deepEqual(m.rows.map(r=>r.change),[-.5,.5]);
+    const p=musicalProfile(events,{mode:"dna",type:"persistent"});assert.equal(p.rows[0].years,2);assert.equal(p.rows[1].years,2);
+});
+test("musical chaos separates playlist adjacency, observed sessions and unknown metadata",()=>{
+    const a={uri:"spotify:track:a",title:"A",artist:"A",release_date:"1985"},b={uri:"spotify:track:b",title:"B",artist:"B",release_date:"2024"},c={uri:"spotify:track:c",title:"C",artist:null,release_date:"2024-99"};
+    const p=[{id:1,name:"One",tracks:[a,b,b,c]}];
+    const x=musicalChaos(p,[],{id:"1"});assert.equal(x.transitions,3);assert.equal(x.artist_pairs,2);assert.equal(x.artist_change_rate,.5);assert.equal(x.decade_pairs,2);assert.equal(x.decade_jumps[4].count,1);assert.equal(x.known_decade_entries,3);assert.ok(Math.abs(x.effective_artists-1.8)<1e-12);
+    const e=(t,m,ms=1000)=>({...t,ts:new Date(Date.UTC(2024,0,1,0,m)).toISOString(),ms});
+    const rows=[e(a,0),e(b,1),e(a,2),e(b,2),e(c,3),e(a,4,120000),e(b,40),e(a,41)];
+    const y=musicalChaos(p,rows.reverse(),{mode:"listening"});
+    assert.equal(y.entries,8);assert.equal(y.transitions,2);assert.equal(y.ambiguous,3);assert.equal(y.overlap,1);assert.equal(y.session_breaks,1);assert.equal(y.artist_change_rate,1);assert.equal(y.decade_change_rate,1);
+    const conflicting=[...p,{id:2,name:"Conflict",tracks:[{...a,release_date:"2001"}]}];
+    assert.equal(musicalChaos(conflicting,[e(a,0),e(b,1)],{mode:"listening"}).decade_pairs,0);
+    assert.equal(quality([{id:1,name:"Invalid",tracks:[c]}],[]).collection.release,0);
+});
