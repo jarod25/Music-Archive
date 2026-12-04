@@ -30,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.10", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.11", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -39,7 +39,7 @@ async def reject_cross_site(request: Request, call_next):
         if request.method not in ("GET", "HEAD"):
             return JSONResponse({"detail": "Read-only archive."}, status_code=405)
         path = request.url.path
-        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+", path):
+        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
             return JSONResponse({"detail": "Not found"}, status_code=404)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Cross-site writes are not allowed"}, status_code=403)
@@ -79,6 +79,7 @@ def connect():
         CREATE INDEX IF NOT EXISTS plays_ts ON plays(ts);
         CREATE INDEX IF NOT EXISTS plays_uri ON plays(uri);
         CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS playlist_snapshots(playlist_id INTEGER NOT NULL, version INTEGER NOT NULL, observed_at TEXT, tracks_json TEXT NOT NULL, PRIMARY KEY(playlist_id,version));
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         """)
         playlist_columns = {r[1] for r in c.execute("PRAGMA table_info(playlists)")}
@@ -154,6 +155,19 @@ def import_saved_albums(c, raw):
 def safe_artwork(value):
     return value if value and re.fullmatch(r"https://i\.scdn\.co/image/[a-zA-Z0-9]+", value) else None
 
+def snapshot_tracks(rows):
+    return [dict(uri=r["uri"] or None,title=r["title"],artist=r["artist"] or None) for r in rows]
+
+def snapshot_identity(t):
+    return ("uri", t["uri"]) if t["uri"] else ("name", t["artist"] or "", t["title"])
+
+def capture_snapshot(c, pid, tracks, observed_at):
+    last = c.execute("SELECT version,tracks_json FROM playlist_snapshots WHERE playlist_id=? ORDER BY version DESC LIMIT 1", (pid,)).fetchone()
+    if last and [snapshot_identity(t) for t in json.loads(last["tracks_json"])] == [snapshot_identity(t) for t in tracks]:
+        return
+    version = last["version"] + 1 if last else 1
+    c.execute("INSERT INTO playlist_snapshots VALUES (?,?,?,?)", (pid, version, observed_at, json.dumps(tracks, ensure_ascii=False, separators=(",",":"))))
+
 def import_csv(c, name, raw):
     rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
     aliases = {
@@ -179,8 +193,12 @@ def import_csv(c, name, raw):
             continue
         vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date"), get(r, "isrc"), get(r, "album_uri"), get(r, "artist_uris"), safe_artwork(get(r, "artwork"))))
     name = name[:250]
+    existing = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
     c.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (name,))
     pid = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()[0]
+    if existing and not c.execute("SELECT 1 FROM playlist_snapshots WHERE playlist_id=?", (pid,)).fetchone():
+        capture_snapshot(c, pid, snapshot_tracks(c.execute("SELECT uri,title,artist FROM entries WHERE playlist_id=? ORDER BY position",(pid,))), None)
+    capture_snapshot(c, pid, [dict(uri=v[1],title=v[2],artist=v[3]) for v in vals], public_timestamp(datetime.now(timezone.utc).isoformat()))
     c.execute("DELETE FROM entries WHERE playlist_id=?", (pid,))
     c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
     return len(vals)
@@ -295,6 +313,29 @@ def save_wrapped(values: dict[str, int]):
 def get_wrapped():
     with connect() as c:
         return [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
+
+@app.get("/api/playlists/{pid}/snapshots")
+def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", q: str = "", offset: int = 0):
+    if len(q)>500 or len(a)>12 or len(b)>12 or mode not in ("added","removed","reordered","shared"):
+        raise HTTPException(400, "Invalid snapshot comparison mode")
+    if not ANALYSIS_SLOTS.acquire(blocking=False):
+        raise HTTPException(503, "Archive is busy. Try again.")
+    try:
+        with connect() as c:
+            if not c.execute("SELECT 1 FROM playlists WHERE id=?", (pid,)).fetchone():
+                raise HTTPException(404, "Playlist not found")
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playlist_snapshots'").fetchone():
+                return {"versions":[],"comparison":None}
+            versions = [dict(version=r["version"],observed_at=r["observed_at"],tracks=json.loads(r["tracks_json"])) for r in c.execute("SELECT version,observed_at,tracks_json FROM playlist_snapshots WHERE playlist_id=? ORDER BY version",(pid,))]
+        payload = dict(playlists=[],events=[],params=dict(kind="snapshots",a=a,b=b,mode=mode,q=q,offset=offset),snapshots=versions)
+        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload,ensure_ascii=False),capture_output=True,text=True,encoding="utf-8",timeout=45)
+        if result.returncode:
+            raise HTTPException(400,"Unable to calculate snapshot comparison.")
+        return json.loads(result.stdout)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise HTTPException(503,"Analysis engine unavailable.") from exc
+    finally:
+        ANALYSIS_SLOTS.release()
 
 def _analytics_source(history: bool = False):
     """Normalized local-only records for the shared analytics worker."""

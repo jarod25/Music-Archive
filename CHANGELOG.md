@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.11 — playlist history
+
+- Retain changed ordered playlist observations with import timestamps and original source identity.
+- Compare any two versions: added, removed, shared and relatively reordered occurrences, with pagination and search.
+- Preserve history in explicit DEV backups, migrate PROD additively, and retain unknown-date legacy baselines.
+
 ## 0.7.10 — listening exploration
 
 - Inclusive start/end dates, private DEV listening journal, isolated fictional demo.

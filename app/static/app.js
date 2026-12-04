@@ -421,16 +421,47 @@ async function playlists(ticket){
     $("#collectionfilter").onchange=e=>{collectionFilter=e.target.value;draw();};
     $("#playlistsearch").oninput=e=>{playlistQuery=e.target.value;draw();};draw();
 }
+let snapshotState=null;
+async function showSnapshots(ticket){
+    const pid=activePlaylist;
+    if(!snapshotState||snapshotState.pid!==pid)snapshotState={pid,a:"",b:"",mode:"added",q:"",offset:0};
+    const s=snapshotState,target=$("#snapshot-content"),seq=(s.seq||0)+1;s.seq=seq;
+    target.innerHTML=empty("Loading…");
+    try{
+        const p=new URLSearchParams({a:s.a,b:s.b,mode:s.mode,q:s.q,offset:s.offset});
+        const data=await api("playlists/"+pid+"/snapshots?"+p);
+        if(ticket!==run||s.seq!==seq||!target.isConnected)return;
+        const versions=data.versions,c=data.comparison;
+        const label=v=>"#"+v.version+" · "+(v.observed_at?v.observed_at.replace("T"," ").slice(0,19)+" UTC":t("Unknown observation date"));
+        const change=v=>v===null?"—":fmt(v);
+        target.innerHTML=panel("Playlist history","Versions are observed when importing changed track sequences. Import time is not the date a track was added.",
+            versions.length?table(["Version","Observed at (UTC)","Tracks","Added occurrences","Removed occurrences","Reordered shared occurrences"],versions.map(v=>[fmt(v.version),esc(v.observed_at?v.observed_at.replace("T"," ").slice(0,19):t("Unknown observation date")),fmt(v.tracks),change(v.added),change(v.removed),change(v.reordered)])):empty("No recorded playlist versions. Import this playlist again to begin recording history."));
+        if(versions.length<2)return;
+        s.a=String(c.a);s.b=String(c.b);
+        const choose=(key,title)=>'<label>'+tr(title)+'<select name="'+key+'">'+versions.map(v=>'<option value="'+v.version+'" '+(String(v.version)===s[key]?"selected":"")+'>'+esc(label(v))+'</option>').join("")+'</select></label>';
+        const modes=[["added","Added occurrences"],["removed","Removed occurrences"],["reordered","Reordered shared occurrences"],["shared","Shared occurrences"]];
+        target.innerHTML+=panel("Compare playlist versions","Repeated occurrences are counted separately. Reordered means a changed relative position among shared occurrences, not every shift caused by an insertion.",
+            '<form id="snapshot-form" class="movement-controls">'+choose("a","Reference version")+choose("b","Compared version")+choice("mode","Show entities",modes,s.mode)+'<label>'+tr("Search")+'<input name="q" maxlength="500" value="'+esc(s.q)+'"></label><button class="primary">'+tr("Apply")+'</button></form>'+
+            '<div class="movement-summary"><div>'+stat("Added occurrences",fmt(c.added))+stat("Removed occurrences",fmt(c.removed))+'</div><div>'+stat("Shared occurrences",fmt(c.shared))+stat("Reordered shared occurrences",fmt(c.reordered))+'</div></div>'+
+            table(["Track","Reference position","Compared position"],c.rows.map(x=>[esc(x.title)+'<small>'+esc(x.artist)+'</small>',change(x.position_a),change(x.position_b)]))+
+            '<div class="toolbar evolution-pagination"><button id="snapshot-prev" '+(c.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(c.total?c.offset+1:0)+'–'+fmt(Math.min(c.total,c.offset+c.rows.length))+' / '+fmt(c.total)+'</small><button id="snapshot-next" '+(c.offset+c.rows.length>=c.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
+        $("#snapshot-form").onsubmit=e=>{e.preventDefault();Object.assign(s,Object.fromEntries(new FormData(e.target)),{offset:0});showSnapshots(ticket);};
+        $("#snapshot-prev").onclick=()=>{s.offset=Math.max(0,c.offset-100);showSnapshots(ticket);};
+        $("#snapshot-next").onclick=()=>{s.offset=c.offset+100;showSnapshots(ticket);};
+    }catch(err){if(ticket===run&&s.seq===seq&&target.isConnected)target.textContent=translateError(err);}
+}
+
 async function detail(ticket){
     const d=await api("playlists/"+activePlaylist+"?q="+encodeURIComponent(query)+"&offset="+offset+"&limit=100");if(ticket!==run)return;
     let cumulative=0;
     const rename=localMode?'<form id="playlist-label" class="toolbar"><label>'+tr("Playlist display name")+' <input name="label" maxlength="250" value="'+esc(playlistLabel(d.playlist))+'"></label><button>'+tr("Save name")+'</button><button type="button" id="reset-label">'+tr("Reset name")+'</button></form><p>'+tr("Original import name")+': '+esc(d.playlist.name)+'</p>':"";
     root.innerHTML='<button class="text-button" id="back">← '+tr("All playlists")+'</button>'+
-        panel(playlistLabel(d.playlist),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button>'+rename,"",true)+
-        panel("Playlist growth","Reconstructed from surviving tracks with known addition dates; removed tracks are not represented.",line(d.growth.map(x=>({name:x.month,value:cumulative+=x.count})),"tracks"))+
+        panel(playlistLabel(d.playlist),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button> <button id="snapshot-open" class="text-button">'+tr("Playlist history")+' →</button>'+rename,"",true)+
+        '<div id="snapshot-content" aria-live="polite"></div>'+panel("Playlist growth","Reconstructed from surviving tracks with known addition dates; removed tracks are not represented.",line(d.growth.map(x=>({name:x.month,value:cumulative+=x.count})),"tracks"))+
         panel("Track list","",'<form id="searchtracks" class="toolbar"><input name="q" value="'+esc(query)+'" placeholder="'+tr("Track or artist")+'" aria-label="'+tr("Track or artist")+'"><button>'+tr("Search")+'</button></form>'+
         table(["#","Track","Added (UTC)","Track duration"],d.tracks.map(x=>[fmt(x.position+1),((!x.uri||x.uri.startsWith("spotify:track:")||x.uri.startsWith("spotify:local:"))?'<button class="rank-entity" data-library-track="'+esc(JSON.stringify(["tracks",x.uri||JSON.stringify([x.artist||"Unknown artist",x.title])]))+'" data-track-title="'+esc(x.title)+'">'+esc(x.title)+'</button>':'<span class="track-name">'+esc(x.title)+'</span>')+'<small>'+esc(x.artist)+'</small>',esc(x.added?.slice(0,10)||"—"),Math.floor(x.duration/60000)+":"+String(Math.floor(x.duration/1000)%60).padStart(2,"0")]))+
         '<div class="toolbar" style="margin-top:16px;margin-bottom:0"><button id="prev" '+(offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(Math.min(offset+1,d.total))+'–'+fmt(Math.min(offset+100,d.total))+' / '+fmt(d.total)+'</small><button id="next" '+(offset+100>=d.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
+    $("#snapshot-open").onclick=()=>showSnapshots(ticket);
     $("#back").onclick=()=>{activePlaylist=null;refresh();};$("#compare-this").onclick=()=>{compareA=String(activePlaylist);activePlaylist=null;libraryTab="compare";compareOffset=0;refresh();};$("#prev").onclick=()=>{offset=Math.max(0,offset-100);refresh();};$("#next").onclick=()=>{offset+=100;refresh();};
     $("#searchtracks").onsubmit=e=>{e.preventDefault();query=new FormData(e.target).get("q");offset=0;refresh();};
     if(localMode){
@@ -508,7 +539,7 @@ let demoActive=false;
 function setDemo(active){demoActive=active;$("#demo-banner").hidden=!active;}
 function imports(){
     root.innerHTML=(localMode?panel("Explore with demo data","Fictional listening history and playlists. Only available in an empty session.",'<button id="load-demo" '+(demoActive?"disabled":"")+' >'+tr("Load fictional demo")+'</button>'):"")+panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
-        panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Playlists with the same filename replace their previous snapshot.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
+        panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Changed playlists with the same filename retain a new historical version.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
         panel("Wrapped archive","Optional official minutes",'<form id="wrapped" class="toolbar"><input name="year" type="number" min="1000" max="9999" placeholder="'+tr("Year")+'" aria-label="'+tr("Year")+'" required><input name="minutes" type="number" min="0" max="600000" placeholder="'+tr("Minutes")+'" aria-label="'+tr("Minutes")+'" required><button>'+tr("Save")+'</button></form>'+bars(wrappedSeries()))+
         panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
     if(localMode){

@@ -235,6 +235,20 @@ def main():
             page.get_by_role("button", name="Load fictional demo").click()
             expect(page.locator("#demo-banner")).to_be_visible()
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+            page.goto(base + "/#playlists")
+            page.get_by_role("button", name="Collections", exact=True).click()
+            page.locator("#playlistgrid [data-pid]").filter(has_text="Demo collection").click()
+            page.get_by_role("button", name="Playlist history").click()
+            expect(page.locator("#snapshot-form")).to_be_visible()
+            expect(page.locator("#snapshot-content")).to_contain_text("Added occurrences")
+            page.locator("#snapshot-form [name=a]").select_option("2")
+            page.locator("#snapshot-form [name=b]").select_option("1")
+            page.locator("#snapshot-form [name=mode]").select_option("removed")
+            page.locator("#snapshot-form button").click()
+            expect(page.locator("#snapshot-content")).to_contain_text("Demo song 19")
+            assert not errors, errors
+            assert not unexpected, unexpected
+            assert page.evaluate("window.__cspViolations") == []
             context.close()
             browser.close()
     finally:
