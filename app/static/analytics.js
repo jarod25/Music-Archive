@@ -68,15 +68,31 @@ export function similarPlaylists(playlists,params={}){
     const A=playlistSet(a);
     return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,...summary(A,playlistSet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
 }
+// Preserve stable ordering for equal timestamps. Already sorted arrays can be
+// reused without a second million-element array.
+function chronologicalPositive(events){
+    if(Array.isArray(events)){
+        let ready=true;
+        for(let i=0;i<events.length;i++){
+            if(events[i].ms<=0||(i&&events[i].ts<events[i-1].ts)){ready=false;break;}
+        }
+        if(ready)return events;
+    }
+    const rows=[];
+    let ordered=true,last=null;
+    for(const e of events)if(e.ms>0){if(last!==null&&e.ts<last)ordered=false;rows.push(e);last=e.ts;}
+    if(!ordered)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    return rows;
+}
 function localClock(tz){
     if(tz==="UTC")return ts=>ts.slice(0,10);
     const f=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
-    return ts=>{const p=Object.fromEntries(f.formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));return p.year.padStart(4,"0")+"-"+p.month+"-"+p.day;};
+    return ts=>{let year,month,day;for(const {type,value} of f.formatToParts(new Date(ts))){if(type==="year")year=value;else if(type==="month")month=value;else if(type==="day")day=value;}return year.padStart(4,"0")+"-"+month+"-"+day;};
 }
 export function historyAnalysis(events,playlists=[],params={}){
     const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
     checkPeriod(params);
-    const sorted=[...events].filter(e=>e.ms>0).sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    const sorted=chronologicalPositive(events);
     const firstTrack=new Map(),firstArtist=new Map(),seen=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
     const selected=pick(playlists,id),member=new Set(selected?selected.tracks.filter(t=>t.uri?.startsWith("spotify:track:")).map(t=>t.uri):[]);
     let plays=0,total=0,repeated=0,newTracks=0,newArtists=0,matched=0,matchedMs=0,matchedIds=new Set(),sessions=0,session=null,best=null;
@@ -293,7 +309,7 @@ function inPeriod(day,{year="all",since="",until=""}){
 export function listeningInsights(events,params={}){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
-    const sorted=events.filter(e=>e.ms>0).sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    const sorted=chronologicalPositive(events);
     const platforms=new Map();
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
     for(const e of sorted){
@@ -321,11 +337,17 @@ export function listeningInsights(events,params={}){
         most_replayed:[...tracks.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name)).slice(0,25)};
 }
 // Private DEV journal only; never exposed by the public server.
-export function listeningJournal(events,params={}){
+export function listeningJournal(events,params={},presorted=false){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
-    const matches=events.filter(e=>inPeriod(dayOf(e.ts),params)&&((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)).sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
-    return {total:matches.length,offset,page_size:50,rows:matches.slice(offset,offset+50).map(e=>({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle}))};
+    const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
+    const rows=[];let total=0;
+    for(const e of ordered){
+        if(!inPeriod(dayOf(e.ts),params)||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
+        if(total>=offset&&rows.length<50)rows.push({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle});
+        total++;
+    }
+    return {total,offset,page_size:50,rows};
 }
 
 export function analysis(playlists,events,params={}){

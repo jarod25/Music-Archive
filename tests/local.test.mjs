@@ -512,3 +512,44 @@ test("memory cache retains recently accessed stats and invalidates on import",as
         assert.notStrictEqual(await memoryApi("stats?year=2020"),first);
     }finally{clearMemory();}
 });
+
+
+test("batched history handles nested JSON, escaped delimiters and atomic late errors",async()=>{
+    clearMemory();
+    try{
+        const records=Array.from({length:1025},(_,i)=>({ts:new Date(Date.UTC(2025,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:'Song , ] } " \\ '+i,extra:{nested:[1,{x:"[},]"},null]}}));
+        const raw=JSON.stringify(records),expected=await fingerprint(parseHistory(raw).events);
+        const got=await collectHistory(raw,new Map());
+        assert.deepEqual([...got.staged.values()],expected);
+        const options=body=>({method:"POST",body:new Blob([body])});
+        assert.equal((await memoryApi("import?filename=one.json",options(raw))).plays,1025);
+        for(const bad of [raw.slice(0,-1)+",]",raw+" null","[1,2,]",'{"ts":"x"}',"[{},null]",raw.slice(0,-1)+',{"broken":}]']){
+            await assert.rejects(()=>memoryApi("import?filename=bad.json",options(bad)));
+            assert.equal((await memoryApi("stats")).events,1025);
+        }
+        assert.equal((await memoryApi("import?filename=empty.json",options("[ \r\n\t ]"))).plays,0);
+    }finally{clearMemory();}
+});
+
+test("journal pagination uses exact totals, stable ties and invalidates sorted index after import",async()=>{
+    clearMemory();
+    try{
+        const records=Array.from({length:125},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+Math.floor(i/2)*1000).toISOString(),ms_played:i%7?1000:0,master_metadata_track_name:"Song "+i}));
+        records.reverse();
+        const raw=JSON.stringify(records),expected=await fingerprint(parseHistory(raw).events);
+        const put=body=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([body])});
+        await put(raw);
+        for(const offset of [0,50,100,150]){
+            const params={q:"song",offset};
+            assert.deepEqual(await memoryApi("analysis?kind=journal&q=song&offset="+offset),listeningJournal(expected,params));
+        }
+        const before=await memoryApi("analysis?kind=journal");
+        await put(JSON.stringify([{...records[0],ts:"2025-01-01T00:00:00Z",master_metadata_track_name:"Newest"}]));
+        const after=await memoryApi("analysis?kind=journal");
+        assert.equal(after.total,before.total+1);
+        assert.equal(after.rows[0].title,"Newest");
+        const unordered=expected.slice().reverse();
+        assert.deepEqual(historyAnalysis(unordered),historyAnalysis(unordered.values()));
+        assert.deepEqual(listeningInsights(unordered),listeningInsights(unordered.values()));
+    }finally{clearMemory();}
+});

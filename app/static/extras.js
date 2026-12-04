@@ -10,7 +10,7 @@ export function safeArtwork(value){
 function dateKey(tz){
     if(tz==="UTC")return ts=>ts.slice(0,10);
     const f=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
-    return ts=>{const p=Object.fromEntries(f.formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));return p.year.padStart(4,"0")+"-"+p.month+"-"+p.day;};
+    return ts=>{let year,month,day;for(const {type,value} of f.formatToParts(new Date(ts))){if(type==="year")year=value;else if(type==="month")month=value;else if(type==="day")day=value;}return year.padStart(4,"0")+"-"+month+"-"+day;};
 }
 function valid(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||"")&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;}
 function range(params){

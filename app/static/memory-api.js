@@ -3,15 +3,15 @@ import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
 import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSummary,playlistDetail} from "./local-core.js";
-import {analysis} from "./analytics.js";
+import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
-let demoActive=false;
+let demoActive=false,journalIndex=null;
 const versions=new Map(),wrappedDetails=new Map();
 const cache=new Map(),pool=metadataPool();
 const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+export function clearMemory(){journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -31,6 +31,7 @@ async function importFile(filename,body,report){
             }
         }else if(/\.json$/i.test(path)){
             const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}),pool.intern);
+            if(parsed.staged.size)journalIndex=null;
             for(const [id,e] of parsed.staged)events.set(id,e);
             for(const [id,platform] of parsed.enriched)events.get(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
@@ -108,7 +109,11 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="analysis")return cached(path,()=>{
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades"].includes(kind);
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(kind);
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?[...events.values()]:[],Object.fromEntries(p));
+        if(kind==="journal"){
+            if(!journalIndex)journalIndex=[...events.values()].sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
+            return listeningJournal(journalIndex,Object.fromEntries(p),true);
+        }
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?events.values():[],Object.fromEntries(p));
     });
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());

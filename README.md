@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.16 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.17 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -246,3 +246,7 @@ The dependency scan found known Starlette advisories with the old FastAPI depend
 ## Bounded imports and hot-path refinement (0.7.16)
 
 Both editions reject supported ZIP members declaring more than 150 MiB before extraction, in addition to the existing 600 MiB total and 150 MiB archive limits. Split oversized individual JSON/CSV files into valid smaller exports before importing. DEV promotes cache hits to the most-recent position and iterates stored events directly for statistics; PROD avoids a per-row Python search callback when no playlist search is requested. The CI checkout does not persist Git credentials. Synthetic regressions cover oversized ZIP declarations and unfiltered/paginated results. No real data or deployment changes.
+
+## Large-history processing (0.7.17)
+
+DEV scans a JSON member for batch boundaries and parses at most 512 top-level records at once; the original text and staged normalized records still remain in RAM. PROD decodes ordinary UTF-8 JSON one top-level record at a time, preserving the existing SQLite savepoint rollback and fingerprints. Legacy UTF-16/32 members retain the bounded whole-array compatibility path. Analysis accepts event iterators for single-pass operations; chronological calculations avoid redundant sorts on ordered data. DEV journal reuses a lazily sorted reference index (invalidated when new history is imported or cleared) and returns only the requested page. The production stats top-100 selection uses a bounded heap. CI exercises two million actually imported synthetic events including UTC/Tokyo statistics, journal pagination and insights. This is not a mobile capacity guarantee or streaming decompression of arbitrary-sized files. The benchmark accepts up to five million events for manual testing on adequately sized hosts; archive/member limits remain unchanged.
