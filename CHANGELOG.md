@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.10 — listening exploration
+
+- Inclusive start/end dates, private DEV listening journal, isolated fictional demo.
+- Diversity and concentration, monthly summaries, replay gaps and adjacent repeats, cumulative track thresholds, and shuffle statistics.
+- Roadmap for historical playlist snapshots, multi-artist comparison, platform metadata, enriched Wrapped and report export.
+
 ## 0.7.9 — cross-edition validation
 
 - Compare actual DEV and PROD statistics and analyses against shared exports; align tie-breaking, exposed timestamps, literal playlist search and invalid dates.

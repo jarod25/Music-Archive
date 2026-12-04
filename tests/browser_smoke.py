@@ -219,6 +219,22 @@ def main():
             assert page.evaluate("indexedDB.databases().then(dbs => dbs.length)") == 0
             assert page.evaluate("Object.keys(localStorage).sort()") == ["music-archive-language", "music-archive-theme"]
             assert not page.evaluate("document.cookie")
+            page.goto(base + "/#records")
+            page.get_by_role("button", name="Listening insights", exact=True).click()
+            expect(page.get_by_role("heading", name="Listening diversity")).to_be_visible()
+            page.get_by_role("button", name="Listening journal", exact=True).click()
+            expect(page.locator("#content")).to_contain_text("Example Song")
+            page.locator("#since").fill("2036-01-02")
+            page.locator("#since").dispatch_event("change")
+            expect(page.locator("#content")).to_contain_text("0 / 0")
+            page.locator("#clearfilters").click()
+            expect(page.locator("#content")).to_contain_text("Example Song")
+            page.goto(base + "/#imports")
+            page.get_by_role("button", name="Delete local data").click()
+            expect(page.locator("#status")).to_contain_text("Local data deleted.")
+            page.get_by_role("button", name="Load fictional demo").click()
+            expect(page.locator("#demo-banner")).to_be_visible()
+            expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
             context.close()
             browser.close()
     finally:

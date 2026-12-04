@@ -158,10 +158,11 @@ export function playlistDetail(p,q="",limit=100,offset=0){
         growth:[...growth].sort(([a],[b])=>codeSort(a,b)).map(([month,count])=>({month,count}))};
 }
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
-    const {year="all",tz="UTC",metric="ms",until=""}=params;
+    const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
     if(until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||!timestamp(until)))throw Error("Invalid cutoff");
+    if(since&&(!/^\d{4}-\d{2}-\d{2}$/.test(since)||!timestamp(since))||since&&until&&since>until)throw Error("Invalid start date");
     const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
@@ -177,7 +178,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
         const parts=tz==="UTC"?{year:r.ts.slice(0,4),month:r.ts.slice(5,7),day:r.ts.slice(8,10),hour:r.ts.slice(11,13)}:Object.fromEntries(formatter.formatToParts(new Date(r.ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
         const day=parts.year.padStart(4,"0")+"-"+parts.month+"-"+parts.day,y=String(Number(parts.year));
         allYears.add(y);
-        if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until))continue;
+        if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until)||(since&&day<since))continue;
         count++;total+=r.ms;
         if(r.skipped!==null&&r.skipped!==undefined){known++;if(r.skipped)skips++;}
         if(r.ms<=0)continue;
@@ -197,7 +198,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
         events:count,positive_events:positive,total_ms:total,unique_tracks:tracks.size,unique_artists:artists.size,
         playlists:playlists.filter(p=>p.name.toLowerCase()!=="liked").length,library_tracks:[...uris].filter(x=>x.startsWith("spotify:track:")).length,
         local_tracks:[...uris].filter(x=>x.startsWith("spotify:local:")).length,library_entries:entries,saved_albums:savedAlbums.length,
-        history_start:start,history_end:end,until,artists:top(artists),tracks:top(tracks),albums:top(albums),days:sortedSeries(days),
+        history_start:start,history_end:end,until,since,artists:top(artists),tracks:top(tracks),albums:top(albums),days:sortedSeries(days),
         months:sortedSeries(months),years:sortedSeries(years),countries:sortedSeries(countries),records:{day:record(days),week:record(weeks),month:record(months),year:record(years)},
         skip_rate:known?skips/known:null,heat,tz};
 }

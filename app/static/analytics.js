@@ -73,7 +73,8 @@ function localClock(tz){
     return ts=>{const p=Object.fromEntries(f.formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));return p.year.padStart(4,"0")+"-"+p.month+"-"+p.day;};
 }
 export function historyAnalysis(events,playlists=[],params={}){
-    const {year="all",tz="UTC",until="",id}=params,dayOf=localClock(tz);
+    const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
+    checkPeriod(params);
     const sorted=[...events].filter(e=>e.ms>0).sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
     const firstTrack=new Map(),firstArtist=new Map(),seen=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
     const selected=pick(playlists,id),member=new Set(selected?selected.tracks.filter(t=>t.uri?.startsWith("spotify:track:")).map(t=>t.uri):[]);
@@ -83,10 +84,10 @@ export function historyAnalysis(events,playlists=[],params={}){
         const day=dayOf(e.ts);if(until&&day>until)continue;
         const y=String(Number(day.slice(0,4))),k=key(e),artist=e.artist||null;
         const yt=annual.get(y)||{year:y,ms:0,plays:0,tracks:new Set(),artists:new Set(),days:new Set()};
-        yt.ms+=e.ms;yt.plays++;yt.tracks.add(k);if(artist)yt.artists.add(artist);yt.days.add(day);annual.set(y,yt);
+        if(!since||day>=since){yt.ms+=e.ms;yt.plays++;yt.tracks.add(k);if(artist)yt.artists.add(artist);yt.days.add(day);annual.set(y,yt);}
         const isNewTrack=!firstTrack.has(k),isNewArtist=artist&&!firstArtist.has(artist);
         if(isNewTrack)firstTrack.set(k,e.ts);if(isNewArtist)firstArtist.set(artist,e.ts);
-        if(year!=="all"&&Number(year)!==Number(y))continue;
+        if((since&&day<since)||(year!=="all"&&Number(year)!==Number(y)))continue;
         total+=e.ms;plays++;active.add(day);
         if(seen.has(k))repeated++;seen.add(k);
         const month=day.slice(0,7),d=discovery.get(month)||{month,tracks:0,artists:0};
@@ -113,7 +114,8 @@ export function historyAnalysis(events,playlists=[],params={}){
         playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
 export function entityAnalysis(events,params={}){
-    const {type,entity,year="all",tz="UTC",until=""}=params,dayOf=localClock(tz);
+    const {type,entity,year="all",tz="UTC",until="",since=""}=params,dayOf=localClock(tz);
+    checkPeriod(params);
     if(!["artists","tracks","albums"].includes(type))throw Error("Unknown ranking category");
     const monthly=new Map(),tracks=new Map(),days=new Set();
     let first=null,last=null,total=0,plays=0;
@@ -124,7 +126,7 @@ export function entityAnalysis(events,params={}){
         if(k!==entity)continue;
         const day=dayOf(e.ts);if(until&&day>until)continue;
         if(!first||e.ts<first)first=e.ts;
-        if(year!=="all"&&Number(year)!==Number(day.slice(0,4)))continue;
+        if((since&&day<since)||(year!=="all"&&Number(year)!==Number(day.slice(0,4))))continue;
         if(!last||e.ts>last)last=e.ts;
         total+=e.ms;plays++;days.add(day);
         inc(monthly,day.slice(0,7),e.ms);
@@ -271,6 +273,50 @@ export function annualRankingHistory(events,params={}){
         observed_years:years.filter(y=>y.observed).length};
 }
 
+// Inclusive local-date filters. The year preset intersects the date range.
+function checkPeriod({year="all",since="",until=""}={}){
+    if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
+    if((since&&!validDay(since))||(until&&!validDay(until))||(since&&until&&since>until))throw Error("Invalid start date");
+}
+function inPeriod(day,{year="all",since="",until=""}){
+    return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
+}
+export function listeningInsights(events,params={}){
+    checkPeriod(params);
+    const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
+    const sorted=events.filter(e=>e.ms>0).sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
+    for(const e of sorted){
+        const day=dayOf(e.ts),artist=e.artist||"Unknown artist",id=e.uri||JSON.stringify([artist,e.title]),time=Date.parse(e.ts);
+        const prior=seen.get(id);seen.set(id,time);
+        if(!inPeriod(day,params))continue;
+        ms+=e.ms;plays++;inc(artists,artist,e.ms);
+        const t=tracks.get(id)||{name:e.title,artist,ms:0,plays:0};
+        t.ms+=e.ms;t.plays++;tracks.set(id,t);
+        const month=day.slice(0,7),m=months.get(month)||{month,ms:0,plays:0,days:new Set(),artists:new Map(),tracks:new Map(),discoveries:0};
+        m.ms+=e.ms;m.plays++;m.days.add(day);inc(m.artists,artist,e.ms);inc(m.tracks,id,e.ms);if(prior===undefined)m.discoveries++;months.set(month,m);
+        if(prior!==undefined){repeat++;gapSum+=time-prior;gaps++;}
+        if(previous===id)consecutive++;previous=id;
+        if(e.shuffle===true||e.shuffle===1)shuffleOn++;else if(e.shuffle===false||e.shuffle===0)shuffleOff++;else shuffleUnknown++;
+    }
+    const artistTimes=[...artists.values()].sort((a,b)=>b-a),share=n=>ms?artistTimes.slice(0,n).reduce((a,b)=>a+b,0)/ms:null;
+    const concentration=ms?artistTimes.reduce((a,b)=>a+(b/ms)**2,0):0;
+    const thresholds=[1,10,50,100].map(h=>({hours:h,tracks:[...tracks.values()].filter(t=>t.ms>=h*3600000).length}));
+    const top=(map)=>[...map].sort((a,b)=>b[1]-a[1]||orderedText(a[0],b[0]))[0];
+    return {ms,plays,distinct_artists:artists.size,distinct_tracks:tracks.size,top1:share(1),top5:share(5),top10:share(10),effective_artists:concentration?1/concentration:null,
+        repeat_events:repeat,mean_repeat_gap_ms:gaps?gapSum/gaps:null,consecutive_repeats:consecutive,
+        shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,
+        months:[...months.values()].sort((a,b)=>orderedText(a.month,b.month)).map(m=>({month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,top_track:tracks.get(top(m.tracks)?.[0])?.name||null})),
+        most_replayed:[...tracks.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name)).slice(0,25)};
+}
+// Private DEV journal only; never exposed by the public server.
+export function listeningJournal(events,params={}){
+    checkPeriod(params);
+    const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
+    const matches=events.filter(e=>inPeriod(dayOf(e.ts),params)&&((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)).sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
+    return {total:matches.length,offset,page_size:50,rows:matches.slice(offset,offset+50).map(e=>({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle}))};
+}
+
 export function analysis(playlists,events,params={}){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
@@ -283,6 +329,8 @@ export function analysis(playlists,events,params={}){
         case "search":return archiveSearch(playlists,events,params);
         case "recap":return recap(events,params);
         case "decades":return listeningDecades(playlists,events,params);
+        case "insights":return listeningInsights(events,params);
+        case "journal":return listeningJournal(events,params);
         default:throw Error("Unknown analysis");
     }
 }
