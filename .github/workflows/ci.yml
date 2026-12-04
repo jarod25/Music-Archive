@@ -31,6 +31,8 @@ jobs:
       - run: node --test tests/local.test.mjs
       - name: Two-million-event import and analysis benchmark
         run: node --max-old-space-size=4096 tests/benchmark-import.mjs 2000000
+      - name: Two-million-event production import and analysis benchmark
+        run: python -m scripts.benchmark_prod 2000000
       - run: python scripts/build_static.py
       - name: Browser smoke
         run: |

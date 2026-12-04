@@ -1,0 +1,75 @@
+"""Bounded subprocess bridge: stream normalized NDJSON, not a full temporary file."""
+import json
+import os
+import subprocess
+from threading import Event, Timer
+
+from fastapi import HTTPException
+
+TIMEOUT_SECONDS = 60
+MAX_RESULT_BYTES = 32 * 1024 * 1024
+NODE_HEAP_MIB = int(os.getenv("MUSIC_ARCHIVE_NODE_HEAP_MIB", "1536"))
+if not 256 <= NODE_HEAP_MIB <= 8192:
+    raise RuntimeError("MUSIC_ARCHIVE_NODE_HEAP_MIB must be between 256 and 8192")
+
+
+def run_analysis(script, params, playlists, events=(), snapshots=None):
+    command = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), "--ndjson"]
+    header = dict(params=params, playlists=playlists)
+    if snapshots is not None:
+        header["snapshots"] = snapshots
+    process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    expired = Event()
+
+    def stop():
+        expired.set()
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+
+    timer = Timer(TIMEOUT_SECONDS, stop)
+    timer.daemon = True
+    timer.start()
+
+    def close_input():
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+
+    def send(value):
+        process.stdin.write((json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+
+    try:
+        try:
+            send(header)
+            for event in events:
+                send(event)
+            process.stdin.flush()
+        except BrokenPipeError:
+            # The child may have rejected input or reached its heap limit.
+            pass
+        finally:
+            close_input()
+        output = process.stdout.read(MAX_RESULT_BYTES + 1)
+        if len(output) > MAX_RESULT_BYTES:
+            raise HTTPException(503, "Analysis response exceeds the configured resource limit.")
+        code = process.wait()
+        if expired.is_set():
+            raise subprocess.TimeoutExpired(command, TIMEOUT_SECONDS)
+        if code == 2:
+            raise HTTPException(400, "Unable to calculate analysis.")
+        if code != 0:
+            raise HTTPException(503, "Analysis engine unavailable or resource limit reached.")
+        try:
+            return json.loads(output)
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(503, "Invalid response from analysis engine.") from exc
+    finally:
+        timer.cancel()
+        if process.poll() is None:
+            process.kill()
+        close_input()
+        process.stdout.close()
+        process.wait()

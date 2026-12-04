@@ -9,13 +9,11 @@ import json
 import os
 import sqlite3
 import subprocess
-import tempfile
 import re
 from threading import BoundedSemaphore
 import zipfile
 import zlib
 from collections import Counter
-from functools import lru_cache
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -25,6 +23,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from .engine import run_analysis
+from .result_cache import bounded_result_cache
 
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
@@ -32,7 +32,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.17", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.18", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -49,7 +49,7 @@ def security_headers(response, path):
 @contextmanager
 def computation_slot():
     if not ANALYSIS_SLOTS.acquire(blocking=False):
-        raise HTTPException(503, "Archive is busy. Try again.")
+        raise HTTPException(503, "Archive is busy. Try again.", headers={"Retry-After": "1"})
     try:
         yield
     finally:
@@ -77,6 +77,11 @@ async def reject_cross_site(request: Request, call_next):
                 return reject("Request body too large.",413)
     response = await call_next(request)
     return security_headers(response,path)
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request: Request, exc: Exception):
+    return security_headers(JSONResponse({"detail": "Internal archive error."}, status_code=500), request.url.path)
 
 @contextmanager
 def connect():
@@ -400,9 +405,25 @@ async def upload(request: Request, filename: str = "export.json"):
     except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
         raise HTTPException(400, str(e)) from e
 
+async def read_admin_json(request: Request):
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 1024 * 1024:
+            raise HTTPException(413, "Request body too large.")
+        raw.extend(chunk)
+    try:
+        return json.loads(raw)
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise HTTPException(400, "Invalid JSON request.") from exc
+
+
 @app.post("/api/wrapped")
+async def save_wrapped_http(request: Request):
+    return await run_in_threadpool(save_wrapped, await read_admin_json(request))
+
+
 def save_wrapped(values: dict[str, int]):
-    if any(not y.isascii() or not y.isdigit() or len(y) != 4 or not 1 <= int(y) <= 9999 or not 0 <= v <= 600000 for y, v in values.items()):
+    if not isinstance(values, dict) or any(not isinstance(y, str) or not y.isascii() or not y.isdigit() or len(y) != 4 or not 1 <= int(y) <= 9999 or type(v) is not int or not 0 <= v <= 600000 for y, v in values.items()):
         raise HTTPException(400, "Invalid year or minutes")
     with connect() as c:
         c.executemany("INSERT OR REPLACE INTO wrapped VALUES (?,?)", [(int(y), v) for y, v in values.items()])
@@ -447,6 +468,10 @@ def store_wrapped_details(values):
         c.executemany("INSERT OR REPLACE INTO wrapped_details VALUES (?,?)", [(v["year"],json.dumps(v,ensure_ascii=False)) for v in rows])
 
 @app.post("/api/wrapped-details")
+async def save_wrapped_details_http(request: Request):
+    return await run_in_threadpool(save_wrapped_details, await read_admin_json(request))
+
+
 def save_wrapped_details(value: dict):
     try:
         store_wrapped_details([value])
@@ -466,7 +491,7 @@ def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", 
     if not 1<=pid<=2**63-1 or offset>2**63-1 or len(q)>500 or len(a)>12 or len(b)>12 or mode not in ("added","removed","reordered","shared"):
         raise HTTPException(400, "Invalid snapshot comparison mode")
     if not ANALYSIS_SLOTS.acquire(blocking=False):
-        raise HTTPException(503, "Archive is busy. Try again.")
+        raise HTTPException(503, "Archive is busy. Try again.", headers={"Retry-After": "1"})
     try:
         with connect() as c:
             if not c.execute("SELECT 1 FROM playlists WHERE id=?", (pid,)).fetchone():
@@ -474,11 +499,8 @@ def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", 
             if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playlist_snapshots'").fetchone():
                 return {"versions":[],"comparison":None}
             versions = [dict(version=r["version"],observed_at=r["observed_at"],tracks=json.loads(r["tracks_json"])) for r in c.execute("SELECT version,observed_at,tracks_json FROM playlist_snapshots WHERE playlist_id=? ORDER BY version",(pid,))]
-        payload = dict(playlists=[],events=[],params=dict(kind="snapshots",a=a,b=b,mode=mode,q=q,offset=offset),snapshots=versions)
-        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload,ensure_ascii=False),capture_output=True,text=True,encoding="utf-8",timeout=45)
-        if result.returncode:
-            raise HTTPException(400,"Unable to calculate snapshot comparison.")
-        return json.loads(result.stdout)
+        params = dict(kind="snapshots",a=a,b=b,mode=mode,q=q,offset=offset)
+        return run_analysis(ROOT / "analysis-cli.mjs", params, [], snapshots=versions)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HTTPException(503,"Analysis engine unavailable.") from exc
     finally:
@@ -510,7 +532,7 @@ def _db_revision():
     s = DB.stat()
     return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
 
-@lru_cache(maxsize=16)
+@bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024)
 def _cached_analysis(revision, key):
     return _calculate_analysis(dict(key))
 
@@ -518,35 +540,26 @@ def _calculate_analysis(params):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists")
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades")
-    with computation_slot(), tempfile.TemporaryFile(mode="w+",encoding="utf-8") as payload:
+    with computation_slot():
         collections = _analytics_source(False)["playlists"] if needs_library else []
-        payload.write('{"playlists":')
-        json.dump(collections,payload,ensure_ascii=False,separators=(",",":"))
-        payload.write(',"params":')
-        json.dump(params,payload,ensure_ascii=False,separators=(",",":"))
-        payload.write(',"events":[')
-        if needs_history:
-            with connect() as c:
-                column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
-                first = True
+        if not needs_history:
+            return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
+        with connect() as c:
+            column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+            def normalized_events():
                 for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{column} FROM plays ORDER BY ts"):
                     e = dict(r)
                     e["ts"] = public_timestamp(e["ts"])
-                    if not first:
-                        payload.write(",")
-                    first = False
-                    payload.write(json.dumps(e,ensure_ascii=False,separators=(",",":")))
-        payload.write("]}")
-        payload.flush()
-        payload.seek(0)
-        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], stdin=payload, capture_output=True, text=True, encoding="utf-8", timeout=45)
-    if result.returncode:
-        raise HTTPException(400, "Unable to calculate analysis.")
-    return json.loads(result.stdout)
+                    yield e
+            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events())
+
+
 
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top", selected: str = ""):
     if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
+        raise HTTPException(400, "Invalid analysis request")
+    if any(len(value) > bound for value, bound in ((year,4),(until,10),(since,10),(id,32),(a,32),(b,32),(mode,16),(type,16),(metric,5),(start_a,10),(end_a,10),(start_b,10),(end_b,10),(from_year,4),(to_year,4),(sort,16),(scope,16))) or abs(offset)>2**53-1 or (limit is not None and abs(limit)>10000):
         raise HTTPException(400, "Invalid analysis request")
     type = type or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
     limit = limit if limit is not None else (5 if kind == "recap" else 25)
@@ -577,7 +590,7 @@ def playlists():
         return _cached_playlists(_db_revision())
     return _calculate_playlists()
 
-@lru_cache(maxsize=2)
+@bounded_result_cache(maxsize=2, maxbytes=2 * 1024 * 1024)
 def _cached_playlists(revision):
     return _calculate_playlists()
 
@@ -628,7 +641,7 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
         return _cached_stats(_db_revision(), year, tz, metric, until, since)
     return _calculate_stats(year, tz, metric, until, since)
 
-@lru_cache(maxsize=12)
+@bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024)
 def _cached_stats(revision, year, tz, metric, until, since):
     return _calculate_stats(year, tz, metric, until, since)
 
