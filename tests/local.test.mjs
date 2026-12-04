@@ -757,3 +757,25 @@ test("DEV chronological reference order is invalidated after new history and swi
         const l=await memoryApi("analysis?kind=lifecycle");assert.equal(l.events,3);assert.equal(l.first,"2023-01-01");
     }finally{clearMemory();}
 });
+
+
+import {makeCompressedBackup} from "../app/static/backup.js";
+import {readBackupObject} from "../app/static/backup-reader.js";
+test("gzip backup roundtrip, magic detection, decompression bounds and atomic failure",async()=>{
+    clearMemory();
+    try{
+        await memoryApi("import?filename=sample.csv",{method:"POST",body:new Blob(["Track URI,Track Name,Artist Name(s)\nspotify:track:a,音楽,Artist\n"])});
+        const plain=await memoryApi("backup"),gzip=await memoryApi("backup?format=gzip");
+        assert.equal(gzip.type,"application/gzip");assert.deepEqual(await validateBackup(gzip),await validateBackup(plain));
+        const renamed=new Blob([gzip],{type:"application/octet-stream"});
+        await memoryApi("restore",{method:"POST",body:renamed});
+        assert.equal((await memoryApi("playlists")).length,1);
+        await assert.rejects(()=>memoryApi("restore",{method:"POST",body:gzip.slice(0,gzip.size-5)}));
+        assert.equal((await memoryApi("playlists")).length,1);
+        const expanded=new Blob(['{"events":['+' '.repeat(10000)+']}']).stream().pipeThrough(new CompressionStream("gzip")).pipeThrough(new DecompressionStream("gzip"));
+        await assert.rejects(()=>readBackupObject(expanded,new Set(["events"]),()=>{},()=>{},()=>{},100),/byte limit/);
+        const bad=await makeCompressedBackup({playlists:[],events:[],wrapped:[],albums:[],snapshots:[{playlist_id:99,versions:[]}]});
+        await assert.rejects(()=>memoryApi("restore",{method:"POST",body:bad}));
+        assert.equal((await memoryApi("playlists")).length,1);
+    }finally{clearMemory();}
+});

@@ -1,12 +1,14 @@
 // Read one top-level value / array element from a UTF-8 Blob, never the whole backup.
 const white=c=>c===32||c===9||c===10||c===13;
 const MAX_VALUE_CHARS=150*1024*1024;
-export async function readBackupObject(blob,arrayKeys,onArray,onRow,onScalar){
-    const reader=blob.stream().getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
-    let chunk="",i=0,eof=false;
+export async function readBackupObject(source,arrayKeys,onArray,onRow,onScalar,maxBytes=Infinity){
+    const reader=(source instanceof Blob?source.stream():source).getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+    let chunk="",i=0,eof=false,bytes=0;
     async function more(){
         while(i>=chunk.length&&!eof){
-            const {done,value}=await reader.read();eof=done;chunk=decoder.decode(value,{stream:!done});i=0;
+            const {done,value}=await reader.read();eof=done;
+            bytes+=value?.byteLength||0;if(bytes>maxBytes)throw Error("Expanded backup exceeds byte limit");
+            chunk=decoder.decode(value,{stream:!done});i=0;
         }
         return i<chunk.length;
     }
@@ -58,6 +60,6 @@ export async function readBackupObject(blob,arrayKeys,onArray,onRow,onScalar){
         await expect(125);
         if(await peek()!==-1)throw Error("Trailing backup data");
     }finally{
-        if(!eof)await reader.cancel();reader.releaseLock();
+        if(!eof)await reader.cancel().catch(()=>{});reader.releaseLock();
     }
 }

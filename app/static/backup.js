@@ -7,7 +7,7 @@ import {timestamp} from "./local-core.js";
 import {readBackupObject} from "./backup-reader.js";
 import {validateNotes} from "./research-notes.js";
 // Portable, normalized browser backup. Restore validates before replacing any store.
-const FORMAT="music-archive-backup",VERSION=2,MAX=600*1024*1024;
+const FORMAT="music-archive-backup",VERSION=2,MAX=600*1024*1024,MAX_EXPANDED=2*1024*1024*1024;
 const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const string=v=>typeof v==="string"&&v.length<=100000;
 const maybe=v=>v===null||v===undefined||string(v);
@@ -16,31 +16,70 @@ const validDate=v=>string(v)&&timestamp(v)===v;
 const fail=()=>{throw Error("Invalid or unsupported Music Archive backup.");};
 const pick=(x,keys)=>Object.fromEntries(keys.map(k=>[k,x[k]??null]));
 const arrayKeys=new Set(["playlists","events","wrapped","albums","snapshots","wrapped_details"]);
-export function makeBackup(s){
+// Shared token generator; never stringify the complete event collection.
+function* backupTokens(s){
     const data={format:FORMAT,version:VERSION,created_at:new Date().toISOString(),...s};
-    const parts=[];let bytes=0,buffer=[],chars=0;
-    function flush(){
-        if(!buffer.length)return;
-        const part=new Blob(buffer);bytes+=part.size;
-        if(bytes>MAX)throw Error("Backup exceeds 600 MiB.");
-        parts.push(part);buffer=[];chars=0;
-    }
-    function append(text){buffer.push(text);chars+=text.length;if(chars>=1024*1024)flush();}
-    append("{");let firstKey=true;
+    yield "{";let firstKey=true;
     for(const [key,value] of Object.entries(data)){
         if(value===undefined)continue;
-        if(!firstKey)append(",");firstKey=false;append(JSON.stringify(key)+":");
+        if(!firstKey)yield ",";firstKey=false;yield JSON.stringify(key)+":";
         if(Array.isArray(value)||(key==="events"&&value&&typeof value!=="string"&&typeof value[Symbol.iterator]==="function")){
-            append("[");let first=true;
-            for(const row of value){if(!first)append(",");first=false;append(JSON.stringify(row)??"null");}
-            append("]");
-        }else append(JSON.stringify(value)??"null");
+            yield "[";let first=true;
+            for(const row of value){if(!first)yield ",";first=false;yield JSON.stringify(row)??"null";}
+            yield "]";
+        }else yield JSON.stringify(value)??"null";
     }
-    append("}");flush();
+    yield "}";
+}
+function* backupChunks(s){
+    let buffer=[],chars=0;
+    for(const token of backupTokens(s)){
+        buffer.push(token);chars+=token.length;
+        if(chars>=1024*1024){yield buffer.join("");buffer=[];chars=0;}
+    }
+    if(buffer.length)yield buffer.join("");
+}
+export function makeBackup(s){
+    const parts=[];let bytes=0;
+    for(const chunk of backupChunks(s)){
+        const part=new Blob([chunk]);bytes+=part.size;
+        if(bytes>MAX)throw Error("Backup exceeds 600 MiB.");
+        parts.push(part);
+    }
     return new Blob(parts,{type:"application/json"});
+}
+export async function makeCompressedBackup(s){
+    if(typeof CompressionStream!=="function")throw Error("Compressed backups are unavailable in this browser.");
+    const encoder=new TextEncoder(),chunks=backupChunks(s);let expanded=0;
+    const source=new ReadableStream({
+        pull(controller){
+            const next=chunks.next();
+            if(next.done){controller.close();return;}
+            const bytes=encoder.encode(next.value);expanded+=bytes.byteLength;
+            if(expanded>MAX_EXPANDED)throw Error("Expanded backup exceeds 2 GiB.");
+            controller.enqueue(bytes);
+        },
+        cancel(){chunks.return();}
+    });
+    const reader=source.pipeThrough(new CompressionStream("gzip")).getReader(),parts=[];
+    let size=0,done=false;
+    try{
+        while(true){
+            const r=await reader.read();if(r.done){done=true;break;}
+            size+=r.value.byteLength;if(size>MAX)throw Error("Backup exceeds 600 MiB.");
+            parts.push(r.value);
+        }
+        return new Blob(parts,{type:"application/gzip"});
+    }finally{
+        if(!done)await reader.cancel().catch(()=>{});
+        reader.releaseLock();
+    }
 }
 export async function validateBackup(body,{asMap=false,intern=v=>v}={}){
     if(!(body instanceof Blob)||body.size>MAX)fail();
+    const magic=new Uint8Array(await body.slice(0,2).arrayBuffer()),gzip=magic[0]===0x1f&&magic[1]===0x8b;
+    if(gzip&&typeof DecompressionStream!=="function")throw Error("Compressed backups are unavailable in this browser.");
+    const stream=gzip?body.stream().pipeThrough(new DecompressionStream("gzip")):body.stream();
     const names=new Set(),ids=new Set(),years=new Set(),albumIds=new Set(),snapshotIds=new Set(),detailYears=new Set();
     const playlists=[],eventMap=new Map(),wrapped=[],albums=[],history=[],wrapped_details=[];
     const metadata=Object.create(null),present=new Set();
@@ -80,11 +119,11 @@ export async function validateBackup(body,{asMap=false,intern=v=>v}={}){
         }
     };
     try{
-        await readBackupObject(body,arrayKeys,key=>present.add(key),(key,row)=>handlers[key](row),(key,value)=>{
+        await readBackupObject(stream,arrayKeys,key=>present.add(key),(key,row)=>handlers[key](row),(key,value)=>{
             if(arrayKeys.has(key)){if(key!=="wrapped_details"||value!==null)fail();}
             else if(key==="research_notes")metadata.research_notes=validateNotes(value);
             else if(key==="format"||key==="version")metadata[key]=value;
-        });
+        },gzip?MAX_EXPANDED:MAX);
     }catch{fail();}
     if(metadata.format!==FORMAT||![1,VERSION].includes(metadata.version)||!["playlists","events","wrapped","albums"].every(k=>present.has(k)))fail();
     const byId=new Map(playlists.map(p=>[p.id,p]));
