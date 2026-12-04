@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.2 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.3 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -79,6 +79,12 @@ Availability depends on Exportify and Spotify API changes. Exportify source: [wa
 The export may take time. Its last timestamp determines the actual coverage. See [Understanding my data](https://support.spotify.com/article/understanding-my-data/). The ordinary account-data export is not yet supported as a listening-history source.
 
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
+
+## Annual ranking history
+
+Open Rankings → Ranking history for a selected year range (up to 100 years), Top 10/25/50/100, artists/tracks/albums and either listening duration or positive-duration event count. The summary contains the best full rank, years in top, longest verified consecutive top streak, returns, last selected year rank and maximum annual listening share. Search covers all heard entities, even those never in the selected top; results are paginated. Select a name to show annual full ranks, signed changes, recorded listening time, event count, listening share and status. Toggle rank (logarithmic scale) and share charts. Shares use total recorded listening time, regardless of the rank metric.
+
+All metrics are scoped to the selected years. A first observed entry is not necessarily a lifetime first. A return requires a recorded year outside the top after an earlier top appearance; an entirely missing year alone cannot establish an exit. Missing years break verified consecutive streaks, have null shares, and are not connected in charts. Ranks are not invented for unheard entities; when the year has positive listening events, zero share means no recorded listens for that entity. Boundary years may be partial; internal export gaps cannot be detected reliably. Ties use name and identity. Artist identity is the primary credited artist name from the export.
 
 ## Ranking movements and daily calendar
 

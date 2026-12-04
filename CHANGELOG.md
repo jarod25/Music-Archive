@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.3 — annual ranking history
+
+- Full annual ranks, historical best, top-year counts, verified consecutive streaks, first observed entries and confirmed returns.
+- Annual listening-time shares and rank changes; rank/share charts and individual yearly detail.
+- Search across all heard entities, sortable paginated summary, explicit missing-year and boundary-year coverage states.
+- Shared DEV/PROD analytics, EN/FR labels and regression tests including a 100k-event synthetic calculation.
+
 ## 0.7.2 — ranking movements and daily calendar
 
 - Compare any two date ranges, with year presets and Top 10/25/50/100 across artists, tracks and albums.
