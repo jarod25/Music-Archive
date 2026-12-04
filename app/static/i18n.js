@@ -1,5 +1,7 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Recap data":"Données du récapitulatif",
+    "The same statistics as the image, available as text.":"Les mêmes statistiques que sur l’image, disponibles sous forme de texte.",
     "Search archive":"Rechercher dans l’archive",
     "Find music across your listening history and imported playlists.":"Retrouvez votre musique dans l’historique d’écoute et les playlists importées.",
     "Music recap":"Récapitulatif musical",
@@ -48,7 +50,6 @@ const fr = {
     "Stayed in top":"Maintien dans le top",
     "Returned to top":"Retour dans le top",
     "In top after missing year":"Dans le top après une année sans données",
-    "Left top":"Sortie du top",
     "No recorded plays for this item":"Aucune écoute enregistrée pour cet élément",
     "Outside top":"Hors du top",
     "No listening data for year":"Aucune donnée d’écoute pour cette année",

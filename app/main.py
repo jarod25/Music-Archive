@@ -12,6 +12,7 @@ import re
 from threading import BoundedSemaphore
 import zipfile
 from collections import Counter
+from functools import lru_cache
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -277,6 +278,18 @@ def analytics_source(history: bool = False):
         raise HTTPException(404, "Not found")
     return _analytics_source(history)
 
+@lru_cache(maxsize=16)
+def _cached_analysis(revision, key):
+    return _calculate_analysis(dict(key))
+
+def _calculate_analysis(params):
+    kind = params["kind"]
+    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades")), params=params)
+    result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
+    if result.returncode:
+        raise HTTPException(400, "Unable to calculate analysis.")
+    return json.loads(result.stdout)
+
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int = 25, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
     if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades") or len(q)>500 or len(entity)>2000 or len(tz)>100:
@@ -285,11 +298,13 @@ def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
         params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
-        payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades")), params=params)
-        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
-        if result.returncode:
-            raise HTTPException(400, "Unable to calculate analysis.")
-        return json.loads(result.stdout)
+        if MODE == "prod":
+            if not DB.is_file():
+                raise HTTPException(503, "Archive database is not initialized.")
+            s = DB.stat()
+            revision = (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
+            return _cached_analysis(revision, tuple(sorted(params.items())))
+        return _calculate_analysis(params)
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(503, "Analysis timed out.") from exc
     except OSError as exc:

@@ -163,6 +163,12 @@ def main():
             page.goto(base + "/#recap")
             expect(page.locator("#recap-canvas")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Recap mobile overflow"
+            for route, selector in [("search","#archive-search"),("artists","#ranking"),("movements","#movement-form"),("evolution","#evolution-form"),("playlists","#librarytabs"),("records","#activitytabs")]:
+                page.goto(base + "/#" + route)
+                expect(page.locator(selector)).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"Mobile overflow: {route}"
+            page.goto(base + "/#recap")
+            expect(page.locator("#recap-canvas")).to_be_visible()
             page.locator("#language").select_option("fr")
             expect(page.get_by_role("button", name="Télécharger le PNG")).to_be_visible()
             page.locator("#language").select_option("en")

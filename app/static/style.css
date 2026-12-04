@@ -212,3 +212,9 @@ td.number { white-space:nowrap; text-align:right; }
 .search-detail>div{flex:1;min-width:180px}
 .search-cover{width:128px;height:128px;object-fit:cover;border-radius:6px}
 .search-collections{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px}
+
+.calendar-months{display:grid;grid-template-columns:repeat(54,12px);gap:4px;width:max-content;height:21px;color:var(--muted);font-size:10px;white-space:nowrap;align-items:start}
+.calendar-months span{grid-row:1}
+.recap-subhead{margin:18px 0 4px}
+#heading:focus{outline:none}
+@media(max-width:720px){.page-header{flex-wrap:wrap}.movement-controls label{min-width:0}.movement-controls input,.movement-controls select{max-width:100%}}

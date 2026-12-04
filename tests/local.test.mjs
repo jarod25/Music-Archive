@@ -209,3 +209,13 @@ test("500k-event recap and search scale regression",()=>{
     assert.equal(a.ms,500000000);assert.equal(a.distinct_tracks,3000);assert.equal(s.total,3000);assert.equal(s.rows.length,25);
     console.log("500k-event recap and search:",Math.round(performance.now()-begin),"ms");
 });
+
+import {readFileSync} from "node:fs";
+test("literal UI translation keys are present and preferences preserve source language",async()=>{
+    const app=readFileSync(new URL("../app/static/app.js",import.meta.url),"utf8"),html=readFileSync(new URL("../app/static/index.html",import.meta.url),"utf8"),dictionary=readFileSync(new URL("../app/static/i18n.js",import.meta.url),"utf8");
+    const keys=new Set([...dictionary.matchAll(/"((?:[^"\\]|\\.)*)"\s*:/g)].map(m=>JSON.parse('"'+m[1]+'"')));
+    const used=[...app.matchAll(/\b(?:tr|t|panel|stat|empty)\("((?:[^"\\]|\\.)*)"/g),...html.matchAll(/data-i18n="([^"]+)"/g)].map(m=>m[1]);
+    assert.deepEqual([...new Set(used.filter(k=>!keys.has(k)))],[]);
+    const {setLanguage,t}=await import("../app/static/i18n.js");
+    setLanguage("fr");assert.equal(t("Download PNG"),"Télécharger le PNG");setLanguage("en");assert.equal(t("Download PNG"),"Download PNG");
+});

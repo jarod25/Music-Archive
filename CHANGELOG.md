@@ -2,7 +2,8 @@
 
 ## 0.7.6 — additional verification and refinements
 
-- Synthetic 500k-event search/recap checks, extended browser flows, CSV safety and explicit coverage warnings.
+- Synthetic 500k-event search/recap checks, extended mobile/browser flows, literal French dictionary coverage check, CSV safety and explicit coverage warnings.
+- Month labels in the daily calendar, keyboard focus on page navigation, accessible recap data, filtered ranking CSVs and bounded production aggregate cache.
 
 ## 0.7.5 — global search and metadata
 

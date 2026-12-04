@@ -126,9 +126,10 @@ function rank(page){
         }));
     }
     root.innerHTML=nav+missing()+'<div id="rank-detail" aria-live="polite"></div>'+panel(rankNames[page],"Top 100 results. Search filters this ranking.",
-        '<div class="toolbar"><input id="search" value="'+esc(rankQuery)+'" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"><label>'+tr("Sort by")+' <select id="metric" aria-label="'+tr("Sort by")+'"><option value="ms">'+tr("Time listened")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label></div><div id="ranking">'+draw(rankQuery)+'</div>');
+        '<div class="toolbar"><input id="search" value="'+esc(rankQuery)+'" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"><label>'+tr("Sort by")+' <select id="metric" aria-label="'+tr("Sort by")+'"><option value="ms">'+tr("Time listened")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label></div><div id="ranking">'+draw(rankQuery)+'</div>','<button id="ranking-csv">'+tr("Download CSV")+'</button>');
     $("#metric").value=metric;$("#metric").onchange=e=>{metric=e.target.value;refresh();};
     $("#search").oninput=e=>{rankQuery=e.target.value;$("#ranking").innerHTML=draw(rankQuery);};
+    $("#ranking-csv").onclick=()=>{const q=rankQuery.toLocaleLowerCase(locale()),rows=data[page].map((r,i)=>({...r,rank:i+1})).filter(r=>(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));downloadCsv([["Category",page,"Year",$("#year").value,"Time zone",$("#tz").value,"Until",$("#until").value,"Metric",metric],["Rank","Name","Artist","Listening milliseconds","Positive events"],...rows.map(r=>[r.rank,r.name,r.artist,r.ms,r.plays])],"music-archive-"+page+".csv");};
     let entityTicket=0;
     $("#ranking").onclick=async e=>{const b=e.target.closest("[data-entity]");if(!b)return;const view=$("#rank-detail"),ticket=run,seq=++entityTicket;view.innerHTML=empty("Loading…");view.scrollIntoView({block:"nearest"});
         try{const a=await analysisRequest("entity",{type:page,entity:b.dataset.entity,year:$("#year").value,tz:$("#tz").value,until:$("#until").value});if(ticket!==run||seq!==entityTicket)return;
@@ -171,10 +172,11 @@ async function movements(ticket){
         (s.start_a<=s.end_b&&s.start_b<=s.end_a?'<div class="notice">'+tr("The periods overlap; shared listening events contribute to both rankings.")+'</div>':"");
     const filters=[["all","All movements"],...Object.entries(movementNames).filter(([k])=>k!=="unavailable")];
     target.innerHTML=warning+panel("Period summary","Totals are not adjusted for unequal period length.",'<div class="movement-summary">'+period(a.a,"Reference period")+period(a.b,"Compared period")+'</div>')+
-        panel("Ranking changes","Union of both selected top lists. Ranks are calculated across every heard entity, including those outside the selected top.",'<div class="movement-counts">'+Object.entries(movementNames).filter(([k])=>k!=="unavailable").map(([k,label])=>'<div><small>'+tr(label)+'</small><strong>'+fmt(a.counts[k])+'</strong></div>').join("")+'</div><div class="toolbar"><label>'+tr("Movement filter")+' <select id="movement-filter">'+filters.map(([k,label])=>'<option value="'+k+'">'+tr(label)+'</option>').join("")+'</select></label><input id="movement-search" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"></div><div id="movement-table"></div><p class="movement-note">'+tr("A top-list entry does not necessarily mean a first-ever listen. Ties are ordered by name and identity.")+'</p>');
+        panel("Ranking changes","Union of both selected top lists. Ranks are calculated across every heard entity, including those outside the selected top.",'<div class="movement-counts">'+Object.entries(movementNames).filter(([k])=>k!=="unavailable").map(([k,label])=>'<div><small>'+tr(label)+'</small><strong>'+fmt(a.counts[k])+'</strong></div>').join("")+'</div><div class="toolbar"><label>'+tr("Movement filter")+' <select id="movement-filter">'+filters.map(([k,label])=>'<option value="'+k+'">'+tr(label)+'</option>').join("")+'</select></label><input id="movement-search" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"></div><div id="movement-table"></div><button id="movement-csv" class="text-button">'+tr("Download CSV")+'</button><p class="movement-note">'+tr("A top-list entry does not necessarily mean a first-ever listen. Ties are ordered by name and identity.")+'</p>');
+    const filteredRows=()=>{const q=$("#movement-search").value.toLocaleLowerCase(locale());return a.rows.filter(r=>(movementFilter==="all"||r.status===movementFilter)&&(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));};
+    $("#movement-csv").onclick=()=>downloadCsv([["Category",a.type,"Metric",a.metric,"Top",a.limit,"Reference start",s.start_a,"Reference end",s.end_a,"Compared start",s.start_b,"Compared end",s.end_b,"Time zone",s.tz],["Name","Artist","Reference rank","Compared rank","Rank change","Movement","Reference milliseconds","Compared milliseconds","Reference positive events","Compared positive events"],...filteredRows().map(r=>[r.name,r.artist,r.a?.rank,r.b?.rank,r.delta,r.status,r.a?.ms,r.b?.ms,r.a?.plays,r.b?.plays])],"music-archive-ranking-changes.csv");
     function draw(){
-        const q=$("#movement-search").value.toLocaleLowerCase(locale());
-        const rows=a.rows.filter(r=>(movementFilter==="all"||r.status===movementFilter)&&(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));
+        const rows=filteredRows();
         $("#movement-table").innerHTML=table([a.type==="artists"?"Artist":a.type==="tracks"?"Track":"Album","Reference rank","Compared rank","Rank change","Movement",a.metric==="ms"?"Reference listening time":"Reference plays",a.metric==="ms"?"Compared listening time":"Compared plays"],rows.map(r=>[
             '<span class="track-name">'+esc(r.name)+'</span>'+(r.artist?'<small>'+esc(r.artist)+'</small>':""),rank(r.a),rank(r.b),
             '<span class="rank-change '+(r.delta>0?"gain":r.delta<0?"loss":"")+'">'+(r.delta===null?"—":r.delta>0?"↑ +"+fmt(r.delta):r.delta<0?"↓ −"+fmt(-r.delta):"— 0")+'</span>',
@@ -245,14 +247,17 @@ function listeningCalendar(){
     if(!available.includes(calendarYear))calendarYear=available.at(-1);
     const y=calendarYear,first=new Date(y+"-01-01T00:00:00Z"),last=new Date(y+"-12-31T00:00:00Z"),offset=(first.getUTCDay()+6)%7;
     const values=new Map(data.days.map(x=>[x.label,x.ms])),max=Math.max(1,...data.days.filter(x=>x.label.startsWith(y+"-")).map(x=>x.ms));
-    const cells=[];let date=new Date(first);
+    const cells=[],monthLabels=[];let date=new Date(first),index=offset;
+    const monthFormat=new Intl.DateTimeFormat(locale(),{month:"short",timeZone:"UTC"});
     for(let i=0;i<offset;i++)cells.push('<span class="calendar-pad"></span>');
     while(date<=last){
         const day=date.toISOString().slice(0,10),ms=values.get(day)||0,level=ms?Math.ceil(4*ms/max):0;
+        if(date.getUTCDate()===1)monthLabels.push('<span style="grid-column:'+(Math.floor(index/7)+1)+'">'+esc(monthFormat.format(date))+'</span>');
+        index++;
         cells.push('<button type="button" class="calendar-day" data-day="'+day+'" data-ms="'+ms+'" style="--level:'+level+'" aria-label="'+esc(day+" · "+hours(ms))+'" title="'+esc(day+" · "+hours(ms))+'"></button>');
         date.setUTCDate(date.getUTCDate()+1);
     }
-    return '<div class="toolbar"><label>'+tr("Year")+' <select id="calendar-year">'+available.map(v=>'<option value="'+v+'" '+(v===y?"selected":"")+'>'+v+'</option>').join("")+'</select></label><span id="calendar-value" aria-live="polite"></span></div><div class="calendar-scroll"><div class="calendar-days">'+cells.join("")+'</div></div><div class="heat-legend">'+tr("Less")+[0,1,2,3,4].map(v=>'<i style="--intensity:'+(v? v/4:.06)+'"></i>').join("")+tr("More")+'</div>';
+    return '<div class="toolbar"><label>'+tr("Year")+' <select id="calendar-year">'+available.map(v=>'<option value="'+v+'" '+(v===y?"selected":"")+'>'+v+'</option>').join("")+'</select></label><span id="calendar-value" aria-live="polite"></span></div><div class="calendar-scroll"><div class="calendar-months" aria-hidden="true">'+monthLabels.join("")+'</div><div class="calendar-days">'+cells.join("")+'</div></div><div class="heat-legend">'+tr("Less")+[0,1,2,3,4].map(v=>'<i style="--intensity:'+(v? v/4:.06)+'"></i>').join("")+tr("More")+'</div>';
 }
 
 async function records(ticket=run){
@@ -446,6 +451,7 @@ async function recapView(ticket){
     const labels={title:t("My music recap"),time:t("Minutes listened"),minutes:fmt(Math.round(a.ms/60000)),artists:t("Artists"),tracks:t("Tracks"),days:t("Active listening days"),artistCount:fmt(a.distinct_artists),trackCount:fmt(a.distinct_tracks),dayCount:fmt(a.active_days),topArtists:t("Artists"),topTracks:t("Tracks"),topAlbums:t("Albums"),partial:t("Partial archive coverage · Music Archive"),source:t("Calculated from imported listening history"),metric:t(s.metric==="ms"?"Ranked by listening time":"Ranked by positive-duration listens")};
     const decadeRows=decades.decades.map(r=>[String(r.decade)+"s",hours(r.ms),fmt(r.plays),percent(r.ms/decades.total_ms)]);
     target.innerHTML=(a.partial?'<div class="notice">'+tr("One or both periods extend outside the recorded archive. Results may be incomplete.")+'</div>':"")+panel("Recap preview","Download a PNG created locally in your browser.",'<canvas id="recap-canvas" class="recap-canvas" role="img" aria-label="'+tr("Recap preview")+'"></canvas><div class="toolbar recap-checks"><button id="recap-png" class="primary">'+tr("Download PNG")+'</button><button id="recap-csv">'+tr("Download CSV")+'</button></div>')+
+        panel("Recap data","The same statistics as the image, available as text.",stat("Total listening time",hours(a.ms))+stat("Plays with listening time",fmt(a.plays))+stat("Tracks played",fmt(a.distinct_tracks))+stat("Artists listened to",fmt(a.distinct_artists))+stat("Active listening days",fmt(a.active_days))+[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]].filter(([kind])=>s[kind]).map(([kind,label])=>'<h3 class="recap-subhead">'+tr(label)+'</h3>'+table(["Rank","Name","Time listened","Plays with listening time"],a[kind].map((r,i)=>[fmt(i+1),esc(r.name)+(r.artist?'<small>'+esc(r.artist)+'</small>':""),hours(r.ms),fmt(r.plays)]))).join(""))+
         panel("Listening by album release decade","Exact Spotify track URI match against imported playlist release dates. Missing or conflicting dates remain separate.",stat("Listening time with matched release decade",percent(decades.matched_ms/decades.total_ms))+stat("Unknown release date",hours(decades.unknown_ms))+stat("Conflicting release decades",hours(decades.ambiguous_ms))+table(["Decade","Time listened","Plays with listening time","Share of listening time"],decadeRows));
     const canvas=$("#recap-canvas");drawRecap(canvas,a,s,labels);
     $("#recap-png").onclick=()=>canvas.toBlob(blob=>{if(blob)downloadBlob(blob,"music-archive-"+s.start_a+"-"+s.end_a+".png");},"image/png");
@@ -502,7 +508,7 @@ async function refresh(){
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
-window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();});
+window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();$("#heading").setAttribute("tabindex","-1");$("#heading").focus({preventScroll:true});window.scrollTo(0,0);});
 ["year","tz","until"].forEach(id=>$("#"+id).onchange=()=>{timelineMode=null;$("#status").textContent="";refresh();});
 $("#clearfilters").onclick=()=>{$("#year").value="all";$("#tz").value="UTC";$("#until").value="";timelineMode=null;$("#status").textContent="";refresh();};
 refresh();

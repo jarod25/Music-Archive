@@ -82,7 +82,7 @@ You can import new archives later: matching history events are deduplicated. The
 
 ## Music recap and global search
 
-**Music recap** builds a custom summary for any inclusive date range using the recorded history, not official Wrapped statistics. Select the time zone, ranking metric, Top 5/10, artists/tracks/albums, Mint/Copper and story (1080×1920), square (1080×1080) or landscape (1920×1080). PNG images are rendered with local Canvas and fonts, and CSV includes the underlying metrics. Missing or partial coverage is signalled. No external image service or AI is used. CSV text is escaped against spreadsheet formula injection.
+**Music recap** builds a custom summary for any inclusive date range using the recorded history, not official Wrapped statistics. Select the time zone, ranking metric, Top 5/10, artists/tracks/albums, Mint/Copper and story (1080×1920), square (1080×1080) or landscape (1920×1080). PNG images are rendered with local Canvas and fonts, and CSV includes the underlying metrics. Recap data is also available as structured text for accessibility. Ranking and ranking-change views export their currently filtered results as CSV. Missing or partial coverage is signalled. No external image service or AI is used. CSV text is escaped against spreadsheet formula injection.
 
 The recap also shows listening by album release decade. It matches exact Spotify track URIs against imported playlist metadata; missing dates and conflicting decades remain separate. This does not infer a song's recording date.
 
@@ -128,7 +128,7 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 The development demo has no persistent music storage or upload backend. Its dedicated worker performs imports and calculations in memory. An explicit manual backup contains personal data and is saved only by the visitor. Browser language and accent preferences are not music data.
 
-Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
+Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. Production caches at most 16 aggregate responses keyed by the immutable database file revision; the cache does not contain raw event collections. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
 
 Playlist display names normalize Unicode, spacing, underscores and common acronyms while preserving emoji grapheme clusters. Original filename stems remain the import identities. Exportify cannot reliably recover the original Spotify title capitalization or omitted characters; the formatting is best effort.
 
