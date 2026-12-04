@@ -22,10 +22,17 @@ export function archiveSearch(playlists,events,params={}){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
     if(!query&&!selected)return {rows:[],total:0,offset,page_size:25,detail:null};
-    const catalog=new Map(),parts=query.split(" ").filter(Boolean);
-    const matches=(name,artist="")=>parts.every(p=>norm(name+" "+(artist||"")).includes(p));
+    const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map();
+    const matches=(name,artist="")=>{
+        const k=name+"\u0000"+(artist||"");
+        if(matchCache.has(k))return matchCache.get(k);
+        const normalized=norm(name+" "+(artist||"")),ok=parts.every(p=>normalized.includes(p));
+        if(matchCache.size<25000)matchCache.set(k,ok);
+        return ok;
+    };
     function add(type,id,name,artist,source,ms=0,playlist=null,art=null){
         if(!name)return;
+        if(kind!=="all"&&kind!==type&&!selected)return;
         const key=JSON.stringify([type,id]);
         if(key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
         let r=catalog.get(key);
