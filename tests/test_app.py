@@ -116,3 +116,17 @@ def test_ranking_comparison_server(client, monkeypatch):
     d=r.json()
     assert d["comparable"] and d["rows"][0]["status"] == "same"
     assert d["a"]["ms"] == 120000 and d["b"]["ms"] == 60000
+
+def test_annual_ranking_history_server(client, monkeypatch):
+    raw = json.dumps([event("2024-01-01T00:00:00Z",120000),event("2026-01-01T00:00:00Z",60000)])
+    assert upload(client,"history.json",raw).status_code == 200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/analysis",params=dict(kind="ranking-history",type="artists",from_year="2024",to_year="2026",limit=10,entity="Example Artist"))
+    assert r.status_code == 200
+    d=r.json()["detail"]
+    assert d["best_rank"] == 1 and d["top_years"] == 2 and d["returns"] == 0
+    assert d["timeline"][1]["status"] == "unobserved"
+    assert d["timeline"][2]["status"] == "after_gap"

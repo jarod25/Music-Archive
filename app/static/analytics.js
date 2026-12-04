@@ -180,6 +180,93 @@ export function rankingComparison(events,params={}){
         counts:Object.fromEntries(["entered","exited","up","down","same","unavailable"].map(s=>[s,rows.filter(r=>r.status===s).length]))};
 }
 
+// Annual rankings are calculated from all positive-duration events, before any top-N truncation.
+// A gap without observations never establishes an exit or a return on its own.
+const orderedText=(a,b)=>a<b?-1:a>b?1:0;
+export function annualRankingHistory(events,params={}){
+    const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
+    const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
+    if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
+    const dayOf=localClock(tz),annual=new Map(),catalog=new Map();
+    let first=null,last=null;
+    for(const e of events){
+        const day=dayOf(e.ts);
+        if(!first||day<first)first=day;if(!last||day>last)last=day;
+        const year=Number(day.slice(0,4));
+        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:new Map(),first:day,last:day});
+        const p=annual.get(year);
+        if(day<p.first)p.first=day;if(day>p.last)p.last=day;
+        if(e.ms<=0)continue;
+        const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
+        const id=type==="artists"?artist:type==="tracks"?(e.uri||JSON.stringify([artist,e.title])):JSON.stringify([artist,album]);
+        const name=type==="artists"?artist:type==="tracks"?e.title:album;
+        if(!catalog.has(id))catalog.set(id,{id,name,artist:type==="artists"?null:artist});
+        const r=p.items.get(id)||{id,ms:0,plays:0};
+        r.ms+=e.ms;r.plays++;p.items.set(id,r);p.ms+=e.ms;p.plays++;
+    }
+    const available=[...annual.keys()].sort((a,b)=>a-b);
+    if(!available.length)return {years:[],rows:[],total:0,offset:0,detail:null,coverage_start:null,coverage_end:null};
+    const start=Number(params.from_year||available[0]),end=Number(params.to_year||available.at(-1));
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end>9999||start>end||end-start>=100)throw Error("Choose a valid year range of at most 100 years.");
+    const years=[],candidates=new Set();
+    for(let year=start;year<=end;year++){
+        const p=annual.get(year);
+        if(p?.plays){
+            const ranked=[...p.items.values()].sort((a,b)=>b[metric]-a[metric]||orderedText(catalog.get(a.id).name,catalog.get(b.id).name)||orderedText(a.id,b.id));
+            ranked.forEach((r,i)=>{r.rank=i+1;if(i<limit)candidates.add(r.id);});
+        }
+        years.push({year,observed:!!p?.plays,ms:p?.ms||0,plays:p?.plays||0,distinct:p?.items.size||0,
+            first:p?.first||null,last:p?.last||null,boundary:!first||year<=Number(first.slice(0,4))||year>=Number(last.slice(0,4))});
+    }
+    // Search all entities heard in the selected years when requested, not only top members.
+    if(scope==="all"||q||entity)for(const y of years)for(const id of annual.get(y.year)?.items.keys()||[])candidates.add(id);
+    const query=q.trim().toLowerCase(),summaries=[];
+    let detail=null;
+    function summarize(id,withTimeline=false){
+        const item=catalog.get(id);
+        let best=null,topYears=0,longest=0,current=0,returns=0,everTop=false,observedExit=false,previous=null,firstTop=null,lastTop=null,peakShare=0,totalMs=0,heardYears=0;
+        const timeline=[];
+        for(const y of years){
+            const r=annual.get(y.year)?.items.get(id),rank=r?.rank??null,top=rank!==null&&rank<=limit;
+            const share=y.observed?(r?.ms||0)/y.ms:null;
+            if(r){heardYears++;totalMs+=r.ms;if(best===null||rank<best)best=rank;}
+            if(share!==null)peakShare=Math.max(peakShare,share);
+            let status="unobserved";
+            if(y.observed){
+                if(top){
+                    topYears++;if(firstTop===null)firstTop=y.year;lastTop=y.year;
+                    if(!everTop)status="first";
+                    else if(previous?.top)status="retained";
+                    else if(observedExit){status="returned";returns++;}
+                    else status="after_gap";
+                    everTop=true;observedExit=false;current++;longest=Math.max(longest,current);
+                }else{
+                    status=previous?.top?"exited":rank===null?"unheard":"outside";
+                    if(everTop)observedExit=true;
+                    current=0;
+                }
+            }else current=0;
+            const delta=y.observed&&previous?.observed&&rank!==null&&previous.rank!==null?previous.rank-rank:null;
+            if(withTimeline)timeline.push({year:y.year,rank,ms:y.observed?(r?.ms||0):null,plays:y.observed?(r?.plays||0):null,share,top,status,delta});
+            previous={observed:y.observed,rank,top};
+        }
+        return {...item,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
+    }
+    for(const id of candidates){
+        const item=catalog.get(id);
+        if(entity===id)detail=summarize(id,true);
+        if((item.name+" "+(item.artist||"")).toLowerCase().includes(query)){
+            const row=summarize(id);
+            if(row.heard_years&&(scope==="all"||query||row.top_years))summaries.push(row);
+        }
+    }
+    const asc=v=>v??Infinity;
+    const ordering={best:(a,b)=>asc(a.best_rank)-asc(b.best_rank),years:(a,b)=>b.top_years-a.top_years,streak:(a,b)=>b.longest_streak-a.longest_streak,returns:(a,b)=>b.returns-a.returns,recent:(a,b)=>asc(a.recent_rank)-asc(b.recent_rank),share:(a,b)=>(b.peak_share??-1)-(a.peak_share??-1),name:(a,b)=>orderedText(a.name,b.name)};
+    summaries.sort((a,b)=>ordering[sort](a,b)||orderedText(a.name,b.name)||orderedText(a.id,b.id));
+    return {years,rows:summaries.slice(offset,offset+pageSize),total:summaries.length,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
+        observed_years:years.filter(y=>y.observed).length};
+}
+
 export function analysis(playlists,events,params={}){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
@@ -188,6 +275,7 @@ export function analysis(playlists,events,params={}){
         case "history":return historyAnalysis(events,playlists,params);
         case "entity":return entityAnalysis(events,params);
         case "ranking-comparison":return rankingComparison(events,params);
+        case "ranking-history":return annualRankingHistory(events,params);
         default:throw Error("Unknown analysis");
     }
 }

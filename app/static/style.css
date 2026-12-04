@@ -191,3 +191,16 @@ td.number { white-space:nowrap; text-align:right; }
 .calendar-day{min-height:0;width:12px;height:12px;padding:0;border:0;border-radius:2px;background:color-mix(in srgb,var(--accent) calc(var(--level)*25%),var(--raised))}
 .calendar-day:hover{outline:1px solid var(--accent)}
 @media(max-width:720px){.movement-periods,.movement-summary{grid-template-columns:1fr}}
+
+.evolution-controls{margin-top:0}
+.evolution-query{flex:1;min-width:170px}
+.evolution-query input{max-width:none;min-width:0;width:100%}
+.year-coverage-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.year-coverage{padding:7px 10px;border:1px solid var(--line);border-radius:5px;font-weight:600;background:var(--raised)}
+.year-coverage small{display:block;font-weight:400;font-size:10px}
+.coverage-boundary{border-style:dashed}
+.coverage-missing{opacity:.7;background:transparent}
+.evolution-detail-heading{margin-bottom:14px}
+.evolution-pagination{margin-top:16px;justify-content:space-between}
+.evolution-chart{max-height:300px}
+@media(max-width:720px){.evolution-controls label{min-width:125px;flex:1}.evolution-controls input,.evolution-controls select{max-width:100%}.evolution-chart{min-width:0}}

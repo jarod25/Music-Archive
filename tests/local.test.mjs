@@ -127,3 +127,51 @@ test("ranking movement uses complete ranks and distinguishes top entries from un
     const tz=rankingComparison([event("A",2024,1000),{...event("A",2025,1000),ts:"2024-12-31T23:00:00.000Z"}],{...p,tz:"Asia/Tokyo"});
     assert.equal(tz.b.plays,1);
 });
+
+import {annualRankingHistory} from "../app/static/analytics.js";
+test("annual rank history, streaks, returns, full ranks and missing years",()=>{
+    const e=(artist,y,ms)=>({ts:y+"-06-01T00:00:00.000Z",ms,artist,title:"Song",uri:"spotify:track:"+artist,album:"Album"});
+    const events=[e("A",2020,1000),e("A",2021,2000),e("B",2021,2000),...Array.from({length:15},(_,i)=>e("Other "+i,2022,1000+i)),e("A",2022,100),e("A",2024,2000),e("B",2024,1000),e("A",2026,1000)];
+    const p={limit:10,from_year:2020,to_year:2026,entity:"A"};
+    const r=annualRankingHistory(events,p),a=r.detail;
+    assert.equal(a.best_rank,1);
+    assert.equal(a.top_years,4);
+    assert.equal(a.longest_streak,2);
+    assert.equal(a.current_streak,1);
+    assert.equal(a.returns,1);
+    assert.equal(a.first_top,2020);
+    assert.equal(a.last_top,2026);
+    assert.equal(a.timeline[1].share,.5);
+    assert.equal(a.timeline[2].rank,16);
+    assert.equal(a.timeline[2].delta,-15);
+    assert.equal(a.timeline[2].status,"exited");
+    assert.equal(a.timeline[3].status,"unobserved");
+    assert.equal(a.timeline[3].share,null);
+    assert.equal(a.timeline[4].status,"returned");
+    assert.equal(a.timeline[4].delta,null);
+    assert.equal(a.timeline[6].status,"after_gap");
+    assert.equal(a.timeline[6].delta,null);
+    assert.equal(r.years[3].observed,false);
+    assert.equal(annualRankingHistory(events,{...p,from_year:2024}).detail.returns,0);
+    assert.equal(annualRankingHistory(events,{...p,q:"Other 0",entity:"Other 0"}).detail.best_rank,15);
+    assert.equal(annualRankingHistory(events,{...p,to_year:2025}).detail.current_streak,0);
+    assert.throws(()=>annualRankingHistory(events,{...p,from_year:2027}));
+    assert.throws(()=>annualRankingHistory(events,{...p,limit:5}));
+    assert.equal(annualRankingHistory([],p).total,0);
+});
+test("annual ranking history handles absent entities, zero events, ties and time zones",()=>{
+    const e=(artist,ts,ms=100)=>({ts,ms,artist,title:artist,uri:"spotify:track:"+artist,album:"Album"});
+    const events=[e("A","2024-12-31T23:59:00.000Z"),e("B","2025-01-02T00:00:00.000Z"),e("C","2025-01-02T00:00:00.000Z",0),e("B","2026-01-01T00:00:00.000Z"),e("A","2027-01-01T00:00:00.000Z")];
+    const a=annualRankingHistory(events,{entity:"A",tz:"Asia/Tokyo",limit:10}).detail;
+    assert.equal(a.timeline[0].year,2025);assert.equal(a.timeline[0].rank,1);
+    assert.equal(a.timeline[1].rank,null);assert.equal(a.timeline[1].share,0);assert.equal(a.timeline[1].status,"exited");
+    assert.equal(a.timeline[2].status,"returned");
+    assert.equal(annualRankingHistory(events,{q:"C"}).total,0);
+});
+test("annual rank history synthetic scale and bounded pages",()=>{
+    const start=Date.UTC(2013,0,1),events=Array.from({length:100000},(_,i)=>({ts:new Date(start+i*3600000).toISOString(),uri:"spotify:track:"+i%1000,title:"Track "+i%1000,artist:"Artist "+i%200,album:"Album",ms:120000}));
+    const begin=performance.now(),a=annualRankingHistory(events,{limit:100,scope:"all",entity:"Artist 1"});
+    assert.equal(a.total,200);assert.equal(a.rows.length,25);assert.equal(a.detail.timeline.length,a.years.length);
+    assert.equal(a.years.reduce((s,y)=>s+y.plays,0),100000);
+    console.log("100k-event annual ranking history:",Math.round(performance.now()-begin),"ms");
+});

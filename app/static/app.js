@@ -43,12 +43,13 @@ const routes={
     tracks:["Rankings","Explore the artists, tracks and albums you listen to most."],
     albums:["Rankings","Explore the artists, tracks and albums you listen to most."],
     movements:["Rankings","Compare your music rankings between two periods."],
+    evolution:["Rankings","Explore your ranking history across all recorded years."],
     records:["Listening","Find your most active periods and listening habits."],
     playlists:["Playlists","Browse your imported playlist snapshots."],
     imports:["Import data","Import your Spotify history and playlist files."]
 };
 const rankNames={artists:"Artists",tracks:"Tracks",albums:"Albums"};
-const rankTabs=page=>'<div class="tabs">'+Object.entries({...rankNames,movements:"Ranking changes"}).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+' >'+tr(label)+'</a>').join("")+'</div>';
+const rankTabs=page=>'<div class="tabs">'+Object.entries({...rankNames,movements:"Ranking changes",evolution:"Ranking history"}).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+' >'+tr(label)+'</a>').join("")+'</div>';
 let movementSettings=null,movementFilter="all",calendarYear="";
 let data,metric="ms",run=0,activePlaylist=null,offset=0,query="",rankQuery="",playlistQuery="",collectionFilter="all",activityTab="activity",timelineMode=null,importing=false;
 let libraryTab="collections",scopeId="",compareA="",compareB="",compareMode="shared",compareOffset=0,compareQuery="",listeningPlaylist="";
@@ -177,6 +178,62 @@ async function movements(ticket){
     }
     $("#movement-filter").value=movementFilter;$("#movement-filter").onchange=e=>{movementFilter=e.target.value;draw();};$("#movement-search").oninput=draw;draw();
 }
+let evolutionSettings=null,evolutionOffset=0,evolutionEntity="",evolutionChart="rank";
+const annualStatuses={first:"First observed top entry",retained:"Stayed in top",returned:"Returned to top",after_gap:"In top after missing year",exited:"Left top",unheard:"No recorded plays for this item",outside:"Outside top",unobserved:"No listening data for year"};
+const annualRank=r=>r===null?"—":"#"+fmt(r);
+const annualChange=d=>d===null?"—":d>0?"↑ +"+fmt(d):d<0?"↓ −"+fmt(-d):"0";
+function evolutionPlot(detail,years,mode,limit){
+    const W=720,H=250,left=56,right=18,top=20,bottom=40,innerW=W-left-right,innerH=H-top-bottom;
+    const plot=detail.timeline.map(r=>({year:r.year,v:mode==="rank"?r.rank:r.share,observed:r.status!=="unobserved"}));
+    const max=mode==="rank"?Math.max(1,limit,...plot.map(r=>r.v??0)):Math.max(.01,...plot.map(r=>r.v??0));
+    // Log rank scale avoids hiding top positions when a rank is in the thousands.
+    const Y=v=>mode==="rank"?top+innerH*Math.log(Math.max(1,v))/Math.log(Math.max(2,max)):top+innerH*(1-v/max);
+    const X=i=>left+(plot.length===1?innerW/2:i*innerW/(plot.length-1));
+    const ticks=mode==="rank"?[1,10,25,50,100,250,500,1000,2500,5000,10000,100000].filter(v=>v<=max):[0,max/4,max/2,max*.75,max];
+    let paths="",points="",segment=[];
+    const flush=()=>{if(segment.length>1)paths+='<polyline class="series" fill="none" points="'+segment.join(" ")+'"/>';segment=[];};
+    plot.forEach((p,i)=>{
+        if(p.v===null||!p.observed){flush();return;}
+        const x=X(i),y=Y(p.v);segment.push(x+","+y);
+        points+='<circle class="point" cx="'+x+'" cy="'+y+'" r="4"><title>'+esc(p.year+" · "+(mode==="rank"?annualRank(p.v):percent(p.v)))+'</title></circle>';
+    });flush();
+    const grids=ticks.map(v=>'<line class="gridline" x1="'+left+'" y1="'+Y(v)+'" x2="'+(W-right)+'" y2="'+Y(v)+'"/><text x="'+(left-7)+'" y="'+(Y(v)+4)+'" text-anchor="end">'+esc(mode==="rank"?"#"+fmt(v):percent(v))+'</text>').join("");
+    const labels=plot.map((p,i)=>plot.length<=12||i===0||i===plot.length-1||i%Math.ceil(plot.length/10)===0?'<text x="'+X(i)+'" y="'+(H-12)+'" text-anchor="middle">'+p.year+'</text>':"").join("");
+    return '<svg class="chart evolution-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+tr(mode==="rank"?"Annual rank chart":"Annual listening share chart")+'">'+grids+paths+points+labels+'</svg><p class="movement-note">'+tr(mode==="rank"?"Rank chart uses a logarithmic scale. Gaps are not connected.":"Share of total recorded listening time in each year. Gaps are not connected.")+'</p>';
+}
+async function evolution(ticket){
+    const nav=rankTabs("evolution");
+    if(!data.history_start){root.innerHTML=nav+missing();return;}
+    const years=data.available_years.map(Number).sort((a,b)=>a-b);
+    if(!years.length){root.innerHTML=nav+empty();return;}
+    if(!evolutionSettings)evolutionSettings={from_year:String(years[0]),to_year:String(years.at(-1)),type:"artists",metric:"ms",limit:"25",tz:$("#tz").value,scope:"top",sort:"best",q:""};
+    const s=evolutionSettings;
+    const select=(name,label,opts)=>'<label>'+tr(label)+'<select name="'+name+'">'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(String(s[name])===String(v)?"selected":"")+'>'+tr(l)+'</option>').join("")+'</select></label>';
+    const yearOptions=Array.from({length:Math.min(100,years.at(-1)-years[0]+1)},(_,i)=>String(years.at(-1)-i)).reverse().map(v=>[v,v]);
+    const controls='<form id="evolution-form" class="movement-controls evolution-controls">'+select("from_year","First year",yearOptions)+select("to_year","Last year",yearOptions)+select("type","Ranking category",[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]])+select("metric","Sort by",[["ms","Time listened"],["plays","Plays with listening time"]])+select("limit","Ranking size",[[10,"Top 10"],[25,"Top 25"],[50,"Top 50"],[100,"Top 100"]])+select("scope","Show entities",[["top","Ever in selected top"],["all","All heard entities"]])+select("sort","Order results",[["best","Best historical rank"],["years","Years in top"],["streak","Longest top streak"],["returns","Returns to top"],["recent","Last year rank"],["share","Peak listening share"],["name","Name"]])+'<label>'+tr("Time zone")+'<input name="tz" value="'+esc(s.tz)+'" required></label><label class="evolution-query">'+tr("Search ranking")+'<input name="q" value="'+esc(s.q)+'" placeholder="'+tr("Search all heard entities")+'"></label><button class="primary">'+tr("Apply")+'</button></form>';
+    root.innerHTML=nav+panel("Ranking history","Choose a year range and top size. Search includes entities outside the top.",controls)+'<div id="evolution-result" aria-live="polite">'+empty("Loading…")+'</div>';
+    const form=$("#evolution-form");
+    form.onsubmit=e=>{e.preventDefault();evolutionSettings=Object.fromEntries(new FormData(form));evolutionOffset=0;evolutionEntity="";refresh();};
+    const target=$("#evolution-result");
+    let a;try{a=await analysisRequest("ranking-history",{...s,offset:evolutionOffset,entity:evolutionEntity});}catch(err){if(ticket===run)target.textContent=translateError(err);return;}
+    if(ticket!==run)return;
+    const yearCoverage=a.years.map(y=>'<span class="year-coverage '+(!y.observed?"coverage-missing":y.boundary?"coverage-boundary":"")+'" title="'+esc(y.first?y.first+" – "+y.last:t("No listening data for year"))+'">'+y.year+'<small>'+tr(!y.observed?"No data":y.boundary?"Archive boundary":"Recorded")+'</small></span>').join("");
+    const detail=a.detail;
+    const detailBlock=detail?panel("Annual detail","All ranks, shares and movements refer to the selected year range and ranking metric.",
+        '<div class="evolution-detail-heading"><h3>'+esc(detail.name)+'</h3>'+(detail.artist?'<small>'+esc(detail.artist)+'</small>':"")+'</div><div class="movement-summary"><div>'+stat("Best historical rank",annualRank(detail.best_rank))+stat("Years in top",fmt(detail.top_years))+stat("Longest top streak",fmt(detail.longest_streak))+stat("Top streak ending in last selected year",fmt(detail.current_streak))+'</div><div>'+stat("Returns to top",fmt(detail.returns))+stat("First observed top year",detail.first_top??"—")+stat("Last observed top year",detail.last_top??"—")+stat("Peak listening share",detail.peak_share===null?"—":percent(detail.peak_share))+'</div></div><div class="toolbar"><label>'+tr("Chart")+' <select id="evolution-chart-mode"><option value="rank" '+(evolutionChart==="rank"?"selected":"")+'>'+tr("Rank")+'</option><option value="share" '+(evolutionChart==="share"?"selected":"")+'>'+tr("Listening share")+'</option></select></label></div><div id="evolution-chart">'+evolutionPlot(detail,a.years,evolutionChart,a.limit)+'</div>'+table(["Year","Rank","Rank change","Movement","Time listened","Listening share","Plays with listening time"],detail.timeline.map(y=>[String(y.year),annualRank(y.rank),'<span class="rank-change '+(y.delta>0?"gain":y.delta<0?"loss":"")+'">'+annualChange(y.delta)+'</span>',tr(annualStatuses[y.status]),y.ms===null?"—":hours(y.ms),y.share===null?"—":percent(y.share),y.plays===null?"—":fmt(y.plays)])), '<button class="text-button" id="close-evolution-detail">'+tr("Close details")+'</button>'):"";
+    const results=table([a.type==="artists"?"Artist":a.type==="tracks"?"Track":"Album","Best historical rank","Years in top","Longest top streak","Returns to top","Last year rank","Peak listening share"],a.rows.map(r=>['<button class="rank-entity" data-evolution-id="'+esc(r.id)+'">'+esc(r.name)+'</button>'+(r.artist?'<small>'+esc(r.artist)+'</small>':""),annualRank(r.best_rank),fmt(r.top_years),fmt(r.longest_streak),fmt(r.returns),annualRank(r.recent_rank),r.peak_share===null?"—":percent(r.peak_share)]));
+    target.innerHTML=panel("Archive coverage","Boundary years may be partial; missing years are unknown, not proof of no listening.",'<p>'+esc(a.coverage_start||"—")+' – '+esc(a.coverage_end||"—")+'</p><div class="year-coverage-list">'+yearCoverage+'</div>')+detailBlock+
+        panel("Historical ranking summary","Select a name for annual positions, listening shares and top entries or exits.",results+'<div class="toolbar evolution-pagination"><button id="evolution-prev" '+(a.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(a.total? a.offset+1:0)+'–'+fmt(Math.min(a.total,a.offset+a.rows.length))+' / '+fmt(a.total)+'</small><button id="evolution-next" '+(a.offset+a.rows.length>=a.total?"disabled":"")+'>'+tr("Next")+'</button></div><p class="movement-note">'+tr("A return requires a recorded year outside the top after an earlier top appearance. Missing years break verified streaks but do not prove an exit.")+'</p>');
+    $("#evolution-prev").onclick=()=>{evolutionOffset=Math.max(0,evolutionOffset-a.page_size);refresh();};
+    $("#evolution-next").onclick=()=>{evolutionOffset+=a.page_size;refresh();};
+    target.querySelectorAll("[data-evolution-id]").forEach(b=>b.onclick=()=>{evolutionEntity=b.dataset.evolutionId;refresh();});
+    if(detail){
+        $("#close-evolution-detail").onclick=()=>{evolutionEntity="";refresh();};
+        $("#evolution-chart-mode").onchange=e=>{evolutionChart=e.target.value;$("#evolution-chart").innerHTML=evolutionPlot(detail,a.years,evolutionChart,a.limit);};
+        $("#evolution-chart").closest("article").scrollIntoView({block:"nearest"});
+    }
+}
+
 function listeningCalendar(){
     const available=[...new Set(data.days.map(x=>x.label.slice(0,4)))];
     if(!available.length)return empty();
@@ -360,19 +417,19 @@ async function refresh(){
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
-    $("#filterbar").hidden=["playlists","imports","movements"].includes(page);
-    const active=Object.hasOwn(rankNames,page)||page==="movements"?"artists":page;
+    $("#filterbar").hidden=["playlists","imports","movements","evolution"].includes(page);
+    const active=Object.hasOwn(rankNames,page)||["movements","evolution"].includes(page)?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
     const year=$("#year").value;
     try{
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}
-        const params=new URLSearchParams({year:page==="movements"?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:page==="movements"?"":$("#until").value});
+        const params=new URLSearchParams({year:["movements","evolution"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution"].includes(page)?"":$("#until").value});
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
         $("#year").innerHTML='<option value="all">'+tr("All years")+'</option>'+data.available_years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join("");
         $("#year").value=data.available_years.includes(year)?year:"all";
         if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
-        if(page==="overview")overview();else if(page==="movements")await movements(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
+        if(page==="overview")overview();else if(page==="movements")await movements(ticket);else if(page==="evolution")await evolution(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
