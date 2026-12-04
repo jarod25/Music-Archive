@@ -1,3 +1,4 @@
+import {platformCategories} from "./platform.js";
 import {sameSequence} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
@@ -33,7 +34,8 @@ export async function validateBackup(body){
     });
     const events=s.events.map(r=>{
         if(!object(r)||!/^[0-9a-f]{64}$/.test(r.id||"")||playIds.has(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
-        playIds.add(r.id);return pick(r,["id","ts","uri","title","artist","album","ms","skipped","shuffle","country"]);
+        if(r.platform!=null&&!platformCategories.includes(r.platform))fail();
+        playIds.add(r.id);return pick(r,["id","ts","uri","title","artist","album","ms","skipped","shuffle","country","platform"]);
     });
     const wrapped=s.wrapped.map(r=>{if(!object(r)||!integer(r.year)||r.year<1||r.year>9999||years.has(r.year)||!integer(r.minutes)||r.minutes>600000)fail();years.add(r.year);return pick(r,["year","minutes"]);});
     const albums=s.albums.map(r=>{if(!object(r)||!string(r.uri)||!r.uri||albumIds.has(r.uri)||!maybe(r.name)||!maybe(r.artist)||(r.added!=null&&!validDate(r.added)))fail();albumIds.add(r.uri);return pick(r,["uri","name","artist","added"]);});

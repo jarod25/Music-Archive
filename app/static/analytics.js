@@ -1,3 +1,4 @@
+import {platformCategories} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
 // Shared, deterministic analytics for both editions. No network access in this module.
@@ -258,6 +259,14 @@ export function annualRankingHistory(events,params={}){
         }
         return {...item,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
     }
+    if(params.kind==="multi-artists"){
+        let selected;try{selected=JSON.parse(params.selected||"[]");}catch{throw Error("Invalid artist selection");}
+        if(!Array.isArray(selected)||selected.length>6||selected.some(v=>typeof v!=="string"||v.length>2000))throw Error("Invalid artist selection");
+        const chosen=[...new Set(selected)];
+        const ids=new Set();for(const y of years)for(const id of annual.get(y.year)?.items.keys()||[])ids.add(id);
+        const options=[...ids].filter(id=>id.toLowerCase().includes(query)).sort((a,b)=>orderedText(a,b)).slice(0,50);
+        return {years,options,series:chosen.filter(id=>catalog.has(id)).map(id=>summarize(id,true)),coverage_start:first,coverage_end:last};
+    }
     for(const id of candidates){
         const item=catalog.get(id);
         if(entity===id)detail=summarize(id,true);
@@ -285,12 +294,14 @@ export function listeningInsights(events,params={}){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
     const sorted=events.filter(e=>e.ms>0).sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    const platforms=new Map();
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
     for(const e of sorted){
         const day=dayOf(e.ts),artist=e.artist||"Unknown artist",id=e.uri||JSON.stringify([artist,e.title]),time=Date.parse(e.ts);
         const prior=seen.get(id);seen.set(id,time);
         if(!inPeriod(day,params))continue;
         ms+=e.ms;plays++;inc(artists,artist,e.ms);
+        const platform=platformCategories.includes(e.platform)?e.platform:"unknown",p=platforms.get(platform)||{platform,ms:0,plays:0};p.ms+=e.ms;p.plays++;platforms.set(platform,p);
         const t=tracks.get(id)||{name:e.title,artist,ms:0,plays:0};
         t.ms+=e.ms;t.plays++;tracks.set(id,t);
         const month=day.slice(0,7),m=months.get(month)||{month,ms:0,plays:0,days:new Set(),artists:new Map(),tracks:new Map(),discoveries:0};
@@ -305,7 +316,7 @@ export function listeningInsights(events,params={}){
     const top=(map)=>[...map].sort((a,b)=>b[1]-a[1]||orderedText(a[0],b[0]))[0];
     return {ms,plays,distinct_artists:artists.size,distinct_tracks:tracks.size,top1:share(1),top5:share(5),top10:share(10),effective_artists:concentration?1/concentration:null,
         repeat_events:repeat,mean_repeat_gap_ms:gaps?gapSum/gaps:null,consecutive_repeats:consecutive,
-        shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,
+        shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,platforms:[...platforms.values()].sort((a,b)=>b.ms-a.ms||orderedText(a.platform,b.platform)),
         months:[...months.values()].sort((a,b)=>orderedText(a.month,b.month)).map(m=>({month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,top_track:tracks.get(top(m.tracks)?.[0])?.name||null})),
         most_replayed:[...tracks.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name)).slice(0,25)};
 }
@@ -326,6 +337,7 @@ export function analysis(playlists,events,params={}){
         case "entity":return entityAnalysis(events,params);
         case "ranking-comparison":return rankingComparison(events,params);
         case "ranking-history":return annualRankingHistory(events,params);
+        case "multi-artists":return annualRankingHistory(events,{...params,type:"artists"});
         case "search":return archiveSearch(playlists,events,params);
         case "recap":return recap(events,params);
         case "decades":return listeningDecades(playlists,events,params);

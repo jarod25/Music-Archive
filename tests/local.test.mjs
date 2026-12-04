@@ -363,3 +363,41 @@ test("snapshot import, labels, legacy backup and restore",async()=>{
     assert.equal((await memoryApi("playlists/1/snapshots")).versions.length,2);
     clearMemory();
 });
+
+import {classifyPlatform} from "../app/static/platform.js";
+test("multi-artist comparisons use full ranks, missing years and shared denominators",()=>{
+    const e=(artist,y,ms)=>({ts:y+"-06-01T00:00:00.000Z",ms,artist,title:"Song",uri:"spotify:track:"+artist,album:"Album"});
+    const events=[e("A",2022,100),e("B",2022,200),e("C",2022,300),e("B",2024,200),e("C",2024,100)];
+    const p={kind:"multi-artists",from_year:2022,to_year:2024,selected:JSON.stringify(["A","B"]),q:"C"};
+    const a=annualRankingHistory(events,{...p,type:"artists"});
+    assert.deepEqual(a.options,["C"]);
+    assert.equal(a.series[0].timeline[0].rank,3);
+    assert.equal(a.series[0].timeline[0].share,1/6);
+    assert.equal(a.series[0].timeline[1].share,null);
+    assert.equal(a.series[0].timeline[2].rank,null);
+    assert.equal(a.series[0].timeline[2].share,0);
+    assert.equal(a.series[1].timeline[2].rank,1);
+    assert.throws(()=>annualRankingHistory(events,{...p,selected:"{}"}));
+    assert.throws(()=>annualRankingHistory(events,{...p,selected:JSON.stringify(Array(7).fill("A"))}));
+});
+test("platform categories preserve privacy and old fingerprint on reimport",async()=>{
+    assert.equal(classifyPlatform("Android TV"),"tv");
+    assert.equal(classifyPlatform("Android OS 15 device-secret"),"android");
+    assert.equal(classifyPlatform("web_player"),"web");
+    assert.equal(classifyPlatform("unknown unique-device-id"),"other");
+    assert.equal(classifyPlatform(null),null);
+    clearMemory();
+    const raw=JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Demo",platform:"Windows 11 secret-device"}]);
+    const file=new Blob([raw]);
+    await memoryApi("import?filename=history.json",{method:"POST",body:file});
+    const old=JSON.parse(await (await memoryApi("backup")).text());
+    assert.equal(old.events[0].platform,"windows");assert.equal(JSON.stringify(old).includes("secret-device"),false);
+    delete old.events[0].platform;
+    await memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(old)])});
+    assert.equal((await memoryApi("analysis?kind=insights")).platforms[0].platform,"unknown");
+    const result=await memoryApi("import?filename=history.json",{method:"POST",body:file});
+    assert.equal(result.plays,0);assert.equal(result.duplicates,1);
+    assert.equal((await memoryApi("analysis?kind=insights")).platforms[0].platform,"windows");
+    assert.equal((await memoryApi("stats")).events,1);
+    clearMemory();
+});

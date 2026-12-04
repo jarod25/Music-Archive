@@ -246,6 +246,21 @@ def main():
             page.locator("#snapshot-form [name=mode]").select_option("removed")
             page.locator("#snapshot-form button").click()
             expect(page.locator("#snapshot-content")).to_contain_text("Demo song 19")
+            page.goto(base + "/#multi")
+            expect(page.locator("#multi-chart svg")).to_be_visible()
+            expect(page.locator("#multi-selected button")).to_have_count(3)
+            page.locator("#multi-add").click()
+            expect(page.locator("#multi-selected button")).to_have_count(4)
+            expect(page.locator("#multi-chart svg")).to_be_visible()
+            page.locator("#multi-chart-mode").select_option("share")
+            expect(page.locator("#multi-chart")).to_contain_text("%")
+            with page.expect_download() as multi_csv:
+                page.locator("#multi-csv").click()
+            assert "Listening milliseconds" in Path(multi_csv.value.path()).read_text(encoding="utf-8-sig")
+            page.goto(base + "/#records")
+            page.get_by_role("button", name="Listening insights", exact=True).click()
+            expect(page.get_by_role("heading", name="Listening platforms")).to_be_visible()
+            expect(page.locator("#content")).to_contain_text("Windows")
             assert not errors, errors
             assert not unexpected, unexpected
             assert page.evaluate("window.__cspViolations") == []
