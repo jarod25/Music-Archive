@@ -5,6 +5,8 @@ import {safeArtwork} from "./extras.js";
 const MAX_MS = Number.MAX_SAFE_INTEGER;
 const text = v => typeof v === "string" && v ? v : null;
 export const number = v => {
+    if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")return 0;
+    if(typeof v==="string"&&v.trim()&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()))return 0;
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, Math.min(MAX_MS, Math.trunc(n))) : 0;
 };
@@ -14,7 +16,8 @@ export function timestamp(v) {
     if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
     const candidate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(v) ? v : v + (v.length === 10 ? "T00:00:00Z" : "Z");
     const date = new Date(candidate);
-    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    if(!Number.isFinite(date.getTime()))return null;
+    const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
 }
 const addedAt = v => { const t = timestamp(v); return t && !t.startsWith("1970") ? t : null; };
 export function parseCsv(input) {

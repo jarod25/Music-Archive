@@ -34,7 +34,7 @@ export async function validateBackup(body){
         })};
     });
     const events=s.events.map(r=>{
-        if(!object(r)||!/^[0-9a-f]{64}$/.test(r.id||"")||playIds.has(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
+        if(!object(r)||typeof r.id!=="string"||!/^[0-9a-f]{64}$/.test(r.id)||playIds.has(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
         if(r.platform!=null&&!platformCategories.includes(r.platform))fail();
         playIds.add(r.id);return pick(r,["id","ts","uri","title","artist","album","ms","skipped","shuffle","country","platform"]);
     });

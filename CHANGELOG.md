@@ -5,7 +5,7 @@
 - Bound public computation concurrency and request parameters, harden origin checks and error headers.
 - Reduce DEV repeated metadata allocations and PROD history import/analysis intermediate allocations.
 - Harden ZIP and backup validation; non-root read-only container and CLI regression coverage.
-- Manual dependency audit workflow; no new runtime dependencies.
+- Runtime Python dependency audit in existing CI; no new runtime dependencies.
 
 ## 0.7.14 — monthly calendar and final pre-data refinement
 
