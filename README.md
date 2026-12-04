@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.31 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.32 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -306,3 +306,7 @@ DEV optionally exports a gzip-compressed copy of the same version-2 JSON backup 
 ## Container release gate and resource policy (0.7.31)
 
 CI now parses the scanner's JSON inventory and fails on every critical match and every high-severity match with a known fix (`fix.state=fixed`). It still reports residual high findings, including unpatched or unknown states; a green gate does not certify an image as secure. Invalid scan results fail closed. The Compose deployment uses one concurrent expensive calculation by default to reduce peak memory pressure; `MUSIC_ARCHIVE_ANALYSIS_SLOTS` accepts 1–4 (standalone default 2). This is not a total memory ceiling; select heap/concurrency limits for the host. Container Uvicorn disables access logs (which may contain query strings with listening entities) and the Server header. Reverse-proxy access logs require separate configuration. Review residual vulnerabilities, TLS, rate limiting and all public fields before deployment.
+
+## Large classification catalogs and backup stress (0.7.32)
+
+The earlier 2,000 combined annotation limit is superseded by a 2,000 manual era/review limit plus 60,000 exact-identity classifications, with a shared 16 MiB serialized notes limit. This accommodates three dimensions for a 10k-track collection subject to source-string sizes. Older version-1 notes remain valid; older app releases will reject oversized newer files. Public annotation projections reduce unnecessary response transfers for era/review pages, but all published notes remain public and validation still reads the complete bounded notes record. The high-cardinality workflow adds a fresh-session gzip backup/restore at 5M events, while regular CI continues to exercise a populated-session replacement at 500k. A fresh restore is not a guarantee that replacing an existing 5M-event session fits in the same memory.

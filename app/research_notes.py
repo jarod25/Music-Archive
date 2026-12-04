@@ -2,7 +2,9 @@
 import json
 import re
 
-NOTE_BYTES = 1024 * 1024
+NOTE_BYTES = 16 * 1024 * 1024
+MAX_MANUAL_NOTES = 2000
+MAX_CLASSIFICATIONS = 60000
 FORMAT = "music-archive-research-notes"
 STATUSES = ("same-recording", "different-recording", "related-version", "uncertain")
 
@@ -25,10 +27,10 @@ def validate_notes(value):
     if not isinstance(value, dict) or value.get("format") != FORMAT or type(value.get("version")) is not int or value["version"] != 1:
         fail()
     eras, reviews = value.get("eras"), value.get("reviews")
-    if not isinstance(eras, list) or not isinstance(reviews, list) or len(eras) + len(reviews) > 2000:
+    if not isinstance(eras, list) or not isinstance(reviews, list) or len(eras) + len(reviews) > MAX_MANUAL_NOTES:
         fail()
     classifications = value.get("classifications", [])
-    if not isinstance(classifications, list) or len(eras) + len(reviews) + len(classifications) > 2000:
+    if not isinstance(classifications, list) or len(classifications) > MAX_CLASSIFICATIONS:
         fail()
     result, era_keys, pair_keys = empty_notes(), set(), set()
     for row in eras:

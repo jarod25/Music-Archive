@@ -6,6 +6,11 @@ on:
       - 'tests/benchmark-import.mjs'
       - 'scripts/benchmark_prod.py'
       - 'tests/benchmark-collections.mjs'
+      - 'tests/benchmark-backup.mjs'
+      - 'app/static/backup.js'
+      - 'app/static/backup-reader.js'
+      - 'app/engine.py'
+      - 'app/analysis-cli.mjs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,3 +44,15 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m scripts.benchmark_prod 5000000 100000
+
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: node --expose-gc --max-old-space-size=6144 tests/benchmark-backup.mjs 5000000 gzip fresh

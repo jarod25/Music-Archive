@@ -34,7 +34,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.31", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.32", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -533,12 +533,19 @@ def store_research_notes(value):
         c.execute("INSERT OR REPLACE INTO research_notes(id,data) VALUES (1,?)", (json.dumps(notes,ensure_ascii=False,separators=(",",":")),))
 
 @app.get("/api/research-notes")
-def get_research_notes():
+def get_research_notes(section: str = "all"):
+    if section not in ("all", "eras", "reviews", "classifications", "summary"):
+        raise HTTPException(400, "Invalid research selection.")
     with connect() as c:
-        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_notes'").fetchone():
-            return empty_notes()
-        row = c.execute("SELECT data FROM research_notes WHERE id=1").fetchone()
-        return validate_notes(json.loads(row[0])) if row else empty_notes()
+        row = c.execute("SELECT data FROM research_notes WHERE id=1").fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_notes'").fetchone() else None
+        notes = validate_notes(json.loads(row[0])) if row else empty_notes()
+    if section == "all":
+        return notes
+    result = empty_notes()
+    result["counts"] = {key: len(notes[key]) for key in ("eras", "reviews", "classifications")}
+    if section != "summary":
+        result[section] = notes[section]
+    return result
 
 @app.get("/api/analytics-source")
 def analytics_source(history: bool = False):
@@ -559,7 +566,7 @@ def _cached_analysis(revision, key):
 def _calculate_analysis(params):
     kind = params["kind"]
     if kind == "classifications":
-        params = dict(params, research_notes=get_research_notes())
+        params = dict(params, research_notes=get_research_notes("classifications"))
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos") or kind == "classifications" and params["mode"] == "playlist"
     if kind == "search" and params["type"] == "playlists" and not params["entity"]:

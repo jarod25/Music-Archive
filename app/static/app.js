@@ -771,7 +771,8 @@ async function researchView(ticket){
     if(["quality","time-machine"].includes(tab)||profile||classification||lifecycle)params.tz=researchZone;
     const a=await analysisRequest(profile?"musical-profile":tab,params);if(ticket!==run)return;
     const annotated=tab==="musical-eras"||tab==="track-candidates"||classification;
-    let notes=annotated?await api("research-notes"):null;if(ticket!==run)return;
+    const noteSection=tab==="musical-eras"?"eras":tab==="track-candidates"?"reviews":"classifications";
+    let notes=annotated?await api("research-notes"+(localMode?"":"?section="+noteSection)):null;if(ticket!==run)return;
     const editable=annotated&&localMode&&!demoActive;
     const labelsByEra=new Map((notes?.eras||[]).map(r=>[eraKey(r),r.label]));
     const reviewsByIdentity=new Map();for(const r of notes?.reviews||[]){if(!reviewsByIdentity.has(r.a))reviewsByIdentity.set(r.a,[]);reviewsByIdentity.get(r.a).push(r);}
@@ -841,7 +842,7 @@ async function researchView(ticket){
         html=panel("Time machine","Only years with records on this calendar day are listed. Missing years remain unknown.",stat("Observed years",fmt(a.observed_years))+(a.rows.length?a.rows.map(r=>'<section class="version-group"><h3>'+esc(r.day)+'</h3>'+stats([["Listening time",hours(r.ms)],["Positive-duration events",fmt(r.positive)]])+table(["Track","Listening time"],r.tracks.map(m=>[name(m),hours(m.ms)]))+table(["Artist","Listening time"],r.artists.map(m=>[name(m),hours(m.ms)]))+'</section>').join(""):empty()));
     }
     if(a.page_size&&a.total>0)html+='<div class="toolbar"><button id="research-prev" '+(a.offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.offset+1)+'–'+fmt(Math.min(a.offset+a.page_size,a.total))+' / '+fmt(a.total)+'</span><button id="research-next" '+(a.offset+a.page_size<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>';
-    if(annotated)html=panel("Research annotations","Owner annotations are separate from calculated statistics. Era names apply only to the exact timezone and month boundaries.",stat("Named eras",fmt(notes.eras.length))+stat("Reviewed identity pairs",fmt(notes.reviews.length))+stat("Classification annotations",fmt(notes.classifications.length))+(editable?'<div class="toolbar"><button id="notes-export">'+tr("Export annotations")+'</button><label>'+tr("Replace annotations from file")+' <input id="notes-import" type="file" accept=".json,application/json"></label></div>':""))+html;
+    if(annotated)html=panel("Research annotations","Owner annotations are separate from calculated statistics. Era names apply only to the exact timezone and month boundaries.",stat("Named eras",fmt(notes.counts?.eras??notes.eras.length))+stat("Reviewed identity pairs",fmt(notes.counts?.reviews??notes.reviews.length))+stat("Classification annotations",fmt(notes.counts?.classifications??notes.classifications.length))+(editable?'<div class="toolbar"><button id="notes-export">'+tr("Export annotations")+'</button><label>'+tr("Replace annotations from file")+' <input id="notes-import" type="file" accept=".json,application/json"></label></div>':""))+html;
     $("#research-results").innerHTML=html;
     if(editable){
         $("#notes-export").onclick=()=>downloadBlob(new Blob([JSON.stringify(notes)],{type:"application/json"}),"music-archive-research-notes.json");

@@ -779,3 +779,14 @@ test("gzip backup roundtrip, magic detection, decompression bounds and atomic fa
         assert.equal((await memoryApi("playlists")).length,1);
     }finally{clearMemory();}
 });
+
+
+test("large classification catalog supports all three dimensions for a 10k-track library",()=>{
+    const classifications=Array.from({length:30000},(_,i)=>({identity:"spotify:track:"+Math.floor(i/3),dimension:["genre","subgenre","language"][i%3],label:"Fixture "+i%5,source:"Synthetic source"}));
+    const notes=validateNotes({...emptyNotes(),classifications});
+    assert.equal(notes.classifications.length,30000);
+    const p=[{id:1,tracks:Array.from({length:10000},(_,i)=>({uri:"spotify:track:"+i,title:"Track "+i}))}];
+    assert.equal(classify(p,[],{mode:"playlist",id:"1",type:"genre"},notes).coverage,1);
+    assert.throws(()=>validateNotes({...notes,classifications:new Array(60001).fill(classifications[0])}));
+    assert.throws(()=>validateNotes({...notes,eras:new Array(2001).fill({tz:"UTC",start:"2024-01",end:"2024-01",label:"X"})}));
+});
