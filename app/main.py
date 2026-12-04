@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis
 from .result_cache import bounded_result_cache
+from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause
 
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
@@ -32,7 +33,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.19", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.20", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -107,6 +108,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS plays(id TEXT PRIMARY KEY, ts TEXT NOT NULL, uri TEXT, title TEXT NOT NULL, artist TEXT, album TEXT, ms INTEGER NOT NULL, skipped INTEGER, shuffle INTEGER, country TEXT);
         CREATE INDEX IF NOT EXISTS plays_ts ON plays(ts);
         CREATE INDEX IF NOT EXISTS plays_uri ON plays(uri);
+        CREATE INDEX IF NOT EXISTS plays_artist_album ON plays(artist,album);
         CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS wrapped_details(year INTEGER PRIMARY KEY, details_json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS playlist_snapshots(playlist_id INTEGER NOT NULL, version INTEGER NOT NULL, observed_at TEXT, tracks_json TEXT NOT NULL, PRIMARY KEY(playlist_id,version));
@@ -540,14 +542,30 @@ def _calculate_analysis(params):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists")
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades")
+    if kind == "search" and params["type"] == "playlists" and not params["entity"]:
+        needs_history = False
+    if kind == "entity" and params["type"] not in ("artists", "tracks", "albums"):
+        raise HTTPException(400, "Invalid analysis request")
     with computation_slot():
         collections = _analytics_source(False)["playlists"] if needs_library else []
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
             column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+            clause, args = "", ()
+            if kind == "entity":
+                clause, args = entity_clause(params["type"], params["entity"])
+            elif kind in ("decades", "history", "insights"):
+                # Decades need only the requested range; chronological views still
+                # need all earlier events for discoveries and repeat context.
+                try:
+                    lo = date.fromisoformat(params["start_a"]) if kind == "decades" else None
+                    hi = date.fromisoformat(params["end_a"] if kind == "decades" else params["until"])
+                    clause, args = coarse_date_clause(lo, hi, params["tz"] == "UTC")
+                except ValueError:
+                    pass  # The shared analytics engine validates the request.
             def normalized_events():
-                for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{column} FROM plays ORDER BY ts"):
+                for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{column} FROM plays{clause} ORDER BY ts", args):
                     e = dict(r)
                     e["ts"] = public_timestamp(e["ts"])
                     yield e
@@ -668,7 +686,12 @@ def _calculate_stats(year, tz, metric, until, since):
         wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
         artists, tracks, albums = {}, {}, {}
         days, months, years, weeks, countries = (Counter() for _ in range(5))
-        all_years = set()
+        bounds = history_bounds(c)
+        all_years = available_years(c, zone, bounds[0])
+        selection_start, selection_end = intersect_dates(year, lower, cutoff)
+        clause, args = coarse_date_clause(selection_start, selection_end, tz=="UTC")
+        start_day = selection_start.isoformat() if selection_start else ""
+        end_day = selection_end.isoformat() if selection_end else ""
         total = events = skips = skip_known = positive = 0
         heat = [[0] * 24 for _ in range(7)]
         def add(d, key, name, ms, artist=None):
@@ -680,14 +703,15 @@ def _calculate_stats(year, tz, metric, until, since):
             x["ms"] += ms
             x["plays"] += 1
         day_cache = {}
-        for r in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays ORDER BY ts"):
-            dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
-            y = str(dt.year)
-            all_years.add(y)
-            if (cutoff and dt.date() > cutoff) or (lower and dt.date() < lower):
+        for r in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause+" ORDER BY ts", args):
+            if tz == "UTC":
+                day, hour = r["ts"][:10], int(r["ts"][11:13])
+            else:
+                dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
+                day, hour = dt.date().isoformat(), dt.hour
+            if (start_day and day < start_day) or (end_day and day > end_day):
                 continue
-            if year != "all" and int(year) != dt.year:
-                continue
+            y = str(int(day[:4]))
             ms = r["ms"]
             total += ms
             events += 1
@@ -701,16 +725,16 @@ def _calculate_stats(year, tz, metric, until, since):
             add(artists, artist, artist, ms)
             add(tracks, r["uri"] or (artist, title), title, ms, artist)
             add(albums, (artist, album), album, ms, artist)
-            day = dt.date().isoformat()
             days[day] += ms
             months[day[:7]] += ms
             years[y] += ms
             clock = day_cache.get(day)
             if clock is None:
-                wk = dt.isocalendar()
-                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", dt.weekday())
+                d = date.fromisoformat(day)
+                wk = d.isocalendar()
+                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", d.weekday())
             weeks[clock[0]] += ms
-            heat[clock[1]][dt.hour] += ms
+            heat[clock[1]][hour] += ms
             countries[r["country"] or "??"] += ms
         def top(d):
             return heapq.nsmallest(100, d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))
@@ -722,6 +746,5 @@ def _calculate_stats(year, tz, metric, until, since):
         ecount = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:track:'").fetchone()[0]
         local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'").fetchone()[0]
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
-        bounds = c.execute("SELECT min(ts),max(ts) FROM plays").fetchone()
         memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
         return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)

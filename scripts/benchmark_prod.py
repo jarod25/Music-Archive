@@ -50,11 +50,17 @@ def run(count):
                 return round((perf_counter() - start_time) * 1000)
             utc = timed("/api/stats", "total_ms", count * 1000)
             tokyo = timed("/api/stats?tz=Asia%2FTokyo", "events", count)
+            year_start = (datetime(2016,1,1,tzinfo=timezone.utc)-start).days*144
+            year_end = (datetime(2017,1,1,tzinfo=timezone.utc)-start).days*144
+            expected_year = max(0,min(count,year_end)-min(count,year_start))
+            filtered = timed("/api/stats?year=2016","events",expected_year)
+            artist_events = max(0,(count-1-42)//500+1)
+            entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
         print("Production benchmark " + json.dumps(dict(
             events=count, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, insights_ms=insights, cached_insights_ms=cached,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached,
             python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
             child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
 
