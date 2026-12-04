@@ -42,11 +42,14 @@ const routes={
     artists:["Rankings","Explore the artists, tracks and albums you listen to most."],
     tracks:["Rankings","Explore the artists, tracks and albums you listen to most."],
     albums:["Rankings","Explore the artists, tracks and albums you listen to most."],
+    movements:["Rankings","Compare your music rankings between two periods."],
     records:["Listening","Find your most active periods and listening habits."],
     playlists:["Playlists","Browse your imported playlist snapshots."],
     imports:["Import data","Import your Spotify history and playlist files."]
 };
 const rankNames={artists:"Artists",tracks:"Tracks",albums:"Albums"};
+const rankTabs=page=>'<div class="tabs">'+Object.entries({...rankNames,movements:"Ranking changes"}).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+' >'+tr(label)+'</a>').join("")+'</div>';
+let movementSettings=null,movementFilter="all",calendarYear="";
 let data,metric="ms",run=0,activePlaylist=null,offset=0,query="",rankQuery="",playlistQuery="",collectionFilter="all",activityTab="activity",timelineMode=null,importing=false;
 let libraryTab="collections",scopeId="",compareA="",compareB="",compareMode="shared",compareOffset=0,compareQuery="",listeningPlaylist="";
 
@@ -109,7 +112,7 @@ function overview(){
     bindToggle("timeline",v=>{timelineMode=v;overview();});
 }
 function rank(page){
-    const nav='<div class="tabs">'+Object.entries(rankNames).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+'>'+tr(label)+'</a>').join("")+'</div>';
+    const nav=rankTabs(page);
     function draw(q){
         const matching=data[page].map((r,i)=>({...r,rank:i+1})).filter(r=>(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q.toLocaleLowerCase(locale())));
         return table(["Rank",page==="artists"?"Artist":page==="tracks"?"Track":"Album","Plays with listening time","Time listened","Share of listening time"],matching.map(r=>{
@@ -129,6 +132,67 @@ function rank(page){
         }catch(err){if(ticket===run&&seq===entityTicket)view.textContent=translateError(err);}
     };
 }
+function movementForm(s){
+    const select=(name,label,opts)=>'<label>'+tr(label)+'<select name="'+name+'">'+opts.map(([v,l])=>'<option value="'+esc(v)+'" '+(String(s[name])===String(v)?"selected":"")+'>'+tr(l)+'</option>').join("")+'</select></label>';
+    const date=(name,label)=>'<label>'+tr(label)+'<input type="date" name="'+name+'" value="'+esc(s[name])+'" required></label>';
+    const years=data.available_years.map(y=>[y,y]);
+    const preset=(side)=>'<label>'+tr("Choose a year")+'<select data-preset="'+side+'"><option value="">'+tr("Custom dates")+'</option>'+years.map(([v,l])=>'<option value="'+esc(v)+'" '+(s["start_"+side]===v+"-01-01"&&s["end_"+side]===v+"-12-31"?"selected":"")+'>'+esc(l)+'</option>').join("")+'</select></label>';
+    return '<form id="movement-form"><div class="movement-periods"><fieldset><legend>'+tr("Earlier / reference period")+'</legend>'+preset("a")+date("start_a","Start date")+date("end_a","End date")+'</fieldset><fieldset><legend>'+tr("Compared period")+'</legend>'+preset("b")+date("start_b","Start date")+date("end_b","End date")+'</fieldset></div><div class="movement-controls">'+select("type","Ranking category",[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]])+select("metric","Sort by",[["ms","Time listened"],["plays","Plays with listening time"]])+select("limit","Ranking size",[[10,"Top 10"],[25,"Top 25"],[50,"Top 50"],[100,"Top 100"]])+'<label>'+tr("Time zone")+'<input name="tz" value="'+esc(s.tz)+'" required></label><button class="primary">'+tr("Compare rankings")+'</button></div></form>';
+}
+const movementNames={entered:"Entered top",exited:"Left top",up:"Moved up",down:"Moved down",same:"Unchanged",unavailable:"Not comparable"};
+async function movements(ticket){
+    const nav=rankTabs("movements");
+    if(!data.history_start){root.innerHTML=nav+missing();return;}
+    if(!movementSettings){
+        const years=data.available_years,last=years.at(-1),first=years.at(-2)||last;
+        movementSettings={start_a:first+"-01-01",end_a:first+"-12-31",start_b:last+"-01-01",end_b:last+"-12-31",type:"artists",metric:"ms",limit:"25",tz:$("#tz").value};
+        if(first===last){movementSettings.end_a=last+"-06-30";movementSettings.start_b=last+"-07-01";}
+    }
+    const s=movementSettings;
+    root.innerHTML=nav+panel("Compare rankings","Choose any two date ranges. These dates and time zone replace the global listening filters.",movementForm(s))+'<div id="movement-result" aria-live="polite">'+empty("Loading…")+'</div>';
+    const form=$("#movement-form");
+    form.querySelectorAll("[data-preset]").forEach(el=>el.onchange=()=>{if(el.value){form.elements["start_"+el.dataset.preset].value=el.value+"-01-01";form.elements["end_"+el.dataset.preset].value=el.value+"-12-31";}});
+    form.querySelectorAll('input[type="date"]').forEach(el=>el.onchange=()=>{form.querySelector('[data-preset="'+el.name.at(-1)+'"]').value="";});
+    form.onsubmit=e=>{e.preventDefault();movementSettings=Object.fromEntries(new FormData(form));movementFilter="all";refresh();};
+    const target=$("#movement-result");
+    let a;try{a=await analysisRequest("ranking-comparison",s);}catch(err){if(ticket===run)target.textContent=translateError(err);return;}
+    if(ticket!==run)return;
+    const value=r=>r?esc(a.metric==="ms"?hours(r.ms):fmt(r.plays)):"—";
+    const rank=r=>r?"#"+fmt(r.rank):tr("Not heard");
+    const coverage=p=>p.first?esc(p.first+" – "+p.last):tr("No positive-duration events");
+    const period=(p,label)=>'<div><h3>'+tr(label)+'</h3><p>'+esc(p.start+" – "+p.end)+'</p>'+stat("Total listening time",hours(p.ms))+stat("Plays with listening time",fmt(p.plays))+stat("Active listening days",fmt(p.active_days))+stat("Observed listening dates",coverage(p).replace(/&amp;/g,"&"))+'</div>';
+    const warning=(!a.comparable?'<div class="notice">'+tr("One or both periods have no recorded listening. Rank movements cannot be calculated.")+'</div>':"")+
+        (a.a.outside_archive||a.b.outside_archive?'<div class="notice">'+tr("One or both periods extend outside the recorded archive. Results may be incomplete.")+'</div>':"")+
+        (s.start_a<=s.end_b&&s.start_b<=s.end_a?'<div class="notice">'+tr("The periods overlap; shared listening events contribute to both rankings.")+'</div>':"");
+    const filters=[["all","All movements"],...Object.entries(movementNames).filter(([k])=>k!=="unavailable")];
+    target.innerHTML=warning+panel("Period summary","Totals are not adjusted for unequal period length.",'<div class="movement-summary">'+period(a.a,"Reference period")+period(a.b,"Compared period")+'</div>')+
+        panel("Ranking changes","Union of both selected top lists. Ranks are calculated across every heard entity, including those outside the selected top.",'<div class="movement-counts">'+Object.entries(movementNames).filter(([k])=>k!=="unavailable").map(([k,label])=>'<div><small>'+tr(label)+'</small><strong>'+fmt(a.counts[k])+'</strong></div>').join("")+'</div><div class="toolbar"><label>'+tr("Movement filter")+' <select id="movement-filter">'+filters.map(([k,label])=>'<option value="'+k+'">'+tr(label)+'</option>').join("")+'</select></label><input id="movement-search" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"></div><div id="movement-table"></div><p class="movement-note">'+tr("A top-list entry does not necessarily mean a first-ever listen. Ties are ordered by name and identity.")+'</p>');
+    function draw(){
+        const q=$("#movement-search").value.toLocaleLowerCase(locale());
+        const rows=a.rows.filter(r=>(movementFilter==="all"||r.status===movementFilter)&&(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));
+        $("#movement-table").innerHTML=table([a.type==="artists"?"Artist":a.type==="tracks"?"Track":"Album","Reference rank","Compared rank","Rank change","Movement",a.metric==="ms"?"Reference listening time":"Reference plays",a.metric==="ms"?"Compared listening time":"Compared plays"],rows.map(r=>[
+            '<span class="track-name">'+esc(r.name)+'</span>'+(r.artist?'<small>'+esc(r.artist)+'</small>':""),rank(r.a),rank(r.b),
+            '<span class="rank-change '+(r.delta>0?"gain":r.delta<0?"loss":"")+'">'+(r.delta===null?"—":r.delta>0?"↑ +"+fmt(r.delta):r.delta<0?"↓ −"+fmt(-r.delta):"— 0")+'</span>',
+            tr(movementNames[r.status]),value(r.a),value(r.b)]));
+    }
+    $("#movement-filter").value=movementFilter;$("#movement-filter").onchange=e=>{movementFilter=e.target.value;draw();};$("#movement-search").oninput=draw;draw();
+}
+function listeningCalendar(){
+    const available=[...new Set(data.days.map(x=>x.label.slice(0,4)))];
+    if(!available.length)return empty();
+    if(!available.includes(calendarYear))calendarYear=available.at(-1);
+    const y=calendarYear,first=new Date(y+"-01-01T00:00:00Z"),last=new Date(y+"-12-31T00:00:00Z"),offset=(first.getUTCDay()+6)%7;
+    const values=new Map(data.days.map(x=>[x.label,x.ms])),max=Math.max(1,...data.days.filter(x=>x.label.startsWith(y+"-")).map(x=>x.ms));
+    const cells=[];let date=new Date(first);
+    for(let i=0;i<offset;i++)cells.push('<span class="calendar-pad"></span>');
+    while(date<=last){
+        const day=date.toISOString().slice(0,10),ms=values.get(day)||0,level=ms?Math.ceil(4*ms/max):0;
+        cells.push('<button type="button" class="calendar-day" data-day="'+day+'" data-ms="'+ms+'" style="--level:'+level+'" aria-label="'+esc(day+" · "+hours(ms))+'" title="'+esc(day+" · "+hours(ms))+'"></button>');
+        date.setUTCDate(date.getUTCDate()+1);
+    }
+    return '<div class="toolbar"><label>'+tr("Year")+' <select id="calendar-year">'+available.map(v=>'<option value="'+v+'" '+(v===y?"selected":"")+'>'+v+'</option>').join("")+'</select></label><span id="calendar-value" aria-live="polite"></span></div><div class="calendar-scroll"><div class="calendar-days">'+cells.join("")+'</div></div><div class="heat-legend">'+tr("Less")+[0,1,2,3,4].map(v=>'<i style="--intensity:'+(v? v/4:.06)+'"></i>').join("")+tr("More")+'</div>';
+}
+
 async function records(ticket=run){
     const nav=toggle("activitytabs",[["activity","Activity"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"]],activityTab);
     let body="";
@@ -138,7 +202,7 @@ async function records(ticket=run){
         data.heat.forEach((row,i)=>{heat+='<span>'+tr(labels[i])+'</span>'+row.map((v,h)=>'<i style="--intensity:'+(v?.18+.82*v/max:.07)+'" title="'+tr(labels[i])+" "+h+":00 · "+esc(hours(v))+'"></i>').join("");});
         heat+='</div></div><div class="heat-legend">'+tr("Less")+[.07,.25,.5,.75,1].map(v=>'<i style="--intensity:'+v+'"></i>').join("")+tr("More")+'</div>';
         body=panel("Monthly listening","Actual listening time, in hours.",line(timeSeries(data.months),"h"))+
-            panel("Weekly listening rhythm","Time is assigned to the end of each playback event in the selected time zone.",heat+'<p style="margin-top:12px">'+esc(data.tz)+'</p>');
+            panel("Weekly listening rhythm","Time is assigned to the end of each playback event in the selected time zone.",heat+'<p style="margin-top:12px">'+esc(data.tz)+'</p>')+panel("Daily listening calendar","Each cell is one calendar day. Blank days mean no positive listening in the selected history; missing export data cannot be distinguished from silence.",listeningCalendar());
     }else if(activityTab==="records"){
         const names={day:"Most active day",week:"Most active week",month:"Most active month",year:"Most active year"};
         body=panel("Personal records","Time is assigned to the end of each playback event in the selected time zone.",'<div class="record-list">'+Object.keys(names).map(k=>'<article><h3>'+tr(names[k])+'</h3><strong>'+esc(data.records[k]?hours(data.records[k].ms):"—")+'</strong><p>'+esc(data.records[k]?.label||t("No record yet"))+'</p></article>').join("")+'</div>');
@@ -154,6 +218,10 @@ async function records(ticket=run){
     }
     root.innerHTML=nav+missing()+body;
     bindToggle("activitytabs",v=>{activityTab=v;refresh();});
+    if($("#calendar-year")){
+        $("#calendar-year").onchange=e=>{calendarYear=e.target.value;records(ticket);};
+        document.querySelectorAll(".calendar-day").forEach(b=>b.onclick=()=>{$("#calendar-value").textContent=b.dataset.day+" · "+hours(Number(b.dataset.ms));});
+    }
 }
 const analysisRequest=(kind,params={})=>api("analysis?"+new URLSearchParams({kind,...params}));
 const libraryNav=()=>toggle("librarytabs",[["collections","Collections"],["library","Library statistics"],["compare","Compare playlists"],["versions","Recording versions"]],libraryTab);
@@ -292,19 +360,19 @@ async function refresh(){
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
-    $("#filterbar").hidden=["playlists","imports"].includes(page);
-    const active=Object.hasOwn(rankNames,page)?"artists":page;
+    $("#filterbar").hidden=["playlists","imports","movements"].includes(page);
+    const active=Object.hasOwn(rankNames,page)||page==="movements"?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
     const year=$("#year").value;
     try{
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}
-        const params=new URLSearchParams({year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:$("#until").value});
+        const params=new URLSearchParams({year:page==="movements"?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:page==="movements"?"":$("#until").value});
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
         $("#year").innerHTML='<option value="all">'+tr("All years")+'</option>'+data.available_years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join("");
         $("#year").value=data.available_years.includes(year)?year:"all";
         if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
-        if(page==="overview")overview();else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
+        if(page==="overview")overview();else if(page==="movements")await movements(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2 — ranking movements and daily calendar
+
+- Compare any two date ranges, with year presets and Top 10/25/50/100 across artists, tracks and albums.
+- Full ranks, entries/exits, signed place changes, coverage and overlap warnings, movement filter and search.
+- Daily listening calendar, with click-to-inspect duration and leap-year support.
+
 ## 0.7.1 — deployment modes and playlist display
 
 - Dev: ephemeral worker memory, no persistent imported music data; optional manual backup download.
