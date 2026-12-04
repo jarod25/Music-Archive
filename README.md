@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.3 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
+**Status: v0.4 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
 
 ## Features
 
@@ -20,7 +20,7 @@ Explore your own music history, from your first stream to your latest playlist. 
 
 ## Appearance
 
-Both editions share a Midnight Blue foundation and two interchangeable accents: Mint (`#42D9A0`) and Copper (`#E9A064`). The Accent selector applies the chosen theme to navigation, buttons and charts and remembers it locally. The theme tokens live in `app/static/style.css`; use `var(--accent)` for theme-aware components. Mint is the provisional default while the v0.4 interface is being redesigned.
+Both editions share a Midnight Blue foundation and two interchangeable accents: Mint (`#42D9A0`) and Copper (`#E9A064`). The Accent selector applies the chosen theme to navigation, buttons and charts and remembers it locally. The theme tokens live in `app/static/style.css`; use `var(--accent)` for theme-aware components. Mint is the provisional default; Copper can be selected for comparison. The interface is English by default, with authored French translations and localized number formatting. Both choices are saved locally. Translation strings live in `app/static/i18n.js` (no translation service or network calls). Imported titles, artist names and playlist names are preserved as supplied. Some low-level parser diagnostics may remain in English.
 
 ## Quick start
 
@@ -132,7 +132,8 @@ The small test suite covers imports, deduplication, date filters, duplicate play
 - [ ] Validate compatibility with real extended-history exports and more schema variants.
 - [ ] Cross-reference track membership and listening time; add sessions and streaks.
 - [x] Browser-local storage/imports and optional self-hosted mode.
-- [ ] Improved visual design, language support and accessible mobile layout.
+- [x] Redesigned interface, English/French language switch and responsive layout.
+- [ ] Final visual review and accessibility audit.
 - [ ] Public deployment and stable v1.0.
 
 Contributions: small pull requests are welcome. Use synthetic fixtures, describe the behavior change and run the tests before submitting. See [CONTRIBUTING.md](CONTRIBUTING.md).

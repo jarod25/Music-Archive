@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
 MAX_BYTES = 150 * 1024 * 1024
-app = FastAPI(title="Music Archive", version="0.2.1")
+app = FastAPI(title="Music Archive", version="0.4.0")
 
 @app.middleware("http")
 async def reject_cross_site(request: Request, call_next):
