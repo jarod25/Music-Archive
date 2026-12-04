@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.21 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.22 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -266,3 +266,7 @@ PROD stats use indexed UTC candidate bounds for selected dates/years, followed b
 ## Music research (0.7.21)
 
 The Research page adds data quality/coverage, current collection vs positive-duration history, selected-playlist overlap, non-merging track-identity candidates, observed rediscoveries and a same-calendar-day time machine. Both editions use one shared engine. See [the research methodology and roadmap](docs/music-research.md). These are observations over supplied files, not proof of complete history, actual discovery, confirmed recording equivalence, or playlist ancestry. The new views use all imported observations and explicitly selected controls instead of global filters. Public PROD still intentionally exposes aggregate personal listening details; review before publishing.
+
+## Musical eras, DNA and chaos (0.7.22)
+
+The Research page adds three evidence-based views: monthly artist-share segmentation, annual artist profiles and explicitly defined playlist/observed-session transitions. Thresholds, exclusions, known-metadata denominators and missing periods are documented in [the research methodology](docs/music-research.md). No genre or language is inferred; no actual playback queue, true discovery date or confirmed era is reconstructed. No new persistence or dependencies.

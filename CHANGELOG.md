@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.22 — artist-based eras, DNA and musical chaos
+
+- Add monthly share-distance segmentation with explicit evidence thresholds and gaps, annual profiles and recurring artists.
+- Distinguish playlist adjacency from observed playback-end chronology and exclude ambiguous/overlapping transitions and session boundaries.
+- Report known-metadata denominators, effective artist count, and album-decade changes without inferred genres.
+- Share strict album release validation; extend parity, browser, unit and large history benchmarks.
+
 ## 0.7.21 — music research foundations
 
 - Add shared bilingual research views for quality, collection vs listening, playlist overlap, candidate track identities, archaeology and calendar-day time machine.

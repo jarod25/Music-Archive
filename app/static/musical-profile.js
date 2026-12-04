@@ -2,6 +2,7 @@
 // No inferred genres/languages; no claim that adjacent observations equal actual queue order.
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
+import {releaseDecade,chronological} from "./research.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -18,12 +19,13 @@ function qualified(b){return b.known_events>=MIN_EVENTS&&b.days.size>=MIN_DAYS&&
 function distance(a,b){
     if(!a.known_ms||!b.known_ms)return null;
     let overlap=0;
-    for(const [k,v] of a.artists)overlap+=Math.min(v/a.known_ms,(b.artists.get(k)||0)/b.known_ms);
+    const [small,large]=a.artists.size<=b.artists.size?[a,b]:[b,a];
+    for(const [k,v] of small.artists)overlap+=Math.min(v/small.known_ms,(large.artists.get(k)||0)/large.known_ms);
     return Math.max(0,Math.min(1,1-overlap));
 }
 function summary(b){
-    const ranked=[...b.artists].sort((a,b)=>b[1]-a[1]||cmp(a[0],b[0])),known=b.known_ms;
-    let square=0;for(const [,ms] of ranked)square+=(ms/known)**2;
+    const ranked=[],known=b.known_ms,order=(a,b)=>b[1]-a[1]||cmp(a[0],b[0]);
+    let square=0;for(const entry of b.artists){const ms=entry[1];square+=(ms/known)**2;if(ranked.length<5||order(entry,ranked[ranked.length-1])<0){ranked.push(entry);ranked.sort(order);if(ranked.length>5)ranked.pop();}}
     return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
 }
 function paginate(rows,params){
@@ -98,17 +100,6 @@ export function musicalProfile(events,params={}){
     }
     const rows=params.type==="persistent"?persistent:params.type==="movement"?movement:profiles;
     return {mode,observed_years:years.size,qualified_years:eligible,persistent_count:eligible>=2?persistent.filter(r=>r.years===eligible).length:null,movement_from:adjacent?prior.label:null,movement_to:adjacent?last.label:null,rules,...paginate(rows,params)};
-}
-function releaseDecade(t){
-    const s=t.release_date||"";
-    if(!/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(s)||Number(s.slice(0,4))<1)return null;
-    if(s.length>=7&&(Number(s.slice(5,7))<1||Number(s.slice(5,7))>12))return null;
-    if(s.length===10&&(!Number.isFinite(Date.parse(s))||new Date(s+"T00:00:00Z").toISOString().slice(0,10)!==s))return null;
-    return Math.floor(Number(s.slice(0,4))/10)*10;
-}
-function chronological(events){
-    if(Array.isArray(events)){let ok=true;for(let i=1;i<events.length;i++)if(events[i].ts<events[i-1].ts){ok=false;break;}if(ok)return events;}
-    const rows=[...events];let ok=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){ok=false;break;}if(!ok)rows.sort((a,b)=>cmp(a.ts,b.ts));return rows;
 }
 export function musicalChaos(playlists,events,params={}){
     const mode=params.mode||"playlist";

@@ -6,6 +6,13 @@ const key=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const norm=s=>String(s||"").normalize("NFKC").toLowerCase().replace(/\s+/gu," ").trim();
 const isrc=t=>/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test((t.isrc||"").toUpperCase())?t.isrc.toUpperCase():null;
+export function releaseDecade(t){
+    const s=t.release_date||"";
+    if(!/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(s)||Number(s.slice(0,4))<1)return null;
+    if(s.length>=7&&(Number(s.slice(5,7))<1||Number(s.slice(5,7))>12))return null;
+    if(s.length===10&&(!Number.isFinite(Date.parse(s))||new Date(s+"T00:00:00Z").toISOString().slice(0,10)!==s))return null;
+    return Math.floor(Number(s.slice(0,4))/10)*10;
+}
 const addition=t=>t.added&&!t.added.startsWith("1970")?t.added:null;
 const row=t=>({id:key(t),uri:t.uri||null,title:t.title,artist:t.artist||null});
 const search=(r,q)=>!q||norm(r.title+" "+(r.artist||"")).includes(q);
@@ -26,7 +33,7 @@ export function quality(p,events,s={}){
     for(const a of p)for(const t of a.tracks)if(music(t)){
         c.entries++;c[t.uri?.startsWith("spotify:track:")?"spotify_uri":t.uri?.startsWith("spotify:local:")?"local_uri":"fallback"]++;
         if(t.artist)c.artist++;if(t.album)c.album++;if(isrc(t))c.isrc++;
-        if(/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(t.release_date||"")&&Number(t.release_date.slice(0,4))>0)c.release++;
+        if(releaseDecade(t)!==null)c.release++;
         if(addition(t))c.addition++;if(t.duration>0)c.duration++;
     }
     const h={events:0,positive:0,spotify_uri:0,local_uri:0,artist:0,album:0,shuffle:0,platform:0,first:null,last:null};
@@ -97,7 +104,7 @@ export function candidates(p,s={}){
     rows.sort((a,b)=>b.identities-a.identities||cmp(a.title,b.title)||cmp(a.key,b.key));
     return {identities:identities.size,repeated_identities,isrc_groups:counts.isrc,metadata_groups:counts.metadata,family_groups:counts.family,local_groups:counts.local,...page(rows,s)};
 }
-function chronological(events){
+export function chronological(events){
     if(Array.isArray(events)){let ready=true;for(let i=1;i<events.length;i++)if(events[i].ts<events[i-1].ts){ready=false;break;}if(ready)return events;}
     const rows=[...events];let ready=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){ready=false;break;}if(!ready)rows.sort((a,b)=>cmp(a.ts,b.ts));return rows;
 }

@@ -1,6 +1,6 @@
 # Music research: methodology and roadmap
 
-Status: 0.7.21, synthetic validation only. No real owner archive included.
+Status: 0.7.22, synthetic validation only. No real owner archive included.
 
 | Topic | Existing foundation (0.7.20) | Roadmap |
 |---|---|---|
@@ -10,9 +10,9 @@ Status: 0.7.21, synthetic validation only. No real owner archive included.
 | Playlist genealogy | Pairwise comparison, similarity and snapshots | P1 selected-reference directional overlap and membership counts, added |
 | Archaeology | Discovery/replay/session summaries, rank history | P1 observed gaps and absence, added |
 | Time machine | Calendar, arbitrary period recap and rank comparisons | P2 same local calendar day across observed years, added |
-| Eras | Monthly observations, annual rankings | P2 adjacent-month artist share distance, sparse/gap-aware segmentation and manual labels |
-| DNA | Artist comparison, effective artist count, annual ranks | P2 shared era/annual profile and persistence indicators |
-| Chaos | Concentration, shuffle coverage, consecutive repeats | P2 playlist-order vs chronological-session transition measures |
+| Eras | Monthly observations, annual rankings | P2 adjacent-month artist share distance and sparse/gap-aware segmentation added in 0.7.22; manual labels later |
+| DNA | Artist comparison, effective artist count, annual ranks | P2 annual profiles and recurring artists added in 0.7.22 |
+| Chaos | Concentration, shuffle coverage, consecutive repeats | P2 playlist-order vs observed-session transition measures added in 0.7.22 |
 | Classification | No normalized genre or language field | P3 optional explicit provenance-tagged metadata and manual corrections |
 
 ## Definitions
@@ -23,7 +23,7 @@ Status: 0.7.21, synthetic validation only. No real owner archive included.
 - Collection vs listening uses positive-duration observed music events and identity keys. Earliest addition date comes from surviving current entries. Signed delay is truncated elapsed UTC 24-hour days from first observed play to that addition; negative means earlier addition. Not actual discovery or continuous retention. No matching history does not prove a never-played track.
 - Archaeology sorts by observed playback-end timestamp if needed. A return is an adjacent pair of positive plays of the same identity or artist at least the selected number of 24-hour days apart. Largest qualifying gap and return date are reported once per identity. Inactivity is measured at last positive event anywhere in the archive, not wall-clock today. No assumption of continuous coverage.
 - Time machine matches month/day in the selected IANA timezone; lists years containing observations (including zero-duration records), no fabricated empty days. February 29 only in observed leap years. Top five positive-duration artists/tracks per observed date.
-- Quality: counts per entry or event, URI type, known metadata, valid ISRC, syntactically supplied album release dates, non-sentinel addition dates, platform and shuffle coverage. Interior unobserved months are gaps between recorded months, not asserted missing exports. Raw source dates are observations; no genre/language fields in the current schema. No inferred genres or audio sizes.
+- Quality: counts per entry or event, URI type, known metadata, valid ISRC, calendar-valid supplied album release dates (year, year-month or day), non-sentinel addition dates, platform and shuffle coverage. Interior unobserved months are gaps between recorded months, not asserted missing exports. Raw source dates are observations; no genre/language fields in the current schema. No inferred genres or audio sizes.
 
 ## Performance and privacy
 
@@ -31,7 +31,19 @@ Selected-reference genealogy is O(total playlist memberships), not all-pairs. Ca
 
 ## Remaining work
 
-- P2 eras/DNA: evidence thresholds and no segmentation across unknown months; distinguish listening shares, diversity and semantic genres. Bounded monthly/annual aggregates, comparison tests and labels without changing history.
-- P2 chaos: explicit playlist order versus observed chronological order; sessions, tie handling, unknown metadata coverage, normalized transition metrics and no semantic claims.
+- P2 refinement: optional manually named periods; representative tracks per detected era; accessible timeline/relationship graphics; longer-term multi-period trends and comparison controls. Current first versions provide tables and explicit metrics without treating them as genres or causal explanations.
 - P3 manual validation / genre metadata: versioned optional backup and offline PROD import, source/provenance, no silent identity merge. Test privacy and migration.
 - Real data validation: privately import supported exports, compare source counts, investigate missing fields, performance on desktop/mobile and optional 5M synthetic stress. Public release blocked until container audit findings are assessed and repository protection configured.
+
+
+## Artist-based eras and DNA (0.7.22)
+
+Positive-duration records are aggregated by calendar month in the selected IANA timezone. Artist shares use known artist credit and known-artist listening duration only; no credit splitting or inferred genres. A month/year qualifies if it has at least 20 known-artist positive records on 3 distinct local days and at least 80% of positive listening time with a known artist. These thresholds are transparent heuristic defaults, not statistical guarantees or proof of complete coverage.
+
+Total variation = 1 - sum(min(p_i,q_i)) across artist share distributions. Zero means identical shares and one means no overlap. Adjacent qualifying months with distance below 0.30 have a small observed shift, 0.30–<0.60 moderate, ≥0.60 abrupt. An era segment starts after an abrupt shift, missing month, or insufficient evidence. No interpolation or causal labels. Moderate adjacent changes are not proof of a progressive historical trend. The same distance is used for adjacent qualifying annual profiles. Artist presence counts qualified years, not continuous listening; "in every qualified year" needs at least two such years. Recent changes compare only the latest two adjacent qualified years, in percentage points. Representative artists are top five by known listening time (ties by name); effective artist count is inverse Simpson concentration (1 / sum(p_i²)).
+
+## Musical chaos (0.7.22)
+
+No opaque composite score. Playlist transitions compare consecutive music entries in stored order, retaining duplicates; non-music entries break adjacency. Listening transitions use consecutive positive-duration music observations ordered by playback-end UTC timestamp, skipping timestamp groups with ties (including their boundaries), overlapping observations and gaps >30 minutes between previous end and estimated next start. This is not a reconstruction of the actual queue or shuffle order. Artist change counts only pairs with both credits known. Track identity changes compare observed keys. Album-decade change counts only pairs with two known decades; listening uses only URI matches with one unambiguous observed album decade in imported playlist metadata. Album release may differ from original recording. Unknown genre/language never gets fabricated. Artist concentration weights playlist entries or listening duration; decade jump buckets are 0, 10, 20, 30 and ≥40 years.
+
+Processing is linear in observations plus sorting distinct month/artist aggregates, except chronology which sorts references only for unsorted input. Top five artist summaries use bounded selection rather than sorting entire catalogs. No all-pairs track comparisons. Month/artist maps are proportional to observed distinct pairs; synthetic scale tests do not establish memory guarantees for arbitrary data cardinality. All output remains aggregate and paginated; public privacy limitations still apply.

@@ -207,6 +207,11 @@ def main():
             page.get_by_role("button",name="Collection vs listening",exact=True).click()
             expect(page.get_by_role("heading",name="Track results",exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Research mobile overflow"
+            page.get_by_role("button",name="Musical eras",exact=True).click()
+            expect(page.get_by_role("heading",name="Detected eras",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Musical chaos",exact=True).click()
+            expect(page.get_by_role("heading",name="Album decade jumps",exact=True)).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Profile mobile overflow"
             page.goto(base + "/#artists")
             table = page.locator(".tablewrap").first
             expect(table).to_be_visible()
