@@ -11,7 +11,7 @@ def build():
         shutil.rmtree(DIST)
     assets = DIST / "assets"
     assets.mkdir(parents=True)
-    for name in ("app.js", "style.css", "memory-api.js", "playlist-name.js", "local-core.js", "local-zip.js", "i18n.js", "analytics.js", "backup.js", "data-worker.js", "worker-client.js"):
+    for name in ("app.js", "style.css", "memory-api.js", "playlist-name.js", "local-core.js", "local-zip.js", "i18n.js", "analytics.js", "backup.js", "data-worker.js", "worker-client.js", "extras.js", "recap-card.js"):
         shutil.copyfile(SRC / name, assets / name)
     html = (SRC / "index.html").read_text(encoding="utf-8")
     html = html.replace('<html lang="en">', '<html lang="en" data-mode="dev">')

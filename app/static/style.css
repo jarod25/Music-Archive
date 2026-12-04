@@ -204,3 +204,17 @@ td.number { white-space:nowrap; text-align:right; }
 .evolution-pagination{margin-top:16px;justify-content:space-between}
 .evolution-chart{max-height:300px}
 @media(max-width:720px){.evolution-controls label{min-width:125px;flex:1}.evolution-controls input,.evolution-controls select{max-width:100%}.evolution-chart{min-width:0}}
+
+.recap-canvas{display:block;width:auto;max-width:100%;max-height:680px;height:auto;margin:0 auto;border:1px solid var(--line);border-radius:8px}
+.recap-checks{margin-top:16px;margin-bottom:0}
+.recap-check{display:flex!important;align-items:center;gap:8px}
+.search-detail{display:flex;align-items:start;gap:18px;flex-wrap:wrap}
+.search-detail>div{flex:1;min-width:180px}
+.search-cover{width:128px;height:128px;object-fit:cover;border-radius:6px}
+.search-collections{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:12px}
+
+.calendar-months{display:grid;grid-template-columns:repeat(54,12px);gap:4px;width:max-content;height:21px;color:var(--muted);font-size:10px;white-space:nowrap;align-items:start}
+.calendar-months span{grid-row:1}
+.recap-subhead{margin:18px 0 4px}
+#heading:focus{outline:none}
+@media(max-width:720px){.page-header{flex-wrap:wrap}.movement-controls label{min-width:0}.movement-controls input,.movement-controls select{max-width:100%}}

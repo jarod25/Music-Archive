@@ -12,6 +12,7 @@ import re
 from threading import BoundedSemaphore
 import zipfile
 from collections import Counter
+from functools import lru_cache
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -28,7 +29,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.3", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.6", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -74,7 +75,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         """)
         columns = {r[1] for r in c.execute("PRAGMA table_info(entries)")}
-        for name in ("isrc", "album_uri", "artist_uris"):
+        for name in ("isrc", "album_uri", "artist_uris", "artwork"):
             if name not in columns:
                 try:
                     c.execute(f"ALTER TABLE entries ADD COLUMN {name} TEXT")
@@ -128,6 +129,9 @@ def import_saved_albums(c, raw):
     c.executemany("INSERT OR REPLACE INTO saved_albums VALUES (?,?,?,?)", vals)
     return len(vals)
 
+def safe_artwork(value):
+    return value if value and re.fullmatch(r"https://i\.scdn\.co/image/[a-zA-Z0-9]+", value) else None
+
 def import_csv(c, name, raw):
     rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
     aliases = {
@@ -139,6 +143,7 @@ def import_csv(c, name, raw):
         "added": ("Added At", "Ajouté le"),
         "release_date": ("Album Release Date", "Date de sortie de l'album"),
         "isrc": ("ISRC",),
+        "artwork": ("Album Image URL", "URL de l’image de l’album", "URL de l'image de l'album"),
         "album_uri": ("Album URI", "URI de l'album"),
         "artist_uris": ("Artist URI(s)", "URI(s) de l'artiste"),
     }
@@ -150,12 +155,12 @@ def import_csv(c, name, raw):
     for r in rows:
         if not (get(r, "title") or get(r, "uri")):
             continue
-        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date"), get(r, "isrc"), get(r, "album_uri"), get(r, "artist_uris")))
+        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date"), get(r, "isrc"), get(r, "album_uri"), get(r, "artist_uris"), safe_artwork(get(r, "artwork"))))
     name = name[:250]
     c.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (name,))
     pid = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()[0]
     c.execute("DELETE FROM entries WHERE playlist_id=?", (pid,))
-    c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
+    c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
     return len(vals)
 
 def import_json(c, raw):
@@ -273,19 +278,33 @@ def analytics_source(history: bool = False):
         raise HTTPException(404, "Not found")
     return _analytics_source(history)
 
+@lru_cache(maxsize=16)
+def _cached_analysis(revision, key):
+    return _calculate_analysis(dict(key))
+
+def _calculate_analysis(params):
+    kind = params["kind"]
+    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades")), params=params)
+    result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
+    if result.returncode:
+        raise HTTPException(400, "Unable to calculate analysis.")
+    return json.loads(result.stdout)
+
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int = 25, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history") or len(q)>500 or len(entity)>2000 or len(tz)>100:
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades") or len(q)>500 or len(entity)>2000 or len(tz)>100:
         raise HTTPException(400, "Invalid analysis request")
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
         params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
-        payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history")), params=params)
-        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
-        if result.returncode:
-            raise HTTPException(400, "Unable to calculate analysis.")
-        return json.loads(result.stdout)
+        if MODE == "prod":
+            if not DB.is_file():
+                raise HTTPException(503, "Archive database is not initialized.")
+            s = DB.stat()
+            revision = (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
+            return _cached_analysis(revision, tuple(sorted(params.items())))
+        return _calculate_analysis(params)
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(503, "Analysis timed out.") from exc
     except OSError as exc:

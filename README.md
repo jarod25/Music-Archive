@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.3 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.6 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -80,6 +80,14 @@ The export may take time. Its last timestamp determines the actual coverage. See
 
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
 
+## Music recap and global search
+
+**Music recap** builds a custom summary for any inclusive date range using the recorded history, not official Wrapped statistics. Select the time zone, ranking metric, Top 5/10, artists/tracks/albums, Mint/Copper and story (1080×1920), square (1080×1080) or landscape (1920×1080). PNG images are rendered with local Canvas and fonts, and CSV includes the underlying metrics. Recap data is also available as structured text for accessibility. Ranking and ranking-change views export their currently filtered results as CSV. Missing or partial coverage is signalled. No external image service or AI is used. CSV text is escaped against spreadsheet formula injection.
+
+The recap also shows listening by album release decade. It matches exact Spotify track URIs against imported playlist metadata; missing dates and conflicting decades remain separate. This does not infer a song's recording date.
+
+**Search archive** covers recorded listening and current playlists, even entries outside rankings, with category filters, accent-insensitive search, paginated results, collection membership and links to annual detail. Album artwork is available only if a supported Spotify CDN URL was supplied in the CSV; the user must explicitly load it. Loading a cover makes a request to Spotify's image CDN, but not an upload of listening history. Other hosts and query strings are rejected. Re-import older CSVs to retain artwork metadata.
+
 ## Annual ranking history
 
 Open Rankings → Ranking history for a selected year range (up to 100 years), Top 10/25/50/100, artists/tracks/albums and either listening duration or positive-duration event count. The summary contains the best full rank, years in top, longest verified consecutive top streak, returns, last selected year rank and maximum annual listening share. Search covers all heard entities, even those never in the selected top; results are paginated. Select a name to show annual full ranks, signed changes, recorded listening time, event count, listening share and status. Toggle rank (logarithmic scale) and share charts. Shares use total recorded listening time, regardless of the rank metric.
@@ -120,7 +128,7 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 The development demo has no persistent music storage or upload backend. Its dedicated worker performs imports and calculations in memory. An explicit manual backup contains personal data and is saved only by the visitor. Browser language and accent preferences are not music data.
 
-Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
+Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. Production caches at most 16 aggregate responses keyed by the immutable database file revision; the cache does not contain raw event collections. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
 
 Playlist display names normalize Unicode, spacing, underscores and common acronyms while preserving emoji grapheme clusters. Original filename stems remain the import identities. Exportify cannot reliably recover the original Spotify title capitalization or omitted characters; the formatting is best effort.
 
@@ -141,13 +149,16 @@ Optional browser smoke test (requires Playwright and Chrome/Chromium):
 The small test suite covers imports, deduplication, date filters, duplicate playlists, privacy-sensitive field exclusion and invalid files. CI runs on pushes to main and pull requests; it also builds and smoke-tests the static edition, and publishes the static site as a downloadable artifact on main. No additional notification integration is configured. Deployment itself is manual.
 
     app/main.py           FastAPI routes and import/statistics functions
-    app/static/           Shared UI, local parsers and IndexedDB adapter
+    app/static/           Shared UI, local parsers and temporary memory adapter
     scripts/build_static.py  Static site builder
     tests/                Small synthetic integration test suite
     .github/workflows/    Continuous integration
     compose.yaml          Local Docker setup
 
 ## Roadmap
+
+- [x] Custom PNG/CSV listening recaps, global archive search, optional album art and matched release decades.
+- [x] Synthetic 500k-event recap/search regression and expanded responsive browser checks.
 
 - [x] Local CSV/ZIP and extended-history imports.
 - [x] Core charts, rankings, records and playlist exploration.

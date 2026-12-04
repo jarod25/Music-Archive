@@ -1,3 +1,4 @@
+import {safeArtwork} from "./extras.js";
 // Portable, normalized browser backup. Restore validates before replacing any store.
 import {timestamp} from "./local-core.js";
 const FORMAT="music-archive-backup",VERSION=1,MAX=600*1024*1024;
@@ -24,7 +25,7 @@ export async function validateBackup(body){
         ids.add(p.id);names.add(p.name);
         return {id:p.id,name:p.name,tracks:p.tracks.map((r,i)=>{
             if(!object(r)||!string(r.title)||!r.title||!integer(r.duration)||!["uri","artist","album","release_date","isrc","album_uri","artist_uris"].every(k=>maybe(r[k]))||(r.added!=null&&!validDate(r.added)))fail();
-            return {...pick(r,["uri","title","artist","album","duration","added","release_date","isrc","album_uri","artist_uris"]),position:i};
+            return {...pick(r,["uri","title","artist","album","duration","added","release_date","isrc","album_uri","artist_uris"]),position:i,artwork:safeArtwork(r.artwork)};
         })};
     });
     const events=s.events.map(r=>{

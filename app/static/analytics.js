@@ -1,3 +1,4 @@
+import {archiveSearch,recap,listeningDecades} from "./extras.js";
 // Shared, deterministic analytics for both editions. No network access in this module.
 const DAY=86400000, GAP=30*60000;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
@@ -276,6 +277,9 @@ export function analysis(playlists,events,params={}){
         case "entity":return entityAnalysis(events,params);
         case "ranking-comparison":return rankingComparison(events,params);
         case "ranking-history":return annualRankingHistory(events,params);
+        case "search":return archiveSearch(playlists,events,params);
+        case "recap":return recap(events,params);
+        case "decades":return listeningDecades(playlists,events,params);
         default:throw Error("Unknown analysis");
     }
 }
