@@ -70,3 +70,12 @@ def test_invalid_inputs_and_static_assets(client):
     assert client.get("/assets/app.js").status_code == 200
     assert client.get("/api/playlists/999").status_code == 404
     assert client.post("/api/wrapped",json={"2036":10},headers={"sec-fetch-site":"cross-site"}).status_code == 403
+
+def test_normalized_analytics_source_and_metadata(client):
+    csv = "Track URI,Track Name,Artist Name(s),Album URI,ISRC,Duration (ms)\nspotify:track:one,Example,Artist,spotify:album:one,USABC1234567,120000\n"
+    assert client.post("/api/import?filename=sample.csv",content=csv).status_code == 200
+    result = client.get("/api/analytics-source").json()
+    assert result["playlists"][0]["tracks"][0]["isrc"] == "USABC1234567"
+    assert result["playlists"][0]["tracks"][0]["album_uri"] == "spotify:album:one"
+    assert result["events"] == []
+    assert client.get("/api/wrapped").status_code == 200

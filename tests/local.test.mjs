@@ -46,3 +46,44 @@ test("ZIP stored and deflated entries, CRC rejection",async()=>{
     }
     assert.throws(()=>zipEntries(new Uint8Array([1,2,3])));
 });
+
+import {libraryAnalysis,comparePlaylists,similarPlaylists,historyAnalysis,entityAnalysis} from "../app/static/analytics.js";
+import {makeBackup,validateBackup} from "../app/static/backup.js";
+
+test("advanced playlist identities, shared tracks, recording versions and dates",()=>{
+    const header="Track URI,Track Name,Artist Name(s),Album Name,Album URI,Album Release Date,ISRC,Duration (ms),Added At\n";
+    const a={id:1,...parsePlaylist("A",header+"spotify:track:one,One,Artist,Album,spotify:album:a,1999,USABC1234567,120000,2020-01-01T00:00:00Z\nspotify:track:two,Two,Artist,Album,spotify:album:a,1999,USABC1234567,180000,2021-01-01T00:00:00Z\n")};
+    const b={id:2,...parsePlaylist("B",header+"spotify:track:one,One,Artist,Album,spotify:album:a,1999,USABC1234567,120000,2019-01-01T00:00:00Z\nspotify:episode:demo,Podcast,Other,,,,,300000,2022-01-01T00:00:00Z\n")};
+    const lib=libraryAnalysis([a,b]);
+    assert.equal(lib.unique,2);assert.equal(lib.entries,3);assert.equal(lib.duration,300000);
+    assert.equal(lib.version_count,1);assert.equal(lib.versions[0].tracks.length,2);
+    assert.equal(lib.additions[0].name,"2019-01");
+    const c=comparePlaylists([a,b],{a:1,b:2});assert.equal(c.shared,1);assert.equal(c.similarity,.5);
+    assert.equal(comparePlaylists([a,b],{a:1,b:2,mode:"only_a"}).tracks[0].title,"Two");
+    assert.equal(similarPlaylists([a,b],{id:1})[0].id,2);
+});
+test("session, discovery, streak, year comparisons and entity details",()=>{
+    const e=(ts,title,uri,artist="Artist")=>({ts,title,uri,artist,album:"Album",ms:120000});
+    const events=[e("2020-12-31T22:00:00.000Z","One","spotify:track:one"),e("2021-01-01T00:01:00.000Z","One","spotify:track:one"),e("2021-01-01T00:05:00.000Z","Two","spotify:track:two","Other"),e("2021-01-02T00:01:00.000Z","One","spotify:track:one")];
+    const p={id:1,name:"A",tracks:[{uri:"spotify:track:one"}]};
+    const a=historyAnalysis(events,[p],{year:"2021",tz:"UTC",id:1});
+    assert.equal(a.total_ms,360000);assert.equal(a.new_tracks,1);assert.equal(a.new_artists,1);
+    assert.equal(a.longest_streak.days,2);assert.equal(a.sessions,2);assert.equal(a.longest_session.ms,240000);
+    assert.equal(a.repeat_share,1/3);assert.equal(a.playlist.matched_ms,240000);assert.equal(a.annual.length,2);
+    const d=entityAnalysis(events,{type:"artists",entity:"Artist",year:"2021"});
+    assert.equal(d.first,events[0].ts);assert.equal(d.total_ms,240000);
+    assert.equal(d.monthly[0].label,"2021-01");
+});
+test("portable backup roundtrip and invalid backup rejection",async()=>{
+    const raw=JSON.stringify([{ts:"2036-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Example",spotify_track_uri:"spotify:track:one"}]);
+    const events=await fingerprint(parseHistory(raw).events),s={events,playlists:[],wrapped:[{year:2036,minutes:12}],albums:[]};
+    assert.deepEqual(await validateBackup(makeBackup(s)),s);
+    await assert.rejects(()=>validateBackup(new Blob(["{}"])));
+    await assert.rejects(()=>validateBackup(makeBackup({...s,events:[...events,...events]})));
+});
+test("large deterministic history smoke (100,000 events)",()=>{
+    const start=Date.UTC(2013,0,1),events=Array.from({length:100000},(_,i)=>({ts:new Date(start+i*120000).toISOString(),uri:"spotify:track:"+i%500,title:"Track "+i%500,artist:"Artist "+i%50,album:"Album",ms:120000}));
+    const begin=performance.now(),s=stats(events),a=historyAnalysis(events,[],{tz:"Asia/Tokyo"});
+    assert.equal(s.total_ms,12000000000);assert.equal(a.plays,100000);assert.equal(s.unique_tracks,500);assert.equal(a.new_tracks,500);
+    console.log("100k-event core stats + history analysis:",Math.round(performance.now()-begin),"ms");
+});

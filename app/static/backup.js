@@ -1,0 +1,37 @@
+// Portable, normalized browser backup. Restore validates before replacing any store.
+import {timestamp} from "./local-core.js";
+const FORMAT="music-archive-backup",VERSION=1,MAX=600*1024*1024;
+const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
+const string=v=>typeof v==="string"&&v.length<=100000;
+const maybe=v=>v===null||v===undefined||string(v);
+const integer=v=>Number.isSafeInteger(v)&&v>=0;
+const validDate=v=>string(v)&&timestamp(v)===v;
+const fail=()=>{throw Error("Invalid or unsupported Music Archive backup.");};
+const pick=(x,keys)=>Object.fromEntries(keys.map(k=>[k,x[k]??null]));
+export function makeBackup(s){
+    const payload=JSON.stringify({format:FORMAT,version:VERSION,created_at:new Date().toISOString(),...s});
+    const blob=new Blob([payload],{type:"application/json"});
+    if(blob.size>MAX)throw Error("Backup exceeds 600 MiB.");
+    return blob;
+}
+export async function validateBackup(body){
+    if(!(body instanceof Blob)||body.size>MAX)fail();
+    let s;try{s=JSON.parse(await body.text());}catch{fail();}
+    if(!object(s)||s.format!==FORMAT||s.version!==VERSION||!["playlists","events","wrapped","albums"].every(k=>Array.isArray(s[k])))fail();
+    const names=new Set(),ids=new Set(),playIds=new Set(),years=new Set(),albumIds=new Set();
+    const playlists=s.playlists.map(p=>{
+        if(!object(p)||!integer(p.id)||p.id<1||ids.has(p.id)||!string(p.name)||!p.name||p.name.length>250||names.has(p.name)||!Array.isArray(p.tracks))fail();
+        ids.add(p.id);names.add(p.name);
+        return {id:p.id,name:p.name,tracks:p.tracks.map((r,i)=>{
+            if(!object(r)||!string(r.title)||!r.title||!integer(r.duration)||!["uri","artist","album","release_date","isrc","album_uri","artist_uris"].every(k=>maybe(r[k]))||(r.added!=null&&!validDate(r.added)))fail();
+            return {...pick(r,["uri","title","artist","album","duration","added","release_date","isrc","album_uri","artist_uris"]),position:i};
+        })};
+    });
+    const events=s.events.map(r=>{
+        if(!object(r)||!/^[0-9a-f]{64}$/.test(r.id||"")||playIds.has(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
+        playIds.add(r.id);return pick(r,["id","ts","uri","title","artist","album","ms","skipped","shuffle","country"]);
+    });
+    const wrapped=s.wrapped.map(r=>{if(!object(r)||!integer(r.year)||r.year<1||r.year>9999||years.has(r.year)||!integer(r.minutes)||r.minutes>600000)fail();years.add(r.year);return pick(r,["year","minutes"]);});
+    const albums=s.albums.map(r=>{if(!object(r)||!string(r.uri)||!r.uri||albumIds.has(r.uri)||!maybe(r.name)||!maybe(r.artist)||(r.added!=null&&!validDate(r.added)))fail();albumIds.add(r.uri);return pick(r,["uri","name","artist","added"]);});
+    return {playlists,events,wrapped,albums};
+}

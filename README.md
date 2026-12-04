@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.4 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
+**Status: v0.7 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
 
 ## Features
 
@@ -15,6 +15,11 @@ Explore your own music history, from your first stream to your latest playlist. 
 - Browse top tracks, artists and albums by actual time or positive-duration event count.
 - Explore annual/monthly listening, daily/weekly/monthly/yearly records, skip rate and weekly heatmaps.
 - Browse playlist tracks, search, reconstruct growth from surviving entries and detect identical track sets.
+- Compare playlist sets, inspect shared/unique tracks, find similar playlists and recordings sharing an ISRC.
+- Explore unique library tracks, artist credits, album release decades, known addition dates and album counts.
+- Estimate listening sessions, active-day streaks and discoveries; compare years and inspect artist/track/album details.
+- Match current playlist membership to past listening events by exact Spotify track URI (not playlist playback attribution).
+- Use browser-local backup/restore and background processing with bounded result caching.
 - Record official Wrapped totals separately. Actual time is never combined with Wrapped totals.
 - Filter listening history by year, IANA time zone and inclusive cutoff date. No fixed set of years.
 
@@ -78,6 +83,14 @@ The export may take time. Its last timestamp determines the actual coverage. See
 
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
 
+## Advanced analysis and backups
+
+The **Playlists** page now has Collections, Library statistics, Compare playlists and Recording versions tabs. Re-import existing Exportify CSVs to populate the newly preserved ISRC, album URI and artist URI fields. Playlist comparison uses the Jaccard similarity of distinct music track identities (shared / union), excludes episodes and does not mutate either playlist. Recording versions group distinct Spotify URIs sharing a valid ISRC; these are not audio-fingerprint matches. Artist credit breakdowns use the exact credited artist string, not individual collaborators. Album release decades use the exported album date. Earliest addition dates refer to surviving playlist entries.
+
+**Listening** includes session/discovery, annual comparison and playlist matching tabs. A session starts when the estimated gap between positive playback intervals exceeds 30 minutes. Intervals are inferred from event end timestamps minus playback duration; sessions can be affected by overlapping devices and filtering. The longest session uses summed listening duration, not wall-clock time. Streaks count consecutive local calendar days with positive listening time. A discovery is the first positive event in the imported archive; incomplete history cannot prove a first-ever listen. Repeat share counts events after the first occurrence of the same track within the selected period. Annual comparison uses all years through the selected cutoff, not the year selector. Click a ranking entry for its monthly timeline and first/last known listening dates. Playlist matching uses current membership and exact Spotify track URIs only.
+
+In the browser edition, **Import data → Backup & restore** exports a versioned JSON file containing normalized local data. Restore validates the format and atomically replaces the local stores after confirmation. Backups may contain sensitive listening details; keep them private. The current backup limit is 600 MiB. The Python edition uses its SQLite database as the backup source; stop the application before copying the database directory.
+
 ## How statistics work
 
 | Metric | Definition |
@@ -96,7 +109,7 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 ## Privacy and deployment
 
-The **browser-local edition** parses files in JavaScript and stores normalized data in IndexedDB. No imported contents are transmitted to the host. Storage is per browser profile and origin, not an authenticated account; other scripts on that origin may access the same storage. Prefer a dedicated subdomain, use HTTPS, and avoid third-party scripts or analytics. The browser edition is intended for static hosting. It supports UTF-8 ZIP filenames, stored and DEFLATE entries, but not encrypted, multi-disk or ZIP64 archives. Large imports or histories can be memory-intensive; use individual files if needed. The browser edition processes archive members individually, so a partly successful ZIP is possible.
+The **browser-local edition** parses files in JavaScript and stores normalized data in IndexedDB. No imported contents are transmitted to the host. Storage is per browser profile and origin, not an authenticated account; other scripts on that origin may access the same storage. Prefer a dedicated subdomain, use HTTPS, and avoid third-party scripts or analytics. The browser edition is intended for static hosting. It supports UTF-8 ZIP filenames, stored and DEFLATE entries, but not encrypted, multi-disk or ZIP64 archives. Imports and analysis run in a dedicated Web Worker; repeated read-only calculations are cached in a bounded, revision-aware cache. Large imports or histories can still be memory-intensive because normalized history is aggregated in memory; use individual files if needed. The CI includes a deterministic 100,000-event core calculation smoke test (not a browser memory benchmark). The browser edition processes archive members individually, so a partly successful ZIP is possible.
 
 The **Python edition** is a local single-user server. Docker binds to loopback by default. The browser sends imports to the local server and the normalized data stays in SQLite. IP addresses, account identifiers and user agents are not persisted; country and listening timestamps are retained. There is no telemetry or external runtime API dependency. Do not commit exports, databases or credentials. Back up the data directory locally.
 
@@ -130,7 +143,10 @@ The small test suite covers imports, deduplication, date filters, duplicate play
 - [x] Local CSV/ZIP and extended-history imports.
 - [x] Core charts, rankings, records and playlist exploration.
 - [ ] Validate compatibility with real extended-history exports and more schema variants.
-- [ ] Cross-reference track membership and listening time; add sessions and streaks.
+- [x] Cross-reference track membership and listening time; add sessions, streaks and discovery.
+- [x] Playlist comparisons, library breakdowns and ISRC recording groups.
+- [x] Background processing, bounded cache and portable browser backups.
+- [ ] Validate performance with a real large extended history and refine memory consumption if needed.
 - [x] Browser-local storage/imports and optional self-hosted mode.
 - [x] Redesigned interface, English/French language switch and responsive layout.
 - [ ] Final visual review and accessibility audit.
