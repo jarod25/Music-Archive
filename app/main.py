@@ -30,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.9", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.10", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -304,7 +304,7 @@ def _analytics_source(history: bool = False):
             row = dict(r)
             row["added"] = public_timestamp(row["added"])
             collections[row.pop("playlist_id")]["tracks"].append(row)
-        events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms FROM plays ORDER BY ts")] if history else []
+        events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms,shuffle FROM plays ORDER BY ts")] if history else []
         for e in events:
             e["ts"] = public_timestamp(e["ts"])
         return {"playlists": list(collections.values()), "events": events}
@@ -327,22 +327,22 @@ def _cached_analysis(revision, key):
 
 def _calculate_analysis(params):
     kind = params["kind"]
-    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades")), params=params)
+    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights")), params=params)
     result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
     if result.returncode:
         raise HTTPException(400, "Unable to calculate analysis.")
     return json.loads(result.stdout)
 
 @app.get("/api/analysis")
-def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades") or len(q)>500 or len(entity)>2000 or len(tz)>100:
+def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights") or len(q)>500 or len(entity)>2000 or len(tz)>100:
         raise HTTPException(400, "Invalid analysis request")
     type = type or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
     limit = limit if limit is not None else (5 if kind == "recap" else 25)
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
-        params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
+        params = dict(kind=kind, year=year, tz=tz, until=until, since=since, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
         if MODE == "prod":
             return _cached_analysis(_db_revision(), tuple(sorted(params.items())))
         return _calculate_analysis(params)
@@ -400,16 +400,16 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
         return dict(playlist=dict(p), tracks=tracks, total=total, growth=growth)
 
 @app.get("/api/stats")
-def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = ""):
+def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "", since: str = ""):
     if MODE == "prod":
-        return _cached_stats(_db_revision(), year, tz, metric, until)
-    return _calculate_stats(year, tz, metric, until)
+        return _cached_stats(_db_revision(), year, tz, metric, until, since)
+    return _calculate_stats(year, tz, metric, until, since)
 
 @lru_cache(maxsize=12)
-def _cached_stats(revision, year, tz, metric, until):
-    return _calculate_stats(year, tz, metric, until)
+def _cached_stats(revision, year, tz, metric, until, since):
+    return _calculate_stats(year, tz, metric, until, since)
 
-def _calculate_stats(year, tz, metric, until):
+def _calculate_stats(year, tz, metric, until, since):
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
@@ -420,6 +420,12 @@ def _calculate_stats(year, tz, metric, until):
         cutoff = date.fromisoformat(until) if until else None
     except ValueError:
         raise HTTPException(400, "Invalid cutoff")
+    try:
+        lower = date.fromisoformat(since) if since else None
+        if since and lower.isoformat() != since or until and cutoff.isoformat() != until or lower and cutoff and lower > cutoff:
+            raise ValueError("Invalid date range")
+    except ValueError:
+        raise HTTPException(400, "Invalid start date")
     if metric not in ("ms", "plays"):
         raise HTTPException(400, "Invalid metric")
     with connect() as c:
@@ -442,7 +448,7 @@ def _calculate_stats(year, tz, metric, until):
             dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
             y = str(dt.year)
             all_years.add(y)
-            if cutoff and dt.date() > cutoff:
+            if (cutoff and dt.date() > cutoff) or (lower and dt.date() < lower):
                 continue
             if year != "all" and int(year) != dt.year:
                 continue
@@ -482,4 +488,4 @@ def _calculate_stats(year, tz, metric, until):
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
         bounds = c.execute("SELECT min(ts),max(ts) FROM plays").fetchone()
         memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
-        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
+        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)

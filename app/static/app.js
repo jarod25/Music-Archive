@@ -129,10 +129,10 @@ function rank(page){
         '<div class="toolbar"><input id="search" value="'+esc(rankQuery)+'" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"><label>'+tr("Sort by")+' <select id="metric" aria-label="'+tr("Sort by")+'"><option value="ms">'+tr("Time listened")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label></div><div id="ranking">'+draw(rankQuery)+'</div>','<button id="ranking-csv">'+tr("Download CSV")+'</button>');
     $("#metric").value=metric;$("#metric").onchange=e=>{metric=e.target.value;refresh();};
     $("#search").oninput=e=>{rankQuery=e.target.value;$("#ranking").innerHTML=draw(rankQuery);};
-    $("#ranking-csv").onclick=()=>{const q=rankQuery.toLocaleLowerCase(locale()),rows=data[page].map((r,i)=>({...r,rank:i+1})).filter(r=>(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));downloadCsv([["Category",page,"Year",$("#year").value,"Time zone",$("#tz").value,"Until",$("#until").value,"Metric",metric],["Rank","Name","Artist","Listening milliseconds","Positive events"],...rows.map(r=>[r.rank,r.name,r.artist,r.ms,r.plays])],"music-archive-"+page+".csv");};
+    $("#ranking-csv").onclick=()=>{const q=rankQuery.toLocaleLowerCase(locale()),rows=data[page].map((r,i)=>({...r,rank:i+1})).filter(r=>(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q));downloadCsv([["Category",page,"Year",$("#year").value,"Time zone",$("#tz").value,"Since",$("#since").value,"Until",$("#until").value,"Metric",metric],["Rank","Name","Artist","Listening milliseconds","Positive events"],...rows.map(r=>[r.rank,r.name,r.artist,r.ms,r.plays])],"music-archive-"+page+".csv");};
     let entityTicket=0;
     $("#ranking").onclick=async e=>{const b=e.target.closest("[data-entity]");if(!b)return;const view=$("#rank-detail"),ticket=run,seq=++entityTicket;view.innerHTML=empty("Loading…");view.scrollIntoView({block:"nearest"});
-        try{const a=await analysisRequest("entity",{type:page,entity:b.dataset.entity,year:$("#year").value,tz:$("#tz").value,until:$("#until").value});if(ticket!==run||seq!==entityTicket)return;
+        try{const a=await analysisRequest("entity",{type:page,entity:b.dataset.entity,year:$("#year").value,tz:$("#tz").value,until:$("#until").value,since:$("#since").value});if(ticket!==run||seq!==entityTicket)return;
             view.innerHTML=panel(b.dataset.name,"Listening details for the selected period.",stat("Total listening time",hours(a.total_ms))+stat("Plays with listening time",fmt(a.plays))+stat("Active listening days",fmt(a.active_days))+stat("First known listen (UTC)",a.first?.slice(0,10)||"—")+stat("Last listen in period (UTC)",a.last?.slice(0,10)||"—")+line(timeSeries(a.monthly),"h")+(page!=="tracks"?table(["Track","Plays with listening time","Time listened"],a.top_tracks.map(x=>[esc(x.title),fmt(x.plays),hours(x.ms)])):""),'<button class="text-button" id="close-entity">'+tr("Close details")+'</button>',true);
             $("#close-entity").onclick=()=>{entityTicket++;view.innerHTML="";};
         }catch(err){if(ticket===run&&seq===entityTicket)view.textContent=translateError(err);}
@@ -261,7 +261,7 @@ function listeningCalendar(){
 }
 
 async function records(ticket=run){
-    const nav=toggle("activitytabs",[["activity","Activity"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"]],activityTab);
+    const nav=toggle("activitytabs",[["activity","Activity"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"],["insights","Listening insights"],...(localMode?[["journal","Listening journal"]]:[])],activityTab);
     let body="";
     if(activityTab==="activity"){
         const labels=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],max=Math.max(1,...data.heat.flat());
@@ -281,6 +281,7 @@ async function records(ticket=run){
     }else{
         root.innerHTML=nav+missing()+empty("Loading…");
         bindToggle("activitytabs",v=>{activityTab=v;refresh();});
+        if(activityTab==="insights"||activityTab==="journal"){await insightView(ticket,nav);return;}
         await advancedListening(ticket,nav);return;
     }
     root.innerHTML=nav+missing()+body;
@@ -344,11 +345,44 @@ async function libraryView(ticket,rows){
     }
     bindLibraryNav();bindScope();
 }
+let journalQuery="",journalOffset=0,journalPeriod="";
+async function insightView(ticket,nav){
+    const params={year:$("#year").value,tz:$("#tz").value,since:$("#since").value,until:$("#until").value};
+    if(activityTab==="journal"){
+        if(!localMode)return;
+        const period=JSON.stringify(params);
+        if(period!==journalPeriod){journalPeriod=period;journalOffset=0;}
+        const a=await analysisRequest("journal",{...params,q:journalQuery,offset:journalOffset});
+        if(ticket!==run)return;
+        const localTime=new Intl.DateTimeFormat(locale(),{timeZone:params.tz,dateStyle:"medium",timeStyle:"medium"});
+        const flag=v=>v==null?"—":tr(v?"Yes":"No");
+        root.innerHTML=nav+panel("Listening journal","Private temporary session only. Includes zero-duration events; dates are playback end times in the selected time zone.",
+            '<form id="journal-search" class="toolbar"><input name="q" aria-label="'+tr("Search")+'" value="'+esc(journalQuery)+'" maxlength="500"><button>'+tr("Search")+'</button></form>'+
+            table(["Date and time","Track","Artist","Album","Time listened","Skipped","Shuffle"],a.rows.map(e=>[esc(localTime.format(new Date(e.ts))),esc(e.title),esc(e.artist),esc(e.album),hours(e.ms),flag(e.skipped),flag(e.shuffle)]))+
+            '<div class="toolbar evolution-pagination"><button id="journal-prev" '+(a.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(a.total?a.offset+1:0)+'–'+fmt(Math.min(a.total,a.offset+a.rows.length))+' / '+fmt(a.total)+'</small><button id="journal-next" '+(a.offset+a.rows.length>=a.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
+        $("#journal-search").onsubmit=e=>{e.preventDefault();journalQuery=new FormData(e.target).get("q");journalOffset=0;refresh();};
+        $("#journal-prev").onclick=()=>{journalOffset=Math.max(0,journalOffset-a.page_size);refresh();};$("#journal-next").onclick=()=>{journalOffset+=a.page_size;refresh();};
+    }else{
+        const a=await analysisRequest("insights",params);if(ticket!==run)return;
+        const share=v=>v===null?"—":percent(v),known=a.shuffle.on+a.shuffle.off;
+        root.innerHTML=nav+missing()+
+            panel("Listening diversity","Shares use listening time for the selected period, not genres. Effective artist count equals the inverse sum of squared artist shares.",
+                '<div class="movement-summary"><div>'+stat("Artists listened to",fmt(a.distinct_artists))+stat("Tracks played",fmt(a.distinct_tracks))+stat("Effective artist count",a.effective_artists===null?"—":fmt(a.effective_artists,1))+'</div><div>'+stat("Top artist listening share",share(a.top1))+stat("Top 5 artist listening share",share(a.top5))+stat("Top 10 artist listening share",share(a.top10))+'</div></div>')+
+            panel("Monthly summaries","Months with positive recorded listening. Discoveries are first observed in the entire archive.",
+                table(["Month","Time listened","Plays with listening time","Active listening days","Artists","Tracks","New tracks in period","Top artist","Top track"],a.months.map(m=>[esc(m.month),hours(m.ms),fmt(m.plays),fmt(m.active_days),fmt(m.artists),fmt(m.tracks),fmt(m.discoveries),esc(m.top_artist),esc(m.top_track)])))+
+            panel("Replay habits","Repeat events include earlier listens before the selected period. Gaps are measured between playback end times, not continuous listening.",
+                stat("Repeat events",fmt(a.repeat_events))+stat("Average gap between listens to the same track",a.mean_repeat_gap_ms===null?"—":hours(a.mean_repeat_gap_ms))+stat("Consecutive repeat events",fmt(a.consecutive_repeats))+table(["Track","Plays with listening time","Time listened"],a.most_replayed.map(x=>[esc(x.name)+'<small>'+esc(x.artist)+'</small>',fmt(x.plays),hours(x.ms)])))+
+            panel("Cumulative listening milestones","Number of distinct tracks reaching each listening-time threshold within the selected period.",table(["Listening threshold","Tracks"],a.thresholds.map(x=>[fmt(x.hours)+" h",fmt(x.tracks)])))+
+            panel("Shuffle usage","Positive-duration events only. Unknown flags are excluded from the percentage.",stat("Shuffle enabled share",known?percent(a.shuffle.on/known):"—")+stat("Shuffle enabled",fmt(a.shuffle.on))+stat("Shuffle disabled",fmt(a.shuffle.off))+stat("Unknown shuffle flag",fmt(a.shuffle.unknown)));
+    }
+    bindToggle("activitytabs",v=>{activityTab=v;journalOffset=0;refresh();});
+}
+
 async function advancedListening(ticket,nav){
     const rows=activityTab==="playlist-listening"?await api("playlists"):[];
     if(ticket!==run)return;
     if(activityTab==="playlist-listening"&&!rows.some(p=>String(p.id)===listeningPlaylist))listeningPlaylist=rows.length?String(rows[0].id):"";
-    const a=await analysisRequest("history",{year:$("#year").value,tz:$("#tz").value,until:$("#until").value,id:activityTab==="playlist-listening"?listeningPlaylist:""});
+    const a=await analysisRequest("history",{year:$("#year").value,tz:$("#tz").value,until:$("#until").value,since:$("#since").value,id:activityTab==="playlist-listening"?listeningPlaylist:""});
     if(ticket!==run)return;
     let body="";
     if(activityTab==="discovery"){
@@ -359,7 +393,7 @@ async function advancedListening(ticket,nav){
             table(["Month","New tracks in period","New artists in period"],a.discovery.map(x=>[esc(x.month),fmt(x.tracks),fmt(x.artists)])))+
             panel("Most replayed tracks","Ranked by positive-duration listens in the selected period; first listen refers to the imported archive.",table(["Track","Plays with listening time","Time listened","First known listen (UTC)","Last listen in period (UTC)"],a.replayed.slice(0,30).map(x=>[esc(x.title)+'<small>'+esc(x.artist)+'</small>',fmt(x.plays),hours(x.ms),esc(x.first.slice(0,10)),esc(x.last.slice(0,10))])));
     }else if(activityTab==="annual"){
-        body=panel("Compare years","All years in the imported history up to the selected cutoff. The year filter does not apply to this view; partial years are not adjusted.",line(a.annual.map(x=>({name:x.year,value:x.ms/3600000})),"h")+
+        body=panel("Compare years","All recorded years within the selected date range. The year filter does not apply to this view; partial years are not adjusted.",line(a.annual.map(x=>({name:x.year,value:x.ms/3600000})),"h")+
             table(["Year","Total listening time","Plays with listening time","Tracks played","Artists listened to","Active listening days"],a.annual.map(x=>[esc(x.year),hours(x.ms),fmt(x.plays),fmt(x.tracks),fmt(x.artists),fmt(x.active_days)])));
     }else{
         const p=a.playlist;
@@ -515,7 +549,7 @@ async function refresh(){
         if(page==="search"){await searchArchive(ticket);return;}
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}
-        const params=new URLSearchParams({year:["movements","evolution","recap"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution","recap"].includes(page)?"":$("#until").value});
+        const params=new URLSearchParams({year:["movements","evolution","recap"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution","recap"].includes(page)?"":$("#until").value,since:["movements","evolution","recap"].includes(page)?"":$("#since").value});
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
         $("#year").innerHTML='<option value="all">'+tr("All years")+'</option>'+data.available_years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join("");
         $("#year").value=data.available_years.includes(year)?year:"all";
@@ -527,6 +561,6 @@ async function refresh(){
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
 $(".skip-link").onclick=e=>{e.preventDefault();root.focus();root.scrollIntoView({block:"start"});};
 window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}root.innerHTML=empty("Loading…");activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();$("#heading").setAttribute("tabindex","-1");$("#heading").focus({preventScroll:true});window.scrollTo(0,0);});
-["year","tz","until"].forEach(id=>$("#"+id).onchange=()=>{timelineMode=null;$("#status").textContent="";refresh();});
-$("#clearfilters").onclick=()=>{$("#year").value="all";$("#tz").value="UTC";$("#until").value="";timelineMode=null;$("#status").textContent="";refresh();};
+["year","tz","until","since"].forEach(id=>$("#"+id).onchange=()=>{timelineMode=null;$("#status").textContent="";refresh();});
+$("#clearfilters").onclick=()=>{$("#year").value="all";$("#tz").value="UTC";$("#until").value="";$("#since").value="";timelineMode=null;$("#status").textContent="";refresh();};
 refresh();

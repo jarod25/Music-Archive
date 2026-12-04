@@ -70,7 +70,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
     if(route==="stats")return cached(path,()=>{const s=snapshot();return stats(s.events,s.playlists,s.wrapped,s.albums,Object.fromEntries(p));});
-    if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
+    if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
         const s=await validateBackup(options.body);
