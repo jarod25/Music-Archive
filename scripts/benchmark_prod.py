@@ -12,7 +12,10 @@ from fastapi.testclient import TestClient
 from app import main
 
 
-def run(count):
+def run(count, distinct=3000):
+    if distinct not in (3000, 100000):
+        raise ValueError("Choose 3000 or 100000 track identities")
+    artist_count = 500 if distinct == 3000 else 10000
     if not 1 <= count <= 5_000_000:
         raise ValueError("Choose 1 to 5000000 events")
     with tempfile.TemporaryDirectory(prefix="music-archive-bench-") as directory:
@@ -24,8 +27,8 @@ def run(count):
         for offset in range(0, count, 25000):
             records = [
                 dict(ts=(start + timedelta(minutes=n * 10)).isoformat(), ms_played=1000,
-                     master_metadata_track_name=f"Song {n % 3000}", master_metadata_album_artist_name=f"Artist {n % 500}",
-                     master_metadata_album_album_name="Album", spotify_track_uri=f"spotify:track:{n % 3000}", skipped=False,
+                     master_metadata_track_name=f"Song {n % distinct}", master_metadata_album_artist_name=f"Artist {n % artist_count}",
+                     master_metadata_album_album_name="Album", spotify_track_uri=f"spotify:track:{n % distinct}", skipped=False,
                      conn_country="FR")
                 for n in range(offset, min(offset + 25000, count))
             ]
@@ -54,23 +57,23 @@ def run(count):
             year_end = (datetime(2017,1,1,tzinfo=timezone.utc)-start).days*144
             expected_year = max(0,min(count,year_end)-min(count,year_start))
             filtered = timed("/api/stats?year=2016","events",expected_year)
-            artist_events = max(0,(count-1-42)//500+1)
+            artist_events = max(0,(count-1-42)//artist_count+1)
             entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
             collection = timed("/api/analysis?kind=collection-listening&mode=outside", "history_events", count)
-            archaeology = timed("/api/analysis?kind=archaeology", "identities", min(count,3000))
+            archaeology = timed("/api/analysis?kind=archaeology", "identities", min(count,distinct))
             chaos = timed("/api/analysis?kind=musical-chaos&mode=listening", "entries", count)
             last = start + timedelta(minutes=(count-1)*10)
             months = (last.year-start.year)*12+last.month-start.month+1
             profile = timed("/api/analysis?kind=musical-profile&mode=eras&type=transitions", "observed_months", months)
             lifecycle = timed("/api/analysis?kind=lifecycle&mode=tracks", "events", count)
         print("Production benchmark " + json.dumps(dict(
-            events=count, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
+            events=count, distinct_track_fixture=distinct, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
             utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle,
             python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
             child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
 
 
 if __name__ == "__main__":
-    run(int(sys.argv[1]) if len(sys.argv) > 1 else 100_000)
+    run(int(sys.argv[1]) if len(sys.argv) > 1 else 100_000, int(sys.argv[2]) if len(sys.argv) > 2 else 3000)

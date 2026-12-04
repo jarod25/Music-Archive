@@ -8,11 +8,20 @@ import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
-let demoActive=false,journalIndex=null,notes=emptyNotes();
+let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
+function invalidateOrder(){orderedIndex=null;orderKind=null;}
+function historyOrder(kind){
+    if(orderKind===kind&&orderedIndex)return orderedIndex;
+    invalidateOrder();
+    const rows=[...events.values()];
+    if(kind==="journal")rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
+    else{let sorted=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){sorted=false;break;}if(!sorted)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);}
+    orderedIndex=rows;orderKind=kind;return rows;
+}
 const versions=new Map(),wrappedDetails=new Map();
 const cache=new Map();let pool=metadataPool();
 const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){notes=emptyNotes();journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+export function clearMemory(){notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -32,7 +41,7 @@ async function importFile(filename,body,report){
             }
         }else if(/\.json$/i.test(path)){
             const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}),pool.intern);
-            if(parsed.staged.size)journalIndex=null;
+            if(parsed.staged.size)invalidateOrder();
             for(const [id,e] of parsed.staged)events.set(id,e);
             for(const [id,platform] of parsed.enriched)events.get(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
@@ -71,7 +80,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const csv=["Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At",...Array.from({length:24},(_,i)=>"spotify:track:demo"+i%6+"-"+i+",Demo song "+(i+1)+","+names[i%6]+",Demo album "+(i%6+1)+",180000,2024-01-01T00:00:00Z")].join("\n");
         const p=parsePlaylist("demo_collection",csv);p.id=nextId++;
         const history=[];captureSnapshot(history,p.tracks.slice(0,18),"2023-12-31T12:00:00.000Z");captureSnapshot(history,p.tracks,"2024-12-31T12:00:00.000Z");versions.set(p.id,history);
-        playlists.set(p.name,p);for(const [id,e] of parsed.staged)events.set(id,e);demoActive=true;cache.clear();return {ok:true};
+        playlists.set(p.name,p);invalidateOrder();for(const [id,e] of parsed.staged)events.set(id,e);demoActive=true;cache.clear();return {ok:true};
     }
     if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);
@@ -117,10 +126,10 @@ export async function memoryApi(path,options={},report=()=>{}){
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
-            if(!journalIndex)journalIndex=[...events.values()].sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
-            return listeningJournal(journalIndex,Object.fromEntries(p),true);
+            return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true);
         }
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?events.values():[],Object.fromEntries(p),notes);
+        const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],Object.fromEntries(p),notes);
     });
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());

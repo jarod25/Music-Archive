@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.28 — high-cardinality validation and chronological reuse
+
+- Reuse one DEV chronological or journal reference index with stable tie semantics and import/reset invalidation.
+- Import and analyze 240k actual CSV rows across large synthetic playlists in normal CI.
+- Dedicated five-million-event high-cardinality DEV/PROD stress workflow and configurable fixture identity cardinality.
+
 ## 0.7.27 — listening lifecycle and streamed core insights
 
 - Add observed track/artist return cohorts, second-observation delays and annual first-year/returning listening shares with explicit follow-up censoring.

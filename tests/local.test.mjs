@@ -742,3 +742,18 @@ test("lifecycle follows observed timestamps and excludes censored horizons",()=>
     const c=listeningLifecycle(rows,{type:"cohorts"});assert.equal(c.rows[0].identities,3);
     assert.equal(listeningLifecycle([]).horizons[0].rate,null);
 });
+
+
+test("DEV chronological reference order is invalidated after new history and switches safely to journal",async()=>{
+    clearMemory();
+    try{
+        const entry=(id,ts,ms=1000)=>({ts,ms_played:ms,master_metadata_track_name:id,master_metadata_album_artist_name:id,spotify_track_uri:"spotify:track:"+id});
+        const put=rows=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        await put([entry("A","2025-01-01T00:00:00Z"),entry("A","2024-01-01T00:00:00Z"),entry("B","2024-01-02T00:00:00Z",0)]);
+        assert.equal((await memoryApi("analysis?kind=lifecycle")).observed_return,1);
+        assert.equal((await memoryApi("analysis?kind=journal")).rows[0].title,"A");
+        assert.equal((await memoryApi("analysis?kind=insights")).plays,2);
+        await put([entry("C","2023-01-01T00:00:00Z")]);
+        const l=await memoryApi("analysis?kind=lifecycle");assert.equal(l.events,3);assert.equal(l.first,"2023-01-01");
+    }finally{clearMemory();}
+});

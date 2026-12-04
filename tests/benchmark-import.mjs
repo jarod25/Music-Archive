@@ -2,14 +2,16 @@
 // The Node process peak RSS includes fixture generation, parsing, hashing, storage and stats.
 import assert from "node:assert/strict";
 import {memoryApi,clearMemory} from "../app/static/memory-api.js";
-const count=Number(process.argv[2]||100000),chunkSize=25000;
+const count=Number(process.argv[2]||100000),chunkSize=25000,distinct=Number(process.argv[3]||3000);
+if(![3000,100000].includes(distinct))throw Error("Choose 3000 or 100000 track identities");
+const artistCount=distinct===3000?500:10000;
 if(!Number.isSafeInteger(count)||count<1||count>5000000)throw Error("Choose 1 to 5000000 events");
 const start=Date.UTC(2015,0,1);
 const baseline=process.memoryUsage().rss,t0=performance.now();
 let imported=0,bytes=0,importMs=0,duplicateMs=0;
 for(let i=0;i<count;i+=chunkSize){
     const records=Array.from({length:Math.min(chunkSize,count-i)},(_,j)=>{
-        const n=i+j;return {ts:new Date(start+n*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+n%3000,master_metadata_album_artist_name:"Artist "+n%500,master_metadata_album_album_name:"Album",spotify_track_uri:"spotify:track:"+n%3000,skipped:false,conn_country:"FR"};
+        const n=i+j;return {ts:new Date(start+n*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+n%distinct,master_metadata_album_artist_name:"Artist "+n%artistCount,master_metadata_album_album_name:"Album",spotify_track_uri:"spotify:track:"+n%distinct,skipped:false,conn_country:"FR"};
     });
     const blob=new Blob([JSON.stringify(records)]);bytes+=blob.size;
     const before=performance.now(),a=await memoryApi("import?filename=history.json",{method:"POST",body:blob});importMs+=performance.now()-before;
@@ -26,9 +28,9 @@ const journalPageMs=await timed("analysis?kind=journal&offset=50",v=>assert.equa
 const insightsMs=await timed("analysis?kind=insights",v=>assert.equal(v.plays,count));
 const qualityMs=await timed("analysis?kind=quality",v=>assert.equal(v.history.events,count));
 const collectionMs=await timed("analysis?kind=collection-listening&mode=outside",v=>assert.equal(v.history_events,count));
-const archaeologyMs=await timed("analysis?kind=archaeology&limit=180",v=>assert.equal(v.identities,Math.min(count,3000)));
+const archaeologyMs=await timed("analysis?kind=archaeology&limit=180",v=>assert.equal(v.identities,Math.min(count,distinct)));
 const profileMs=await timed("analysis?kind=musical-profile&mode=eras",v=>assert.ok(v.observed_months>0));
 const chaosMs=await timed("analysis?kind=musical-chaos&mode=listening",v=>{assert.equal(v.entries,count);assert.equal(v.transitions,count-1);});
-const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,3000));});
-console.log("Import benchmark "+JSON.stringify({events:count,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,journal_ms:journalMs,journal_page_ms:journalPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
+console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,journal_ms:journalMs,journal_page_ms:journalPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();

@@ -44,6 +44,8 @@ jobs:
           heap=4096
           if [ "$BENCHMARK_EVENTS" = 5000000 ]; then heap=6144; fi
           node --max-old-space-size="$heap" tests/benchmark-import.mjs "$BENCHMARK_EVENTS"
+      - name: Large collection import and research benchmark
+        run: node --max-old-space-size=2048 tests/benchmark-collections.mjs
       - name: Large portable backup roundtrip
         run: node --max-old-space-size=4096 tests/benchmark-backup.mjs 500000
       - name: Large-event production import and analysis benchmark
