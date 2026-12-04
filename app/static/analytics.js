@@ -1,4 +1,5 @@
 import {localClock} from "./clock.js";
+import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine} from "./research.js";
 import {platformCategories} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
@@ -362,6 +363,12 @@ export function analysis(playlists,events,params={}){
         case "decades":return listeningDecades(playlists,events,params);
         case "insights":return listeningInsights(events,params);
         case "journal":return listeningJournal(events,params);
+        case "quality":return quality(playlists,events,params);
+        case "collection-listening":return collectionListening(playlists,events,params);
+        case "genealogy":return genealogy(playlists,params);
+        case "track-candidates":return candidates(playlists,params);
+        case "archaeology":return archaeology(events,params);
+        case "time-machine":return timeMachine(events,params);
         default:throw Error("Unknown analysis");
     }
 }

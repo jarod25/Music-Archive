@@ -107,8 +107,8 @@ export async function memoryApi(path,options={},report=()=>{}){
     }
     if(route==="stats")return cached(path,()=>stats(events.values(),[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
     if(route==="analysis")return cached(path,()=>{
-        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades"].includes(kind);
-        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(kind);
+        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates"].includes(kind);
+        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine"].includes(kind);
         if(kind==="journal"){
             if(!journalIndex)journalIndex=[...events.values()].sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
             return listeningJournal(journalIndex,Object.fromEntries(p),true);
