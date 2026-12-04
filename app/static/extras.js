@@ -5,7 +5,7 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const uriKey=t=>t.uri||JSON.stringify([t.artist||"Unknown artist",t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 export function safeArtwork(value){
-    try{const u=new URL(value);return u.protocol==="https:"&&u.hostname==="i.scdn.co"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^\/image\/[a-zA-Z0-9]+$/.test(u.pathname)?u.href:null;}catch{return null;}
+    return typeof value==="string"&&/^https:\/\/i\.scdn\.co\/image\/[a-zA-Z0-9]+$/u.test(value)?value:null;
 }
 function dateKey(tz){
     if(tz==="UTC")return ts=>ts.slice(0,10);
@@ -22,7 +22,9 @@ export function archiveSearch(playlists,events,params={}){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
     if(!query&&!selected)return {rows:[],total:0,offset,page_size:25,detail:null};
-    const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map();
+    const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map(),labels=new Map(playlists.map(p=>[p.id,playlistLabel(p)]));
+    let selectedType=null;try{selectedType=JSON.parse(selected)[0];}catch{}
+    const includes=type=>kind==="all"||kind===type||selectedType===type;
     const matches=(name,artist="")=>{
         const k=name+"\u0000"+(artist||"");
         if(matchCache.has(k))return matchCache.get(k);
@@ -32,26 +34,26 @@ export function archiveSearch(playlists,events,params={}){
     };
     function add(type,id,name,artist,source,ms=0,playlist=null,art=null){
         if(!name)return;
-        if(kind!=="all"&&kind!==type&&!selected)return;
+        if(!includes(type))return;
         const key=JSON.stringify([type,id]);
         if(key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
         let r=catalog.get(key);
         if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:new Map(),artwork:null};catalog.set(key,r);}
         if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
-        else{r.library=true;if(playlist)r.collections.set(playlist.id,playlistLabel(playlist));}
+        else{r.library=true;if(playlist)r.collections.set(playlist.id,labels.get(playlist.id));}
         if(art&&!r.artwork)r.artwork=safeArtwork(art);
     }
     function track(t,source,p=null){
         const artist=t.artist||"Unknown artist",album=t.album||"Unknown album";
-        if(kind==="all"||kind==="artists"||selected)add("artists",artist,artist,null,source,t.ms||0,p);
-        if(kind==="all"||kind==="tracks"||selected)add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork);
-        if(kind==="all"||kind==="albums"||selected)add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork);
+        if(includes("artists"))add("artists",artist,artist,null,source,t.ms||0,p);
+        if(includes("tracks"))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork);
+        if(includes("albums"))add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork);
     }
     for(const p of playlists){
-        add("playlists",String(p.id),playlistLabel(p),null,"library",0,p);
+        add("playlists",String(p.id),labels.get(p.id),null,"library",0,p);
         for(const t of p.tracks)if(music(t))track(t,"library",p);
     }
-    for(const e of events)if(e.ms>0&&music(e))track(e,"history");
+    if(kind!=="playlists"||(selectedType&&selectedType!=="playlists"))for(const e of events)if(e.ms>0&&music(e))track(e,"history");
     const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections.size};};
     const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
     const rows=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));

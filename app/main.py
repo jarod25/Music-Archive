@@ -285,6 +285,12 @@ def analytics_source(history: bool = False):
         raise HTTPException(404, "Not found")
     return _analytics_source(history)
 
+def _db_revision():
+    if not DB.is_file():
+        raise HTTPException(503, "Archive database is not initialized.")
+    s = DB.stat()
+    return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
+
 @lru_cache(maxsize=16)
 def _cached_analysis(revision, key):
     return _calculate_analysis(dict(key))
@@ -306,11 +312,7 @@ def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str
     try:
         params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
         if MODE == "prod":
-            if not DB.is_file():
-                raise HTTPException(503, "Archive database is not initialized.")
-            s = DB.stat()
-            revision = (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
-            return _cached_analysis(revision, tuple(sorted(params.items())))
+            return _cached_analysis(_db_revision(), tuple(sorted(params.items())))
         return _calculate_analysis(params)
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(503, "Analysis timed out.") from exc
@@ -363,6 +365,15 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
 
 @app.get("/api/stats")
 def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = ""):
+    if MODE == "prod":
+        return _cached_stats(_db_revision(), year, tz, metric, until)
+    return _calculate_stats(year, tz, metric, until)
+
+@lru_cache(maxsize=12)
+def _cached_stats(revision, year, tz, metric, until):
+    return _calculate_stats(year, tz, metric, until)
+
+def _calculate_stats(year, tz, metric, until):
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
@@ -383,10 +394,13 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
         total = events = skips = skip_known = positive = 0
         heat = [[0] * 24 for _ in range(7)]
         def add(d, key, name, ms, artist=None):
-            x = d.setdefault(key, dict(key=json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name=name, artist=artist, ms=0, plays=0))
+            x = d.get(key)
+            if x is None:
+                x = d[key] = dict(key=json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name=name, artist=artist, ms=0, plays=0)
             x["ms"] += ms
             x["plays"] += 1
-        for r in c.execute("SELECT * FROM plays ORDER BY ts"):
+        day_cache = {}
+        for r in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays ORDER BY ts"):
             dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
             y = str(dt.year)
             all_years.add(y)
@@ -411,9 +425,12 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
             days[day] += ms
             months[day[:7]] += ms
             years[y] += ms
-            wk = dt.isocalendar()
-            weeks[f"{wk.year}-W{wk.week:02}"] += ms
-            heat[dt.weekday()][dt.hour] += ms
+            clock = day_cache.get(day)
+            if clock is None:
+                wk = dt.isocalendar()
+                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", dt.weekday())
+            weeks[clock[0]] += ms
+            heat[clock[1]][dt.hour] += ms
             countries[r["country"] or "??"] += ms
         def top(d):
             return sorted(d.values(), key=lambda x: (-x[metric], x["name"]))[:100]

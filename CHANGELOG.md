@@ -5,6 +5,7 @@
 - Custom display names in the temporary DEV session, preserved through re-import and optional backups; offline owner-only labels in PROD.
 - Playlist track links to search details and keyboard navigation in the daily calendar.
 - One-million-event synthetic recap/search regression and reduced repeated search work.
+- Bounded production dashboard cache, reduced SQL row size and repeated per-day/key computations.
 
 ## Unreleased — recap rendering synchronization
 
