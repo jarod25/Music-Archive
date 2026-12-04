@@ -1,5 +1,12 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Explore with demo data":"Explorer avec des données de démonstration",
+    "Fictional listening history and playlists. Only available in an empty session.":"Historique et playlists fictifs. Disponible uniquement dans une session vide.",
+    "Load fictional demo":"Charger la démonstration fictive",
+    "Clear the current session before loading demo data.":"Videz la session actuelle avant de charger la démonstration.",
+    "Clear the demo session before importing personal data.":"Videz la session de démonstration avant d’importer des données personnelles.",
+    "Demo data cannot be saved as a personal backup.":"Les données de démonstration ne peuvent pas être enregistrées comme sauvegarde personnelle.",
+    "Fictional demo data — clear the session before importing your own files.":"Données fictives de démonstration — videz la session avant d’importer vos fichiers.",
     "Since (inclusive)":"Depuis (inclus)",
     "Invalid start date":"Date de début ou plage invalide",
     "Listening insights":"Analyse approfondie",

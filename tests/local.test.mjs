@@ -290,3 +290,32 @@ test("invalid calendar dates, equal rank tie-breaking and literal playlist searc
     assert.equal(playlistDetail(p,"_").total,1);
     assert.equal(playlistDetail(p,"100% artist").total,1);
 });
+
+import {listeningInsights,listeningJournal} from "../app/static/analytics.js";
+test("inclusive date range and insights preserve pre-period discoveries and repeat context",()=>{
+    const e=(ts,artist,uri,ms,shuffle)=>({ts,artist,uri,title:uri,album:"Album",ms,shuffle,skipped:null});
+    const rows=[e("2024-01-01T00:00:00.000Z","A","a",3600000,true),e("2024-02-01T00:00:00.000Z","A","a",3600000,false),e("2024-02-01T01:00:00.000Z","A","a",3600000,true),e("2024-02-02T00:00:00.000Z","B","b",7200000,null),e("2024-02-03T00:00:00.000Z","B","b",0,false)];
+    const p={since:"2024-02-01",until:"2024-02-03"};
+    const a=listeningInsights(rows,p);
+    assert.equal(a.ms,14400000);assert.equal(a.plays,3);assert.equal(a.top1,.5);assert.equal(a.effective_artists,2);assert.equal(a.repeat_events,2);assert.equal(a.consecutive_repeats,1);
+    assert.deepEqual(a.shuffle,{on:1,off:1,unknown:1});
+    assert.equal(a.thresholds[0].tracks,2);assert.equal(a.thresholds[1].tracks,0);
+    assert.equal(a.months[0].discoveries,1);assert.equal(a.months[0].active_days,2);
+    assert.equal(listeningJournal(rows,p).total,4);assert.equal(listeningJournal(rows,{...p,q:"a"}).total,4); // album is "Album"
+    assert.equal(listeningJournal(rows,{...p,q:"not found"}).total,0);
+    assert.equal(stats(rows,[],[],[],p).total_ms,a.ms);
+    assert.equal(historyAnalysis(rows,[],p).new_tracks,1);
+    assert.throws(()=>listeningInsights(rows,{since:"2024-02-30"}));
+    assert.throws(()=>stats(rows,[],[],[],{since:"2024-03-01",until:"2024-02-01"}));
+});
+test("fictional demo is explicit, isolated and disposable",async()=>{
+    clearMemory();
+    await memoryApi("demo",{method:"POST"});
+    const d=await memoryApi("stats");assert.equal(d.events,2160);assert.equal(d.playlists,1);
+    await assert.rejects(()=>memoryApi("import?filename=one.csv",{method:"POST",body:new Blob(["Track Name\nReal"])}));
+    await assert.rejects(()=>memoryApi("backup"));
+    await assert.rejects(()=>memoryApi("demo",{method:"POST"}));
+    clearMemory();assert.equal((await memoryApi("stats")).events,0);
+    await memoryApi("import?filename=one.csv",{method:"POST",body:new Blob(["Track Name\nReal"])});
+    await assert.rejects(()=>memoryApi("demo",{method:"POST"}));clearMemory();
+});

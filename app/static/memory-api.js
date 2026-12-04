@@ -5,9 +5,10 @@ import {analysis} from "./analytics.js";
 import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
+let demoActive=false;
 const cache=new Map();
 const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums});
-export function clearMemory(){playlists.clear();events.clear();wrapped.clear();albums=[];nextId=1;cache.clear();}
+export function clearMemory(){playlists.clear();events.clear();wrapped.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -48,6 +49,19 @@ function cached(path,fn){
 }
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
+    if(route==="demo"&&options.method==="POST"){
+        if(playlists.size||events.size||wrapped.size||albums.length)throw Error("Clear the current session before loading demo data.");
+        const names=["Northern Signals","Juniper Echo","Static Hours","Glass Horizon","Copper Pines","Midnight Atlas"],records=[];
+        for(let y=2022;y<=2024;y++)for(let m=0;m<12;m++)for(let i=0;i<60;i++){
+            const artist=(i+y+m*2)%names.length,track=(i*7+m+y)%48;
+            records.push({ts:new Date(Date.UTC(y,m,1+i%27,7+i%15,(i*13)%60)).toISOString(),ms_played:60000+(i*17000)%210000,master_metadata_track_name:"Demo song "+(track+1),master_metadata_album_artist_name:names[artist],master_metadata_album_album_name:"Demo album "+(artist+1),spotify_track_uri:"spotify:track:demo"+artist+"-"+track,shuffle:i%5===0?null:i%2===0,skipped:i%11===0,conn_country:i%4===0?"JP":"FR"});
+        }
+        const parsed=await collectHistory(JSON.stringify(records),events);
+        const csv=["Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At",...Array.from({length:24},(_,i)=>"spotify:track:demo"+i%6+"-"+i+",Demo song "+(i+1)+","+names[i%6]+",Demo album "+(i%6+1)+",180000,2024-01-01T00:00:00Z")].join("\n");
+        const p=parsePlaylist("demo_collection",csv);p.id=nextId++;
+        playlists.set(p.name,p);for(const [id,e] of parsed.staged)events.set(id,e);demoActive=true;cache.clear();return {ok:true};
+    }
+    if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);
     if(route==="wrapped"&&options.method==="POST"){
         const values=JSON.parse(options.body);
@@ -71,6 +85,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     }
     if(route==="stats")return cached(path,()=>{const s=snapshot();return stats(s.events,s.playlists,s.wrapped,s.albums,Object.fromEntries(p));});
     if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
+    if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
         const s=await validateBackup(options.body);

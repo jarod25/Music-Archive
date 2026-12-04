@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.9 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.10 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -197,3 +197,13 @@ The app sets a restrictive Content Security Policy (same-origin scripts/workers 
 CI compares DEV's actual memory API against PROD's actual HTTP API on shared synthetic exports, including calendar boundaries, Unicode, duplicate imports, zero-duration events, literal playlist search and advanced analytics. Dashboard ranking ties use deterministic UTF-16 name/key ordering; dates exposed by PROD are normalized to millisecond UTC strings. Existing ordinary event fingerprints are not migrated between editions; historical Python and JavaScript fingerprint formats are independent. This is a regression fixture, not proof of universal equivalence for all possible export formats.
 
 Run `node tests/benchmark-import.mjs 100000` (CI default) or `node tests/benchmark-import.mjs 1000000` for a larger Node-process import measurement. The script generates JSON chunks of up to 25,000 records, actually imports and hashes them, repeats the first chunk, then computes dashboard totals. It reports input bytes, timings, baseline, retained and peak process RSS (Linux runner units). It does not measure browser memory or real Spotify files, and peak RSS includes fixture generation. Browser smoke also checks shared palette contrast and skip-link navigation; full accessibility conformance requires further review.
+
+## Expanded feature roadmap (pre-1.0)
+
+- **0.7.10 — Listening exploration:** inclusive global start/end dates (intersection with year; comparison/recap pages retain their own dates), private DEV chronological journal, explicitly fictional isolated demo, diversity/concentration, monthly summary table, replay intervals/consecutive repeats, shuffle coverage, cumulative time thresholds.
+- **0.7.11 — Playlist archive:** dated snapshots, explicit source identity, additions/removals/order changes, snapshot comparisons, backup and SQLite migrations. No invented past snapshots from surviving tracks.
+- **0.7.12 — Advanced comparisons:** multi-artist ranking/share chart and device/platform distribution (retain only necessary platform labels, never device identifiers; old imports may lack platform metadata).
+- **0.7.13 — Historical reporting:** optional manually entered official Wrapped top lists and complete downloadable report, with provenance separated from computed listening history.
+- **0.8:** real extended-history compatibility, correctness, reimport and memory/load validation. **0.9:** final visual/UX/accessibility review with real data. **1.0:** stable release and documentation.
+
+Listening insights use positive-duration events and the selected local date range. Artist shares measure time concentration, not genre diversity. Effective artist count is the reciprocal of the sum of squared shares. Repeat gaps use playback end timestamps, including earlier observations outside the period. Consecutive repeats count adjacent positive events within the selection, not proven repeat-mode usage. Monthly summaries include observed months only. Shuffle is calculated over known boolean flags with unknown counts separate. The journal includes zero-duration events but only exists in temporary DEV; the public server rejects it. The fictional demo must start from an empty session, is clearly labelled, blocks personal imports and personal backup exports until cleared, and is never shipped as user history. No Spotify API or playlist artwork integration.

@@ -219,12 +219,13 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
              {"name":"Other.csv","text":csv},
              {"name":"saved_albums.csv","text":albums}]
     wrapped = {"2024":1234}
-    paths = ["stats","stats?tz=Asia%2FTokyo&year=2025","stats?tz=Europe%2FParis&year=2024",
+    paths = ["stats","stats?since=2024-10-27&until=2024-12-31","stats?tz=Asia%2FTokyo&year=2025","stats?tz=Europe%2FParis&year=2024",
              "stats?until=2024-12-31&metric=plays","playlists/1?q=%25","playlists/1?q=_",
              "playlists/1?q=%C3%89T%C3%89","playlists/1?q=Under_score+alpha"]
     def add(kind, **params):
         paths.append("analysis?"+urlencode(dict(kind=kind,**params)))
-    add("history", tz="Europe/Paris", year="2024", id="1")
+    add("history", tz="Europe/Paris", year="2024", id="1", since="2024-10-01")
+    add("insights", tz="Europe/Paris", since="2024-10-01")
     add("entity",type="tracks",entity="spotify:track:a")
     add("library")
     add("compare",a="1",b="2")
@@ -257,3 +258,15 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
                 actual["playlist"]["display_name"]=None
         assert actual==expected,path
     assert client.get("/api/stats?until=2024-02-30").status_code==400
+
+def test_public_journal_blocked_and_date_range(client, monkeypatch):
+    raw=json.dumps([event("2024-01-01T00:00:00Z",60000),event("2024-02-01T00:00:00Z",120000,shuffle=True)])
+    assert upload(client,"history.json",raw).status_code==200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/stats?since=2024-02-01").json()["total_ms"]==120000
+    assert client.get("/api/stats?since=2024-03-01&until=2024-02-01").status_code==400
+    assert client.get("/api/analysis?kind=journal").status_code==400
+    assert client.get("/api/analysis?kind=insights&since=2024-02-01").json()["shuffle"]=={"on":1,"off":0,"unknown":0}
