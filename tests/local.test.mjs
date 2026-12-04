@@ -276,3 +276,17 @@ test("ZIP extraction rejects a declaration smaller than actual output",async()=>
     const [entry]=zipEntries(makeZip("Track URI,Track Name\nspotify:track:1,Demo\n",8));
     await assert.rejects(()=>extractEntry({...entry,length:entry.length-1}));
 });
+
+test("invalid calendar dates, equal rank tie-breaking and literal playlist search",()=>{
+    assert.equal(parseHistory(JSON.stringify([{ts:"2024-02-30T00:00:00Z",ms_played:1000,master_metadata_track_name:"Invalid"}])).excluded,1);
+    assert.throws(()=>stats([],[],[],[],{year:"0"}));
+    assert.throws(()=>stats([],[],[],[],{until:"2024-02-30"}));
+    const a={ts:"2024-01-01T00:00:00.000Z",uri:"spotify:track:1",title:"Z",artist:"Z",album:"Album",ms:1000},b={...a,uri:"spotify:track:2",title:"a",artist:"a"};
+    assert.deepEqual(stats([b,a]).artists.map(x=>x.name),["Z","a"]);
+    const changed={...a,title:"A"};
+    assert.deepEqual(stats([a,changed]).tracks,stats([changed,a]).tracks);
+    const p=parsePlaylist("x","Track Name,Artist Name(s)\n100%,Artist\nUnder_score,Artist\n");
+    assert.equal(playlistDetail(p,"%").total,1);
+    assert.equal(playlistDetail(p,"_").total,1);
+    assert.equal(playlistDetail(p,"100% artist").total,1);
+});

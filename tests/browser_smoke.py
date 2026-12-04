@@ -49,6 +49,15 @@ def main():
             expect(theme).to_have_value("mint")
             accent = lambda: page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase()")
             assert accent() == "#42d9a0"
+            # Contrast of shared text and control tokens, in both accents.
+            for palette in ("mint","copper"):
+                theme.select_option(palette)
+                assert page.evaluate("""() => {const css=getComputedStyle(document.documentElement);const rgb=n=>css.getPropertyValue(n).trim().match(/[0-9a-f]{2}/gi).map(x=>parseInt(x,16)/255);const L=n=>rgb(n).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((a,x,i)=>a+x*[.2126,.7152,.0722][i],0);const ratio=(a,b)=>(Math.max(L(a),L(b))+.05)/(Math.min(L(a),L(b))+.05);return ["--bg","--panel","--raised","--sidebar"].every(bg=>ratio("--text",bg)>=4.5&&ratio("--muted",bg)>=4.5&&ratio("--control-line",bg)>=3)&&ratio("--on-accent","--"+document.documentElement.dataset.theme)>=4.5}""")
+            theme.select_option("mint")
+            page.locator(".skip-link").focus()
+            page.keyboard.press("Enter")
+            expect(page.locator("#content")).to_be_focused()
+            assert page.evaluate("location.hash") == "#imports"
             theme.select_option("copper")
             assert accent() == "#e9a064"
             page.reload()

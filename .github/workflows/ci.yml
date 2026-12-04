@@ -26,6 +26,7 @@ jobs:
       - run: python -m pytest -q
       - run: for f in app/static/*.js; do node --check "$f" || exit 1; done
       - run: node --test tests/local.test.mjs
+      - run: node tests/benchmark-import.mjs 100000
       - run: python scripts/build_static.py
       - name: Browser smoke
         run: |

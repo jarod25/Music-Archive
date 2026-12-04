@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.9 — cross-edition validation
+
+- Compare actual DEV and PROD statistics and analyses against shared exports; align tie-breaking, exposed timestamps, literal playlist search and invalid dates.
+- Real JSON import benchmark (100k in CI, configurable up to 1M), dedup and process peak RSS measurements.
+- Improve control-border contrast and skip-link behavior; browser contrast regression checks.
+
 ## 0.7.8 — import progress and defensive hardening
 
 - Bounded normalization/hash batches preserve existing IDs, stage new events per JSON member, and expose exact record progress and duplicate counts.

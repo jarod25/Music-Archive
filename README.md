@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.8 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.9 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -191,3 +191,9 @@ Playlist tracks link to the global search detail (album artwork remains opt-in).
 The DEV importer reports the selected file, ZIP member, and processed history record count; duplicate, excluded and new events are reported separately. History normalization and SHA-256 use batches of 512 after JSON parsing, retaining only new events in a per-member staging map before committing them. ZIP decompression fills a single declared-size output buffer. This reduces intermediate allocations, but still requires the JSON member and the complete session archive to fit in memory; it is not a streaming JSON parser or an out-of-core database. Extract oversized archives and import smaller members individually. The 150 MiB compressed/input and 600 MiB total declared ZIP extraction limits remain in place.
 
 The app sets a restrictive Content Security Policy (same-origin scripts/workers and requests, opt-in Spotify CDN images, inline styles only for charts and layout), no-referrer and a local SVG favicon. PROD also sets anti-framing, MIME-sniffing and permissions headers. These are defense-in-depth, not a penetration-test certification. For static hosting configure equivalent response headers including frame-ancestors at your host; meta CSP cannot enforce frame-ancestors. No Spotify API integration is required.
+
+## Cross-edition validation and benchmarks
+
+CI compares DEV's actual memory API against PROD's actual HTTP API on shared synthetic exports, including calendar boundaries, Unicode, duplicate imports, zero-duration events, literal playlist search and advanced analytics. Dashboard ranking ties use deterministic UTF-16 name/key ordering; dates exposed by PROD are normalized to millisecond UTC strings. Existing ordinary event fingerprints are not migrated between editions; historical Python and JavaScript fingerprint formats are independent. This is a regression fixture, not proof of universal equivalence for all possible export formats.
+
+Run `node tests/benchmark-import.mjs 100000` (CI default) or `node tests/benchmark-import.mjs 1000000` for a larger Node-process import measurement. The script generates JSON chunks of up to 25,000 records, actually imports and hashes them, repeats the first chunk, then computes dashboard totals. It reports input bytes, timings, baseline, retained and peak process RSS (Linux runner units). It does not measure browser memory or real Spotify files, and peak RSS includes fixture generation. Browser smoke also checks shared palette contrast and skip-link navigation; full accessibility conformance requires further review.

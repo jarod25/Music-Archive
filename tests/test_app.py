@@ -184,3 +184,76 @@ def test_security_headers_and_partial_zip_import(client, monkeypatch):
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
     assert client.get("/api/stats").headers["cache-control"] == "no-store"
     assert client.get("/assets/favicon.svg").status_code == 200
+
+def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
+    import subprocess
+    from pathlib import Path
+    from urllib.parse import urlencode
+    import sqlite3
+    # Deliberately unsorted, Unicode names, ties, DST boundaries, missing metadata,
+    # zero-duration records, duplicates, podcast and an invalid date.
+    def record(ts, name, artist, uri, ms, **kwargs):
+        return dict(ts=ts, master_metadata_track_name=name,
+                    master_metadata_album_artist_name=artist,
+                    spotify_track_uri=uri, master_metadata_album_album_name="Album",
+                    ms_played=ms, **kwargs)
+    rows = [
+        record("2025-01-01T00:00:00Z","Song","Zed","spotify:track:z",60000,skipped=False,conn_country="FR"),
+        record("2024-12-31T23:30:00Z","Été 100%","Été","spotify:track:a",60000,skipped=True,conn_country="JP"),
+        record("2024-10-27T01:30:00Z","Under_score","alpha","spotify:track:b",60000,skipped=False),
+        record("2024-10-27T00:30:00Z","Under_score","alpha","spotify:track:b",60000),
+        record("2024-03-31T00:30:00Z","No URI",None,None,1000),
+        record("2024-03-31T01:30:00Z","No URI",None,None,0),
+        record("2024-02-30T00:00:00Z","Invalid","Invalid",None,8000),
+        {"ts":"2024-01-01T00:00:00Z","ms_played":10,"episode_name":"Podcast"},
+    ]
+    rows.append(rows[1].copy())
+    csv = ("Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At,Album Release Date\n"
+           "spotify:track:a,Été 100%,Été,Album,120000,2024-01-01T00:00:00Z,1999\n"
+           "spotify:track:b,Under_score,alpha,Album,120000,1970-01-01T00:00:00Z,2020\n"
+           "spotify:local:one,Local,Local,Local,1000,,2000\n")
+    albums = "Album URI,Album Name\nspotify:album:a,Old\nspotify:album:a,Updated\n"
+    files = [{"name":"history.json","text":json.dumps(rows,ensure_ascii=False)},
+             {"name":"history.json","text":json.dumps(rows,ensure_ascii=False)},
+             {"name":"Example.csv","text":csv},
+             {"name":"Other.csv","text":csv},
+             {"name":"saved_albums.csv","text":albums}]
+    wrapped = {"2024":1234}
+    paths = ["stats","stats?tz=Asia%2FTokyo&year=2025","stats?tz=Europe%2FParis&year=2024",
+             "stats?until=2024-12-31&metric=plays","playlists/1?q=%25","playlists/1?q=_",
+             "playlists/1?q=%C3%89T%C3%89","playlists/1?q=Under_score+alpha"]
+    def add(kind, **params):
+        paths.append("analysis?"+urlencode(dict(kind=kind,**params)))
+    add("history", tz="Europe/Paris", year="2024", id="1")
+    add("entity",type="tracks",entity="spotify:track:a")
+    add("library")
+    add("compare",a="1",b="2")
+    add("similar",id="1")
+    add("ranking-comparison",type="artists",start_a="2024-01-01",end_a="2024-12-31",start_b="2025-01-01",end_b="2025-12-31",limit=10)
+    add("ranking-history",from_year=2024,to_year=2026,entity="Été",limit=10)
+    add("search",q="ete")
+    add("recap",start_a="2024-01-01",end_a="2025-12-31")
+    add("decades",start_a="2024-01-01",end_a="2025-12-31")
+    fixture = dict(files=files,wrapped=wrapped,paths=paths)
+    script = Path(__file__).with_name("dev-parity.mjs")
+    dev = json.loads(subprocess.run(["node",str(script)],input=json.dumps(fixture),capture_output=True,text=True,encoding="utf-8",check=True,timeout=60).stdout)
+    for f,expected in zip(files,dev["imports"]):
+        response = upload(client,f["name"],f["text"].encode("utf-8"))
+        assert response.status_code == 200,response.text
+        assert response.json() == {k:v for k,v in expected.items() if k!="duplicates"}
+    assert client.post("/api/wrapped",json=wrapped).status_code == 200
+    with sqlite3.connect(main.DB) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    for path,expected in zip(paths,dev["results"]):
+        response=client.get("/api/"+path)
+        assert response.status_code==200,(path,response.text)
+        actual=response.json()
+        if path.startswith("playlists/"):
+            # SQL transport has a foreign-key column; display data must be identical.
+            for row in actual["tracks"]:
+                row.pop("playlist_id",None)
+            if actual["playlist"].get("display_name") is None:
+                actual["playlist"]["display_name"]=None
+        assert actual==expected,path
+    assert client.get("/api/stats?until=2024-02-30").status_code==400
