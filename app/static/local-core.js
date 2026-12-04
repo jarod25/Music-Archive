@@ -1,3 +1,4 @@
+import {playlistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 // Pure parsers and aggregations for the browser-local edition.
 const MAX_MS = Number.MAX_SAFE_INTEGER;
@@ -114,17 +115,18 @@ export function playlistSummary(playlists){
         if(keys.length){if(!groups.has(signature))groups.set(signature,[]);groups.get(signature).push(p);}
     }
     return playlists.map(p=>({
-        id:p.id,name:p.name,tracks:p.tracks.length,duration:p.tracks.reduce((s,t)=>s+t.duration,0),
+        id:p.id,name:p.name,display_name:p.display_name||null,tracks:p.tracks.length,duration:p.tracks.reduce((s,t)=>s+t.duration,0),
         first_added:p.tracks.reduce((min,t)=>t.added&&(!min||t.added<min)?t.added:min,null),
         kind:p.name.toLowerCase()==="liked"?"liked":"playlist",
-        same_content:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name)
+        same_content:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name),
+        same_content_labels:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(playlistLabel)
     })).sort((a,b)=>b.tracks-a.tracks||a.name.localeCompare(b.name));
 }
 export function playlistDetail(p,q="",limit=100,offset=0){
     const search=q.toLowerCase(),rows=p.tracks.filter(t=>!search||(t.title+" "+(t.artist||"")).toLowerCase().includes(search));
     const growth=new Map();
     for(const t of p.tracks) if(t.added)addCount(growth,t.added.slice(0,7),1);
-    return {playlist:{id:p.id,name:p.name},tracks:rows.slice(offset,offset+limit),total:rows.length,
+    return {playlist:{id:p.id,name:p.name,display_name:p.display_name||null},tracks:rows.slice(offset,offset+limit),total:rows.length,
         growth:[...growth].sort(([a],[b])=>codeSort(a,b)).map(([month,count])=>({month,count}))};
 }
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){

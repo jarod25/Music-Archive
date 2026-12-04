@@ -18,3 +18,11 @@ export function displayName(value){
     }
     return result.replace(/^\p{Ll}/u,c=>c.toLocaleUpperCase());
 }
+
+// User labels are literal, not subjected to filename normalization.
+export const playlistLabel=p=>p?.display_name||displayName(p?.name);
+export function validatePlaylistLabel(value){
+    if(value===null)return null;
+    if(typeof value!=="string"||Array.from(value.trim()).length>250||/[\u0000-\u001f\u007f]/u.test(value))throw Error("Invalid playlist name.");
+    return value.trim()||null;
+}

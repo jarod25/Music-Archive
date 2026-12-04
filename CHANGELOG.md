@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.7 — playlist labels and quality improvements
+
+- Custom display names in the temporary DEV session, preserved through re-import and optional backups; offline owner-only labels in PROD.
+- Playlist track links to search details and keyboard navigation in the daily calendar.
+- One-million-event synthetic recap/search regression and reduced repeated search work.
+
 ## Unreleased — recap rendering synchronization
 
 - Clear the previous recap preview and download controls immediately when generating a new recap.

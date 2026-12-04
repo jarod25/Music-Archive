@@ -29,7 +29,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.6", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.7", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -74,6 +74,13 @@ def connect():
         CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         """)
+        playlist_columns = {r[1] for r in c.execute("PRAGMA table_info(playlists)")}
+        if "display_name" not in playlist_columns:
+            try:
+                c.execute("ALTER TABLE playlists ADD COLUMN display_name TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc):
+                    raise
         columns = {r[1] for r in c.execute("PRAGMA table_info(entries)")}
         for name in ("isrc", "album_uri", "artist_uris", "artwork"):
             if name not in columns:
@@ -265,7 +272,7 @@ def get_wrapped():
 def _analytics_source(history: bool = False):
     """Normalized local-only records for the shared analytics worker."""
     with connect() as c:
-        collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT id,name FROM playlists")}
+        collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists")}
         for r in c.execute("SELECT * FROM entries ORDER BY playlist_id,position"):
             row = dict(r)
             collections[row.pop("playlist_id")]["tracks"].append(row)
@@ -312,10 +319,21 @@ def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str
     finally:
         ANALYSIS_SLOTS.release()
 
+def set_playlist_labels(labels):
+    """Owner-only offline metadata update. Source names remain immutable."""
+    if not isinstance(labels, dict):
+        raise ValueError("Expected a JSON object of source names and labels")
+    with connect() as c:
+        for source, label in labels.items():
+            if not isinstance(source, str) or (label is not None and (not isinstance(label, str) or len(label.strip()) > 250 or re.search(r"[\x00-\x1f\x7f]", label))):
+                raise ValueError("Invalid playlist name.")
+            if c.execute("UPDATE playlists SET display_name=? WHERE name=?", (label.strip() or None if label is not None else None, source)).rowcount != 1:
+                raise ValueError(f"Unknown playlist source: {source}")
+
 @app.get("/api/playlists")
 def playlists():
     with connect() as c:
-        rows = [dict(r) for r in c.execute("SELECT p.id,p.name,count(e.position) tracks,coalesce(sum(e.duration),0) duration,min(e.added) first_added FROM playlists p LEFT JOIN entries e ON e.playlist_id=p.id GROUP BY p.id ORDER BY tracks DESC,p.name")]
+        rows = [dict(r) for r in c.execute("SELECT p.*,count(e.position) tracks,coalesce(sum(e.duration),0) duration,min(e.added) first_added FROM playlists p LEFT JOIN entries e ON e.playlist_id=p.id GROUP BY p.id ORDER BY tracks DESC,p.name")]
         members = {r["id"]: set() for r in rows}
         for r in c.execute("SELECT playlist_id,uri,title,artist FROM entries"):
             members[r["playlist_id"]].add(r["uri"] or json.dumps([r["title"], r["artist"]], ensure_ascii=False))
