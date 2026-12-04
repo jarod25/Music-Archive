@@ -1,6 +1,7 @@
 // Read-only evidence-based research. No network or mutation of source identities.
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
+import {researchPage} from "./research-paging.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0,DAY=86400000;
 const key=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
@@ -18,7 +19,7 @@ const row=t=>({id:key(t),uri:t.uri||null,title:t.title,artist:t.artist||null});
 const search=(r,q)=>!q||norm(r.title+" "+(r.artist||"")).includes(q);
 const pick=(p,id)=>p.find(x=>String(x.id)===String(id));
 function scope(p,s){if(!s.id)return p;const x=pick(p,s.id);if(!x)throw Error("Playlist not found");return [x];}
-function page(rows,s){const offset=Math.max(0,Math.floor(Number(s.offset)||0));return {rows:rows.slice(offset,offset+50),total:rows.length,offset,page_size:50};}
+const page=researchPage;
 function catalog(p){
     const map=new Map();
     for(const c of p)for(const t of c.tracks)if(music(t)){

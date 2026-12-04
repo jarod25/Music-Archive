@@ -1,6 +1,7 @@
 // Observed listening cohorts. Censor follow-up at the last positive archive record.
 import {localClock} from "./clock.js";
 import {chronological,consumeResearch} from "./research.js";
+import {researchPage} from "./research-paging.js";
 const DAY=86400000,HORIZONS=[7,30,90,365];
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -46,7 +47,7 @@ export function* lifecycleReducer(params={}){
     const decorate=(h,n)=>h.map(x=>({...x,censored:n-x.eligible,rate:x.eligible?x.returned/x.eligible:null}));
     const annual=[...years.values()].sort((a,b)=>cmp(a.year,b.year)).map(y=>({year:y.year,events:y.events,ms:y.ms,active:y.active.size,new_identities:y.new_identities,returning_identities:y.active.size-y.new_identities,first_year_ms:y.first_ms,previous_year_ms:y.return_ms,first_year_share:y.ms?y.first_ms/y.ms:null}));
     const cohortRows=[...cohorts.values()].sort((a,b)=>cmp(a.year,b.year)).map(c=>({...c,horizons:decorate(c.horizons,c.identities)}));
-    const rows=params.type==="cohorts"?cohortRows:annual,offset=Math.max(0,Math.floor(Number(params.offset)||0));
+    const rows=params.type==="cohorts"?cohortRows:annual;
     const date=t=>t===null?null:new Date(t).toISOString().slice(0,10);
-    return {mode,events,ms,unknown,identities:identities.size,observed_return:repeat,no_observed_return:one,mean_second_delay_ms:repeat?secondSum/repeat:null,first:date(first),last:date(last),horizons:decorate(all,identities.size),delay_buckets:buckets,rows:rows.slice(offset,offset+50),total:rows.length,offset,page_size:50};
+    return {mode,events,ms,unknown,identities:identities.size,observed_return:repeat,no_observed_return:one,mean_second_delay_ms:repeat?secondSum/repeat:null,first:date(first),last:date(last),horizons:decorate(all,identities.size),delay_buckets:buckets,...researchPage(rows,params)};
 }

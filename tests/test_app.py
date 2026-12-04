@@ -726,3 +726,34 @@ def test_large_notes_and_public_section_projection(client, monkeypatch):
     assert r.json()["classifications"]==[]
     assert r.json()["counts"]["classifications"]==30000
     assert client.get("/api/research-notes?section=invalid").status_code==400
+
+
+def test_production_research_pagination_reuses_bounded_cache_blocks(client, monkeypatch):
+    import sqlite3
+    rows=[dict(ts="2024-01-01T00:00:00Z",ms_played=1000,master_metadata_track_name=f"Track {i}",master_metadata_album_artist_name="Artist",spotify_track_uri=f"spotify:track:{i}") for i in range(253)]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._calculate_analysis
+    calls=[]
+    def counted(params):
+        calls.append((params["offset"],params.get("_page_size")))
+        return original(params)
+    monkeypatch.setattr(main,"_calculate_analysis",counted)
+    def get(offset):
+        r=client.get(f"/api/analysis?kind=collection-listening&mode=outside&offset={offset}")
+        assert r.status_code==200
+        return r.json()
+    a,b,c=get(0),get(50),get(150)
+    assert calls==[(0,200)]
+    assert a["total"]==b["total"]==c["total"]==253
+    assert a["page_size"]==b["page_size"]==c["page_size"]==50
+    assert len({r["id"] for x in (a,b,c) for r in x["rows"]})==150
+    d=get(175)
+    assert calls[-1]==(175,50)
+    assert d["rows"][:25]==c["rows"][25:]
+    assert get(250)["rows"] and len(get(250)["rows"])==3
+    assert calls[-1]==(200,200)
+    assert get(-1)==a
+    assert len(calls)==3

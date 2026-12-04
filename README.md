@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.32 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.33 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -310,3 +310,7 @@ CI now parses the scanner's JSON inventory and fails on every critical match and
 ## Large classification catalogs and backup stress (0.7.32)
 
 The earlier 2,000 combined annotation limit is superseded by a 2,000 manual era/review limit plus 60,000 exact-identity classifications, with a shared 16 MiB serialized notes limit. This accommodates three dimensions for a 10k-track collection subject to source-string sizes. Older version-1 notes remain valid; older app releases will reject oversized newer files. Public annotation projections reduce unnecessary response transfers for era/review pages, but all published notes remain public and validation still reads the complete bounded notes record. The high-cardinality workflow adds a fresh-session gzip backup/restore at 5M events, while regular CI continues to exercise a populated-session replacement at 500k. A fresh restore is not a guarantee that replacing an existing 5M-event session fits in the same memory.
+
+## Research page-block caching (0.7.33)
+
+The public page size remains 50. For collection listening, archaeology, profiles, classifications, lifecycle and time machine, DEV and PROD can cache up to 200 aggregate rows per query block and return 50-row projections without rescanning history for adjacent pages. Non-aligned offsets crossing a block boundary fall back to an exact 50-row calculation. The internal size is not exposed as a query option; existing cache entry/byte budgets and archive invalidation remain in effect. Candidate groups are deliberately excluded because their nested rows may be large. Tests verify page parity, invalidation and actual server cache reuse.
