@@ -1,5 +1,11 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Monthly calendar":"Calendrier mensuel",
+    "Missing periods are not connected in this chart.":"Les périodes manquantes ne sont pas reliées sur ce graphique.",
+    "Outside selected coverage":"Hors de la couverture sélectionnée",
+    "Days outside the selected archive bounds are unavailable. A zero inside the bounds means no recorded positive listening, not proof of no listening.":"Les jours hors des limites sélectionnées de l’archive sont indisponibles. Un zéro dans ces limites signifie aucune écoute positive enregistrée, pas une preuve d’absence d’écoute.",
+    "Use arrow keys to navigate days, Home or End to jump within the month.":"Utilisez les flèches pour naviguer entre les jours, Début ou Fin pour atteindre les limites du mois.",
+    "Discoveries are first observed in the entire archive.":"Les découvertes sont les premières écoutes observées dans toute l’archive.",
     "Official Wrapped archive":"Archives Wrapped officielles",
     "Preserve manually transcribed official annual rankings.":"Conservez les classements annuels officiels retranscrits manuellement.",
     "Edit official rankings":"Modifier les classements officiels",
