@@ -119,7 +119,7 @@ export async function localApi(path,options={}){
     }
     if(route==="wrapped"&&!options.method)return all("wrapped");
     if(route==="playlists")return cached(path,async()=>playlistSummary(await all("playlists")));
-    if(route==="analysis")return cached(path,async()=>{const kind=p.get("kind"),s=await snapshot(kind==="history");return analysis(s.playlists,s.events,Object.fromEntries(p));});
+    if(route==="analysis")return cached(path,async()=>{const kind=p.get("kind"),s=await snapshot(kind==="history"||kind==="entity");return analysis(s.playlists,s.events,Object.fromEntries(p));});
     if(route==="backup")return makeBackup(await snapshot());
     if(route==="restore"&&options.method==="POST"){
         const s=await validateBackup(options.body);

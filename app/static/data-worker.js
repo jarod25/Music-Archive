@@ -9,7 +9,7 @@ self.onmessage=({data:m})=>{
             else if(m.operation==="server-analysis"){
                 const params=new URLSearchParams(m.path.split("?")[1]||"");
                 const url=new URL("../api/analytics-source",self.location.href);
-                url.searchParams.set("history",String(params.get("kind")==="history"));
+                url.searchParams.set("history",String(["history","entity"].includes(params.get("kind"))));
                 const r=await fetch(url);if(!r.ok)throw Error("Request failed");
                 const s=await r.json();result=analysis(s.playlists,s.events,Object.fromEntries(params));
             }else result=await localApi(m.path,m.options);

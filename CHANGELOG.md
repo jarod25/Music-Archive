@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.0 — background processing and backup
+
+- Dedicated Web Worker for local parsing, imports, aggregation and backup operations; bounded revision-aware query caching.
+- Versioned JSON backup with validation and transactional restore; faster duplicate insertion without loading all stored event IDs.
+- UTC fast path and day-level calculation cache; deterministic 100k-event regression smoke.
+
+## 0.6.0 — advanced listening analytics
+
+- Estimated sessions, active-day streaks, discovery, replayed tracks and annual comparison.
+- Per-artist/track/album listening details and exact current-playlist URI matching.
+- Definitions displayed in English and French; no attribution of streams to playlist source.
+
+## 0.5.0 — advanced playlist analytics
+
+- Compare distinct current track sets, inspect shared and unique tracks, rank similar playlists.
+- ISRC groups, album-release decades, artist credits, known additions and unique library metrics.
+- Preserve ISRC and artist/album URIs with additive SQLite migration; new tabs and clearer chart scales.
+
 ## 0.4.0 — interface and localization
 
 - Redesigned navigation and overview: separate listening time, library and Wrapped figures.

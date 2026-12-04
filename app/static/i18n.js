@@ -1,5 +1,8 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Listening details for the selected period.":"Détails d’écoute pour la période sélectionnée.",
+    "Close details":"Fermer les détails",
+    "Unknown ranking category":"Catégorie de classement inconnue",
     "Collections":"Collections",
     "Library statistics":"Statistiques de la bibliothèque",
     "Compare playlists":"Comparer les playlists",

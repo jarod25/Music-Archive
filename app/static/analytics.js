@@ -110,12 +110,34 @@ export function historyAnalysis(events,playlists=[],params={}){
         replayed:[...repeat.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms).slice(0,100),
         playlist:selected?{name:selected.name,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
+export function entityAnalysis(events,params={}){
+    const {type,entity,year="all",tz="UTC",until=""}=params,dayOf=localClock(tz);
+    if(!["artists","tracks","albums"].includes(type))throw Error("Unknown ranking category");
+    const monthly=new Map(),tracks=new Map(),days=new Set();
+    let first=null,last=null,total=0,plays=0;
+    for(const e of events){
+        if(e.ms<=0)continue;
+        const artist=e.artist||"Unknown artist",album=e.album||"Unknown album",track=e.uri||JSON.stringify([artist,e.title]);
+        const k=type==="artists"?artist:type==="albums"?JSON.stringify([artist,album]):track;
+        if(k!==entity)continue;
+        const day=dayOf(e.ts);if(until&&day>until)continue;
+        if(!first||e.ts<first)first=e.ts;
+        if(year!=="all"&&Number(year)!==Number(day.slice(0,4)))continue;
+        if(!last||e.ts>last)last=e.ts;
+        total+=e.ms;plays++;days.add(day);
+        inc(monthly,day.slice(0,7),e.ms);
+        const r=tracks.get(track)||{title:e.title,artist:e.artist,ms:0,plays:0};r.ms+=e.ms;r.plays++;tracks.set(track,r);
+    }
+    return {first,last,total_ms:total,plays,active_days:days.size,monthly:[...monthly].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms})),top_tracks:[...tracks.values()].sort((a,b)=>b.ms-a.ms).slice(0,30)};
+}
+
 export function analysis(playlists,events,params={}){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
         case "compare":return comparePlaylists(playlists,params);
         case "similar":return similarPlaylists(playlists,params);
         case "history":return historyAnalysis(events,playlists,params);
+        case "entity":return entityAnalysis(events,params);
         default:throw Error("Unknown analysis");
     }
 }

@@ -137,7 +137,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
     const dayCache=new Map();
     function add(map,key,name,ms,artist=null){
-        const v=map.get(key)||{name,artist,ms:0,plays:0};
+        const v=map.get(key)||{key,name,artist,ms:0,plays:0};
         v.ms+=ms;v.plays++;map.set(key,v);
     }
     for(const r of events){

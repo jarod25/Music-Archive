@@ -109,13 +109,20 @@ function rank(page){
         const matching=data[page].map((r,i)=>({...r,rank:i+1})).filter(r=>(r.name+" "+(r.artist||"")).toLocaleLowerCase(locale()).includes(q.toLocaleLowerCase(locale())));
         return table(["Rank",page==="artists"?"Artist":page==="tracks"?"Track":"Album","Plays with listening time","Time listened","Share of listening time"],matching.map(r=>{
             const share=data.total_ms?r.ms/data.total_ms:0;
-            return [fmt(r.rank),'<span class="track-name">'+esc(unknown(unknown(r.name,"Unknown artist"),"Unknown album"))+'</span>'+(r.artist?'<small>'+esc(unknown(r.artist,"Unknown artist"))+'</small>':""),fmt(r.plays),hours(r.ms),percent(share)+'<div class="rank-share"><span style="width:'+Math.min(100,share*100)+'%"></span></div>'];
+            return [fmt(r.rank),'<button class="rank-entity" data-entity="'+esc(r.key)+'" data-name="'+esc(r.name)+'">'+esc(unknown(unknown(r.name,"Unknown artist"),"Unknown album"))+'</button>'+(r.artist?'<small>'+esc(unknown(r.artist,"Unknown artist"))+'</small>':""),fmt(r.plays),hours(r.ms),percent(share)+'<div class="rank-share"><span style="width:'+Math.min(100,share*100)+'%"></span></div>'];
         }));
     }
-    root.innerHTML=nav+missing()+panel(rankNames[page],"Top 100 results. Search filters this ranking.",
+    root.innerHTML=nav+missing()+'<div id="rank-detail" aria-live="polite"></div>'+panel(rankNames[page],"Top 100 results. Search filters this ranking.",
         '<div class="toolbar"><input id="search" value="'+esc(rankQuery)+'" placeholder="'+tr("Search ranking")+'" aria-label="'+tr("Search ranking")+'"><label>'+tr("Sort by")+' <select id="metric" aria-label="'+tr("Sort by")+'"><option value="ms">'+tr("Time listened")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label></div><div id="ranking">'+draw(rankQuery)+'</div>');
     $("#metric").value=metric;$("#metric").onchange=e=>{metric=e.target.value;refresh();};
     $("#search").oninput=e=>{rankQuery=e.target.value;$("#ranking").innerHTML=draw(rankQuery);};
+    let entityTicket=0;
+    $("#ranking").onclick=async e=>{const b=e.target.closest("[data-entity]");if(!b)return;const view=$("#rank-detail"),ticket=run,seq=++entityTicket;view.innerHTML=empty("Loading…");view.scrollIntoView({block:"nearest"});
+        try{const a=await analysisRequest("entity",{type:page,entity:b.dataset.entity,year:$("#year").value,tz:$("#tz").value,until:$("#until").value});if(ticket!==run||seq!==entityTicket)return;
+            view.innerHTML=panel(b.dataset.name,"Listening details for the selected period.",stat("Total listening time",hours(a.total_ms))+stat("Plays with listening time",fmt(a.plays))+stat("Active listening days",fmt(a.active_days))+stat("First known listen (UTC)",a.first?.slice(0,10)||"—")+stat("Last listen in period (UTC)",a.last?.slice(0,10)||"—")+line(timeSeries(a.monthly),"h")+(page!=="tracks"?table(["Track","Plays with listening time","Time listened"],a.top_tracks.map(x=>[esc(x.title),fmt(x.plays),hours(x.ms)])):""),'<button class="text-button" id="close-entity">'+tr("Close details")+'</button>',true);
+            $("#close-entity").onclick=()=>{entityTicket++;view.innerHTML="";};
+        }catch(err){if(ticket===run&&seq===entityTicket)view.textContent=translateError(err);}
+    };
 }
 async function records(ticket=run){
     const nav=toggle("activitytabs",[["activity","Activity"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"]],activityTab);
@@ -290,6 +297,7 @@ async function refresh(){
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
         $("#year").innerHTML='<option value="all">'+tr("All years")+'</option>'+data.available_years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join("");
         $("#year").value=data.available_years.includes(year)?year:"all";
+        if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
         if(page==="overview")overview();else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
 }

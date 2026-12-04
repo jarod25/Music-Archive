@@ -292,7 +292,7 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
         total = events = skips = skip_known = positive = 0
         heat = [[0] * 24 for _ in range(7)]
         def add(d, key, name, ms, artist=None):
-            x = d.setdefault(key, dict(name=name, artist=artist, ms=0, plays=0))
+            x = d.setdefault(key, dict(key=json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name=name, artist=artist, ms=0, plays=0))
             x["ms"] += ms
             x["plays"] += 1
         for r in c.execute("SELECT * FROM plays ORDER BY ts"):
