@@ -641,3 +641,25 @@ def test_streaming_research_matches_legacy_json_engine():
     with pytest.raises(HTTPException) as exc:
         run_analysis(script,dict(kind="archaeology"),[],reversed(events),ordered=True)
     assert exc.value.status_code==400
+
+
+def test_owner_research_annotations_read_only_and_validated(client, monkeypatch):
+    from app.research_notes import empty_notes, validate_notes
+    notes=empty_notes()
+    notes["eras"]=[dict(tz="Asia/Tokyo",start="2024-01",end="2024-03",label="音楽")]
+    notes["reviews"]=[dict(a="spotify:track:b",b="spotify:local:a",status="related-version")]
+    assert client.get("/api/research-notes").json()==empty_notes()
+    main.store_research_notes(notes)
+    expected=validate_notes(notes)
+    assert client.get("/api/research-notes").json()==expected
+    with pytest.raises(ValueError):
+        main.store_research_notes(dict(notes,version=True))
+    with pytest.raises(ValueError):
+        main.store_research_notes(dict(notes,reviews=notes["reviews"]*2))
+    assert client.get("/api/research-notes").json()==expected
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/research-notes").json()==expected
+    assert client.post("/api/research-notes",json=empty_notes()).status_code==405

@@ -55,3 +55,7 @@ Era representative tracks are the top five observed identities by positive playb
 ## Streamed production research (0.7.24)
 
 The NDJSON child feeds records into the same reducers as DEV for quality, collection listening, time machine, profiles and, for explicitly ordered SQLite input, archaeology and listening transitions. No full event array is retained by these reducers. State is proportional to the distinct identities/periods required by each calculation, rather than a universal fixed memory cap. The legacy input path remains available and chronological order is verified in streaming mode. Production benchmarks exercise the actual HTTP endpoints.
+
+## Owner annotations (0.7.25)
+
+Labels are keyed by exact IANA timezone string and start/end months; they are user-supplied names, not inferred genres. Pair reviews are unordered exact identity keys with four explicit owner statuses (same recording, different recording, related version, uncertain). The judgment is not a verified audio fingerprint and never merges identities or changes statistics. Only members displayed in a candidate group can be reviewed there. Old annotations survive changes to observed data and can be exported/imported; they are not silently remapped. In PROD the owner must explicitly import the notes JSON offline and all stored annotations are readable publicly; never include private text. Maximum 2,000 records and 1 MiB serialized data. No automatic storage in DEV.

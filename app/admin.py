@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from . import main
+from .research_notes import NOTE_BYTES
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -13,6 +14,7 @@ def run():
     parser.add_argument("--wrapped", action="append", default=[], metavar="YEAR=MINUTES")
     parser.add_argument("--playlist-labels", type=Path, help="JSON object mapping original filename stems to custom display names (null resets a label)")
     parser.add_argument("--wrapped-details", type=Path, help="JSON array of manually transcribed official annual top lists")
+    parser.add_argument("--research-notes", type=Path, help="Explicitly public research annotations JSON; replaces existing annotations")
     args = parser.parse_args()
     main.MODE = "admin"
     main.DB = args.db
@@ -40,6 +42,13 @@ def run():
         try:
             main.store_wrapped_details(json.loads(args.wrapped_details.read_text(encoding="utf-8")))
         except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+    if args.research_notes:
+        try:
+            if args.research_notes.stat().st_size > NOTE_BYTES:
+                raise ValueError("Research annotations file exceeds 1 MiB.")
+            main.store_research_notes(json.loads(args.research_notes.read_text(encoding="utf-8")))
+        except (ValueError, OSError, RecursionError) as exc:
             parser.error(str(exc))
     # A clean SQLite file is mountable read-only, without WAL sidecars.
     with closing(sqlite3.connect(main.DB)) as conn:

@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis
 from .result_cache import bounded_result_cache
+from .research_notes import empty_notes, validate_notes
 from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause
 
 ROOT = Path(__file__).parent
@@ -33,7 +34,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.24", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.25", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -66,7 +67,7 @@ async def reject_cross_site(request: Request, call_next):
     if MODE == "prod":
         if request.method not in ("GET", "HEAD"):
             return reject("Read-only archive.",405)
-        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/wrapped-details", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
+        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/wrapped-details", "/api/analysis", "/api/research-notes") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
             return reject("Not found",404)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
@@ -113,6 +114,7 @@ def connect():
         CREATE TABLE IF NOT EXISTS wrapped_details(year INTEGER PRIMARY KEY, details_json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS playlist_snapshots(playlist_id INTEGER NOT NULL, version INTEGER NOT NULL, observed_at TEXT, tracks_json TEXT NOT NULL, PRIMARY KEY(playlist_id,version));
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
+        CREATE TABLE IF NOT EXISTS research_notes(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
         """)
         playlist_columns = {r[1] for r in c.execute("PRAGMA table_info(playlists)")}
         if "display_name" not in playlist_columns:
@@ -521,6 +523,19 @@ def _analytics_source(history: bool = False):
         for e in events:
             e["ts"] = public_timestamp(e["ts"])
         return {"playlists": list(collections.values()), "events": events}
+
+def store_research_notes(value):
+    notes = validate_notes(value)
+    with connect() as c:
+        c.execute("INSERT OR REPLACE INTO research_notes(id,data) VALUES (1,?)", (json.dumps(notes,ensure_ascii=False,separators=(",",":")),))
+
+@app.get("/api/research-notes")
+def get_research_notes():
+    with connect() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_notes'").fetchone():
+            return empty_notes()
+        row = c.execute("SELECT data FROM research_notes WHERE id=1").fetchone()
+        return validate_notes(json.loads(row[0])) if row else empty_notes()
 
 @app.get("/api/analytics-source")
 def analytics_source(history: bool = False):

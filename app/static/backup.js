@@ -5,6 +5,7 @@ import {validatePlaylistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 import {timestamp} from "./local-core.js";
 import {readBackupObject} from "./backup-reader.js";
+import {validateNotes} from "./research-notes.js";
 // Portable, normalized browser backup. Restore validates before replacing any store.
 const FORMAT="music-archive-backup",VERSION=2,MAX=600*1024*1024;
 const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
@@ -81,11 +82,12 @@ export async function validateBackup(body,{asMap=false,intern=v=>v}={}){
     try{
         await readBackupObject(body,arrayKeys,key=>present.add(key),(key,row)=>handlers[key](row),(key,value)=>{
             if(arrayKeys.has(key)){if(key!=="wrapped_details"||value!==null)fail();}
+            else if(key==="research_notes")metadata.research_notes=validateNotes(value);
             else if(key==="format"||key==="version")metadata[key]=value;
         });
     }catch{fail();}
     if(metadata.format!==FORMAT||![1,VERSION].includes(metadata.version)||!["playlists","events","wrapped","albums"].every(k=>present.has(k)))fail();
     const byId=new Map(playlists.map(p=>[p.id,p]));
     for(const h of history){if(!byId.has(h.playlist_id)||h.versions.length&&!sameSequence(h.versions.at(-1).tracks,byId.get(h.playlist_id).tracks))fail();}
-    return {playlists,events:asMap?eventMap:[...eventMap.values()],wrapped,albums,snapshots:history,...(wrapped_details.length?{wrapped_details}:{})};
+    return {playlists,events:asMap?eventMap:[...eventMap.values()],wrapped,albums,snapshots:history,...(wrapped_details.length?{wrapped_details}:{}),...(metadata.research_notes?{research_notes:metadata.research_notes}:{})};
 }

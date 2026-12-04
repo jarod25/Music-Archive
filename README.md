@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.24 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.25 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -278,3 +278,7 @@ Detected eras include representative tracks ranked by observed duration; fixed t
 ## Streamed research and runtime reduction (0.7.24)
 
 Quality, collection listening, time machine and artist profiles now aggregate NDJSON records as they arrive in the production Node child. Archaeology and musical chaos also stream when the trusted SQLite source guarantees chronological order; the CLI checks monotonic timestamps. DEV and legacy JSON use the same reducers, with chronological sorting only when needed. This removes the full array of parsed history records for these analyses; aggregate maps still scale with unique identities and observed month/artist pairs. CI benchmarks these endpoints on real synthetic SQLite ingestion. The container uses only the official Node 22 binary from the Debian Bookworm slim Node image, rather than Debian's nodejs package and its dependency tree. Image tags remain mutable; Grype inventory must be reviewed for residual findings. Offline administration verifies checkpoint and journal mode before reporting readiness.
+
+## Explicit owner research annotations (0.7.25)
+
+DEV can name a detected era by exact timezone/month boundaries and record an explicit owner judgment about two displayed candidate identities. Reviews never merge tracks or change calculated metrics. Annotations live only in worker RAM, can be explicitly exported/imported as a versioned JSON document, and are included in optional local backups. PROD reads only annotations explicitly imported offline using `python -m app.admin --db path/to/archive.sqlite3 --research-notes path/to/notes.json`; this replaces the existing annotations. **Every imported annotation is public in PROD**, so review the JSON first. No automatic export or network integration. The file is capped at 1 MiB and 2,000 records; old DBs without the additive table return empty annotations. Era labels do not silently migrate when segmentation or timezone changes. Older backup readers ignore the optional notes field.
