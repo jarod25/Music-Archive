@@ -41,7 +41,8 @@ const get = (r, ...keys) => keys.map(k=>r[k]).find(Boolean) || null;
 const aliases = {
     uri:["Track URI","URI du titre"], title:["Track Name","Nom du titre"], artist:["Artist Name(s)","Nom(s) de l'artiste"],
     album:["Album Name","Nom de l'album"], duration:["Track Duration (ms)","Duration (ms)","Durée du titre (ms)"],
-    added:["Added At","Ajouté le"], release:["Album Release Date","Date de sortie de l'album"]
+    added:["Added At","Ajouté le"], release:["Album Release Date","Date de sortie de l'album"],
+    isrc:["ISRC"], album_uri:["Album URI","URI de l'album"], artist_uris:["Artist URI(s)","URI(s) de l'artiste"]
 };
 export function parsePlaylist(name, input) {
     const {header,rows} = parseCsv(input);
@@ -50,7 +51,7 @@ export function parsePlaylist(name, input) {
     for (const r of rows) {
         const f = k => get(r,...aliases[k]);
         if (!f("uri") && !f("title")) continue;
-        tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release")});
+        tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris")});
     }
     return {name:name.slice(0,250),tracks};
 }
@@ -134,13 +135,14 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
+    const dayCache=new Map();
     function add(map,key,name,ms,artist=null){
         const v=map.get(key)||{name,artist,ms:0,plays:0};
         v.ms+=ms;v.plays++;map.set(key,v);
     }
     for(const r of events){
         if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
-        const parts=Object.fromEntries(formatter.formatToParts(new Date(r.ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+        const parts=tz==="UTC"?{year:r.ts.slice(0,4),month:r.ts.slice(5,7),day:r.ts.slice(8,10),hour:r.ts.slice(11,13)}:Object.fromEntries(formatter.formatToParts(new Date(r.ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
         const day=parts.year.padStart(4,"0")+"-"+parts.month+"-"+parts.day,y=String(Number(parts.year));
         allYears.add(y);
         if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until))continue;
@@ -150,8 +152,10 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
         positive++;
         const artist=r.artist||"Unknown artist",album=r.album||"Unknown album";
         add(artists,artist,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,JSON.stringify([artist,album]),album,r.ms,artist);
-        addCount(days,day,r.ms);addCount(months,day.slice(0,7),r.ms);addCount(years,y,r.ms);addCount(weeks,isoWeek(day),r.ms);addCount(countries,r.country||"??",r.ms);
-        heat[(new Date(day+"T00:00:00Z").getUTCDay()+6)%7][Number(parts.hour)]+=r.ms;
+        if(!dayCache.has(day))dayCache.set(day,{week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7});
+        const clock=dayCache.get(day);
+        addCount(days,day,r.ms);addCount(months,day.slice(0,7),r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
+        heat[clock.weekday][Number(parts.hour)]+=r.ms;
     }
     const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||a.name.localeCompare(b.name)).slice(0,100);
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};

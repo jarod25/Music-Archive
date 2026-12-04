@@ -1,3 +1,5 @@
+import {analysis} from "./analytics.js";
+import {makeBackup,validateBackup} from "./backup.js";
 // API-compatible adapter. Imported contents never go through fetch().
 import {parsePlaylist,parseAlbums,parseHistory,fingerprint,stats,playlistSummary,playlistDetail} from "./local-core.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
@@ -26,10 +28,10 @@ function database(){
 const req=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
 const complete=tx=>new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error("Database transaction aborted"));tx.onerror=()=>reject(tx.error||Error("Database error"));});
 async function transaction(names,mode,fn){
-    const db=await database(),tx=db.transaction(names,mode),done=complete(tx);
+    const db=await database(),tx=db.transaction(mode==="readwrite"?[...new Set([...names,"meta"])]:names,mode),done=complete(tx);
     // Attach rejection handler immediately; errors are still propagated below.
     done.catch(()=>{});
-    try{const result=await fn(tx);await done;return result;}
+    try{const result=await fn(tx);if(mode==="readwrite")tx.objectStore("meta").put({key:"revision",value:crypto.randomUUID()});await done;return result;}
     catch(err){try{tx.abort();}catch{}await done.catch(()=>{});throw err;}
 }
 const all=name=>transaction([name],"readonly",tx=>req(tx.objectStore(name).getAll()));
@@ -45,10 +47,14 @@ async function savePlaylist(p){
 async function saveEvents(events){
     const normalized=await fingerprint(events);
     return transaction(["plays"],"readwrite",async tx=>{
-        const s=tx.objectStore("plays"),ids=new Set(await req(s.getAllKeys()));let n=0;
-        for(const e of normalized){
-            if(ids.has(e.id))continue;
-            ids.add(e.id);s.put(e);n++;
+        const s=tx.objectStore("plays");let n=0;
+        // The unique primary key handles deduplication without copying every prior ID.
+        for(let i=0;i<normalized.length;i+=1024){
+            await Promise.all(normalized.slice(i,i+1024).map(e=>new Promise((resolve,reject)=>{
+                const request=s.add(e);
+                request.onsuccess=()=>{n++;resolve();};
+                request.onerror=event=>{if(request.error?.name==="ConstraintError"){event.preventDefault();event.stopPropagation();resolve();}else reject(request.error);};
+            })));
         }
         return n;
     });
@@ -88,6 +94,20 @@ export async function clearLocalData(){
         for(const name of ["playlists","plays","wrapped","meta"])tx.objectStore(name).clear();
     });
 }
+const cache=new Map();let cachedRevision=null;
+async function cached(path,compute){
+    const revision=await transaction(["meta"],"readonly",tx=>req(tx.objectStore("meta").get("revision")));
+    const rev=revision?.value||"";
+    if(rev!==cachedRevision){cache.clear();cachedRevision=rev;}
+    if(cache.has(path)){const v=cache.get(path);cache.delete(path);cache.set(path,v);return v;}
+    const value=await compute();cache.set(path,value);while(cache.size>6)cache.delete(cache.keys().next().value);return value;
+}
+async function snapshot(withEvents=true){
+    return transaction(["plays","playlists","wrapped","meta"],"readonly",async tx=>{
+        const [events,playlists,wrapped,albums]=await Promise.all([withEvents?req(tx.objectStore("plays").getAll()):[],req(tx.objectStore("playlists").getAll()),req(tx.objectStore("wrapped").getAll()),req(tx.objectStore("meta").get("albums"))]);
+        return {events,playlists,wrapped,albums:albums?.value||[]};
+    });
+}
 export async function localApi(path,options={}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body);
@@ -97,21 +117,26 @@ export async function localApi(path,options={}){
         await transaction(["wrapped"],"readwrite",tx=>{for(const [year,minutes] of Object.entries(values))tx.objectStore("wrapped").put({year:Number(year),minutes});});
         return {ok:true};
     }
-    if(route==="playlists")return playlistSummary(await all("playlists"));
+    if(route==="wrapped"&&!options.method)return all("wrapped");
+    if(route==="playlists")return cached(path,async()=>playlistSummary(await all("playlists")));
+    if(route==="analysis")return cached(path,async()=>{const kind=p.get("kind"),s=await snapshot(kind==="history");return analysis(s.playlists,s.events,Object.fromEntries(p));});
+    if(route==="backup")return makeBackup(await snapshot());
+    if(route==="restore"&&options.method==="POST"){
+        const s=await validateBackup(options.body);
+        await transaction(["playlists","plays","wrapped","meta"],"readwrite",async tx=>{
+            for(const name of ["playlists","plays","wrapped","meta"])tx.objectStore(name).clear();
+            for(const [store,rows] of [["playlists",s.playlists],["plays",s.events],["wrapped",s.wrapped]]){
+                for(let i=0;i<rows.length;i+=1024)await Promise.all(rows.slice(i,i+1024).map(row=>req(tx.objectStore(store).put(row))));
+            }
+            await req(tx.objectStore("meta").put({key:"albums",value:s.albums}));
+        });
+        return {ok:true};
+    }
     if(route.startsWith("playlists/")){
         const id=Number(route.split("/")[1]),playlist=await transaction(["playlists"],"readonly",tx=>req(tx.objectStore("playlists").get(id)));
         if(!playlist)throw Error("Playlist not found");
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
-    if(route==="stats"){
-        const snapshot=await transaction(["plays","playlists","wrapped","meta"],"readonly",async tx=>{
-            const [events,playlists,wrapped,albums]=await Promise.all([
-                req(tx.objectStore("plays").getAll()),req(tx.objectStore("playlists").getAll()),
-                req(tx.objectStore("wrapped").getAll()),req(tx.objectStore("meta").get("albums"))
-            ]);
-            return {events,playlists,wrapped,albums:albums?.value||[]};
-        });
-        return stats(snapshot.events,snapshot.playlists,snapshot.wrapped,snapshot.albums,Object.fromEntries(p));
-    }
+    if(route==="stats")return cached(path,async()=>{const s=await snapshot();return stats(s.events,s.playlists,s.wrapped,s.albums,Object.fromEntries(p));});
     throw Error("Unknown local API route");
 }

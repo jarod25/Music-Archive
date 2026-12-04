@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
 MAX_BYTES = 150 * 1024 * 1024
-app = FastAPI(title="Music Archive", version="0.4.0")
+app = FastAPI(title="Music Archive", version="0.7.0")
 
 @app.middleware("http")
 async def reject_cross_site(request: Request, call_next):
@@ -46,6 +46,14 @@ def connect():
         CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         """)
+        columns = {r[1] for r in c.execute("PRAGMA table_info(entries)")}
+        for name in ("isrc", "album_uri", "artist_uris"):
+            if name not in columns:
+                try:
+                    c.execute(f"ALTER TABLE entries ADD COLUMN {name} TEXT")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc):
+                        raise
         with c:
             yield c
     finally:
@@ -101,6 +109,9 @@ def import_csv(c, name, raw):
         "duration": ("Track Duration (ms)", "Duration (ms)", "Durée du titre (ms)"),
         "added": ("Added At", "Ajouté le"),
         "release_date": ("Album Release Date", "Date de sortie de l'album"),
+        "isrc": ("ISRC",),
+        "album_uri": ("Album URI", "URI de l'album"),
+        "artist_uris": ("Artist URI(s)", "URI(s) de l'artiste"),
     }
     def get(r, k):
         return next((r.get(a) for a in aliases[k] if r.get(a)), None)
@@ -110,12 +121,12 @@ def import_csv(c, name, raw):
     for r in rows:
         if not (get(r, "title") or get(r, "uri")):
             continue
-        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date")))
+        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date"), get(r, "isrc"), get(r, "album_uri"), get(r, "artist_uris")))
     name = name[:250]
     c.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (name,))
     pid = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()[0]
     c.execute("DELETE FROM entries WHERE playlist_id=?", (pid,))
-    c.executemany("INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
+    c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
     return len(vals)
 
 def import_json(c, raw):
@@ -211,6 +222,22 @@ def save_wrapped(values: dict[str, int]):
     with connect() as c:
         c.executemany("INSERT OR REPLACE INTO wrapped VALUES (?,?)", [(int(y), v) for y, v in values.items()])
     return {"ok": True}
+
+@app.get("/api/wrapped")
+def get_wrapped():
+    with connect() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
+
+@app.get("/api/analytics-source")
+def analytics_source(history: bool = False):
+    """Normalized local-only records for the shared analytics worker."""
+    with connect() as c:
+        collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT id,name FROM playlists")}
+        for r in c.execute("SELECT * FROM entries ORDER BY playlist_id,position"):
+            row = dict(r)
+            collections[row.pop("playlist_id")]["tracks"].append(row)
+        events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms FROM plays ORDER BY ts")] if history else []
+        return {"playlists": list(collections.values()), "events": events}
 
 @app.get("/api/playlists")
 def playlists():
