@@ -201,6 +201,12 @@ def main():
             page.goto(base + "/#overview")
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile horizontal overflow"
+            page.goto(base + "/#artists")
+            table = page.locator(".tablewrap").first
+            expect(table).to_be_visible()
+            expect(table).to_have_attribute("tabindex","0")
+            table.focus()
+            expect(table).to_be_focused()
             page.goto(base + "/#recap")
             expect(page.locator("#recap-canvas")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Recap mobile overflow"

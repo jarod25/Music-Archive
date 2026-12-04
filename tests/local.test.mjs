@@ -553,3 +553,39 @@ test("journal pagination uses exact totals, stable ties and invalidates sorted i
         assert.deepEqual(listeningInsights(unordered),listeningInsights(unordered.values()));
     }finally{clearMemory();}
 });
+
+
+import {localClock} from "../app/static/clock.js";
+test("fast local clock preserves exact DST, half-hour and quarter-hour boundaries",()=>{
+    const times=["2024-03-10T06:59:59.999Z","2024-03-10T07:00:00.000Z","2024-11-03T05:59:59.999Z","2024-11-03T06:00:00.000Z","2024-01-01T18:14:59.999Z","2024-01-01T18:15:00.000Z","0001-01-02T00:00:00.000Z"];
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","America/New_York","Asia/Kathmandu","Pacific/Chatham","Australia/Lord_Howe"]){
+        const date=localClock(tz),hour=localClock(tz,true),reference=new Intl.DateTimeFormat("en-GB",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
+        for(const ts of times){
+            const p=Object.fromEntries(reference.formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));
+            const expected=p.year.padStart(4,"0")+"-"+p.month+"-"+p.day;
+            assert.equal(date(ts),expected);assert.equal(hour(ts).slice(0,10),expected);assert.equal(hour(ts).slice(11,13),p.hour);
+        }
+    }
+});
+
+test("streamed backup roundtrip handles Unicode chunk boundaries, reordered fields and late errors",async()=>{
+    clearMemory();
+    try{
+        const records=Array.from({length:1100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:'音楽🎵 , ] } " \\ '+i}));
+        await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(records)])});
+        const blob=await memoryApi("backup"),source=await blob.text();
+        assert.ok(blob.size>65536);
+        const parsed=JSON.parse(source);
+        const reversed=Object.fromEntries(Object.entries(parsed).reverse());
+        await memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(reversed)])});
+        assert.equal((await memoryApi("stats")).events,1100);
+        const old=await memoryApi("stats");
+        const invalid=[source.slice(0,-1)+',"events":[]}',source+" {}",source.slice(0,-1)+',}',source.replace('"version":2','"version":99'),JSON.stringify({...parsed,events:[...parsed.events,parsed.events[0]]})];
+        for(const value of invalid){
+            await assert.rejects(()=>memoryApi("restore",{method:"POST",body:new Blob([value])}));
+            assert.strictEqual(await memoryApi("stats"),old);
+        }
+        await assert.rejects(()=>memoryApi("restore",{method:"POST",body:new Blob([source,new Uint8Array([0xff])])}));
+        assert.strictEqual(await memoryApi("stats"),old);
+    }finally{clearMemory();}
+});

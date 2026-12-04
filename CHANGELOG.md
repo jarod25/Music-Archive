@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.19 — large backups, local clocks and container inventory
+
+- Build portable JSON backup blobs in chunks and restore from streamed UTF-8 rows into a staged normalized event map.
+- Share a verified Intl local-clock fast path with exact timezone/DST fallback and add a large backup benchmark.
+- Improve keyboard access to scrollable tables and translate resource-limit errors.
+- Inventory container OS and language packages with a checksum-pinned Grype release in CI.
+
 ## 0.7.18 — production capacity and request isolation
 
 - Stream normalized analysis input to Node via bounded NDJSON subprocess bridge; enforce deadline, heap and response-size limits without using a full temporary file.

@@ -9,8 +9,8 @@ import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,journalIndex=null;
 const versions=new Map(),wrappedDetails=new Map();
-const cache=new Map(),pool=metadataPool();
-const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
+const cache=new Map();let pool=metadataPool();
+const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
 export function clearMemory(){journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
@@ -118,9 +118,10 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
-        const s=await validateBackup(options.body);
-        clearMemory();for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
-        for(const e of s.events){for(const k of ["uri","title","artist","album","country"])e[k]=pool.intern(e[k]);events.set(e.id,e);}for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
+        const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern});
+        clearMemory();pool=restoredPool;events=s.events;
+        for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
+        for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
         return {ok:true};
     }
     throw Error("Unknown local API route");

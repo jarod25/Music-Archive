@@ -1,3 +1,4 @@
+import {localClock as dateKey} from "./clock.js";
 // Read-only analytics. No network calls, no persistence, no raw history response.
 import {playlistLabel} from "./playlist-name.js";
 const norm=v=>String(v??"").normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[_\s]+/g," ").trim();
@@ -7,11 +8,7 @@ const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spo
 export function safeArtwork(value){
     return typeof value==="string"&&/^https:\/\/i\.scdn\.co\/image\/[a-zA-Z0-9]+$/u.test(value)?value:null;
 }
-function dateKey(tz){
-    if(tz==="UTC")return ts=>ts.slice(0,10);
-    const f=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
-    return ts=>{let year,month,day;for(const {type,value} of f.formatToParts(new Date(ts))){if(type==="year")year=value;else if(type==="month")month=value;else if(type==="day")day=value;}return year.padStart(4,"0")+"-"+month+"-"+day;};
-}
+
 function valid(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||"")&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;}
 function range(params){
     const {start_a:start,end_a:end,tz="UTC"}=params;
