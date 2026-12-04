@@ -663,3 +663,26 @@ def test_owner_research_annotations_read_only_and_validated(client, monkeypatch)
     monkeypatch.setattr(main,"MODE","prod")
     assert client.get("/api/research-notes").json()==expected
     assert client.post("/api/research-notes",json=empty_notes()).status_code==405
+
+
+def test_sourced_classification_prod_endpoint_and_validation(client, monkeypatch):
+    from app.research_notes import empty_notes, validate_notes
+    notes=empty_notes()
+    notes["classifications"]=[dict(identity="spotify:track:a",dimension="genre",label="Rock",source="Fixture")]
+    main.store_research_notes(notes)
+    assert client.get("/api/research-notes").json()==notes
+    with pytest.raises(ValueError):
+        validate_notes(dict(notes,classifications=notes["classifications"]*2))
+    with pytest.raises(ValueError):
+        validate_notes(dict(notes,classifications=[dict(notes["classifications"][0],source="")]))
+    raw=json.dumps([dict(ts="2024-01-01T00:00:00Z",ms_played=1000,master_metadata_track_name="A",master_metadata_album_artist_name="X",spotify_track_uri="spotify:track:a")])
+    assert upload(client,"history.json",raw).status_code==200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/analysis?kind=classifications&mode=listening&type=genre")
+    assert r.status_code==200
+    assert r.json()["coverage"]==1
+    assert r.json()["rows"][0]["label"]=="Rock"
+    assert client.get("/api/analysis?kind=classifications&type=language").json()["coverage"]==0

@@ -1,6 +1,7 @@
 import {localClock} from "./clock.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine} from "./research.js";
 import {musicalProfile,musicalChaos} from "./musical-profile.js";
+import {classify} from "./classifications.js";
 import {platformCategories} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
@@ -349,7 +350,7 @@ export function listeningJournal(events,params={},presorted=false){
     return {total,offset,page_size:50,rows};
 }
 
-export function analysis(playlists,events,params={}){
+export function analysis(playlists,events,params={},notes={}){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
         case "compare":return comparePlaylists(playlists,params);
@@ -372,6 +373,7 @@ export function analysis(playlists,events,params={}){
         case "time-machine":return timeMachine(events,params);
         case "musical-profile":return musicalProfile(events,params);
         case "musical-chaos":return musicalChaos(playlists,events,params);
+        case "classifications":return classify(playlists,events,params,notes);
         default:throw Error("Unknown analysis");
     }
 }

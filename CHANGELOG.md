@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.26 — sourced musical classifications
+
+- Add optional exact-identity genre, subgenre and language labels with mandatory provenance.
+- Report observed coverage, distributions, annual profiles and eligible transition rates; never infer unknown labels.
+- Share chronological transition exclusions with Musical Chaos and stream classification calculations in PROD.
+- Invalidate affected DEV analysis caches and prevent notes-only sessions mixing with fictional demo data.
+
 ## 0.7.25 — explicit owner research annotations
 
 - Name exact detected eras and review candidate identity pairs without merging or altering statistics.

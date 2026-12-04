@@ -11,7 +11,7 @@ let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,journalIndex=null,notes=emptyNotes();
 const versions=new Map(),wrappedDetails=new Map();
 const cache=new Map();let pool=metadataPool();
-const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
+const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
 export function clearMemory(){notes=emptyNotes();journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
@@ -61,7 +61,7 @@ function cached(path,fn){
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="demo"&&options.method==="POST"){
-        if(playlists.size||events.size||wrapped.size||wrappedDetails.size||albums.length)throw Error("Clear the current session before loading demo data.");
+        if(playlists.size||events.size||wrapped.size||wrappedDetails.size||albums.length||notes.eras.length||notes.reviews.length||notes.classifications.length)throw Error("Clear the current session before loading demo data.");
         const names=["Northern Signals","Juniper Echo","Static Hours","Glass Horizon","Copper Pines","Midnight Atlas"],records=[];
         for(let y=2022;y<=2024;y++)for(let m=0;m<12;m++)for(let i=0;i<60;i++){
             const artist=(i+y+m*2)%names.length,track=(i*7+m+y)%48;
@@ -87,7 +87,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="research-notes"&&options.method==="POST"){
         if(demoActive)throw Error("Clear the demo session before importing personal data.");
         if(typeof options.body!=="string"||new TextEncoder().encode(options.body).length>NOTE_BYTES)throw Error("Invalid research annotations.");
-        notes=validateNotes(JSON.parse(options.body));return {ok:true};
+        notes=validateNotes(JSON.parse(options.body));cache.clear();return {ok:true};
     }
     if(route==="research-notes")return notes;
     if(route==="wrapped-details"&&options.method==="POST"){
@@ -114,13 +114,13 @@ export async function memoryApi(path,options={},report=()=>{}){
     }
     if(route==="stats")return cached(path,()=>stats(events.values(),[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
     if(route==="analysis")return cached(path,()=>{
-        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos"].includes(kind);
-        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening";
+        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
+        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
             if(!journalIndex)journalIndex=[...events.values()].sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
             return listeningJournal(journalIndex,Object.fromEntries(p),true);
         }
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?events.values():[],Object.fromEntries(p));
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?events.values():[],Object.fromEntries(p),notes);
     });
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());

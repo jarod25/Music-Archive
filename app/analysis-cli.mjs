@@ -3,6 +3,7 @@ import {snapshotView} from "./static/snapshots.js";
 import {analysis} from "./static/analytics.js";
 import {qualityReducer,collectionReducer,archaeologyReducer,timeMachineReducer} from "./static/research.js";
 import {profileReducer,chaosReducer} from "./static/musical-profile.js";
+import {classificationReducer} from "./static/classifications.js";
 
 function reducerFor(h){
     const p=h.params,c=h.playlists;
@@ -13,6 +14,7 @@ function reducerFor(h){
         case "musical-profile":return profileReducer(p);
         case "archaeology":return h.ordered?archaeologyReducer(p):null;
         case "musical-chaos":return p.mode==="listening"&&h.ordered?chaosReducer(c,p):null;
+        case "classifications":return p.mode!=="playlist"&&h.ordered?classificationReducer(c,p,p.research_notes):null;
         default:return null;
     }
 }
@@ -31,12 +33,12 @@ async function calculate(){
         }
         if(header===null)throw Error("Missing analysis header");
         if(reducer)return reducer.next(null).value;
-        return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params):analysis(header.playlists,header.events,header.params);
+        return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params):analysis(header.playlists,header.events,header.params,header.params.research_notes);
     }
     let input="";
     for await(const chunk of process.stdin)input+=chunk;
     const {playlists,events,params,snapshots}=JSON.parse(input);
-    return params.kind==="snapshots"?snapshotView(snapshots,params):analysis(playlists,events,params);
+    return params.kind==="snapshots"?snapshotView(snapshots,params):analysis(playlists,events,params,params.research_notes);
 }
 try{process.stdout.write(JSON.stringify(await calculate()));}
 catch{process.exitCode=2;}

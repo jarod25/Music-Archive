@@ -697,3 +697,34 @@ test("owner annotations are separate, bounded, canonical and survive explicit ba
         assert.deepEqual(await memoryApi("research-notes"),reviewed);
     }finally{clearMemory();}
 });
+
+
+import {classify} from "../app/static/classifications.js";
+import {replaceClassification} from "../app/static/research-notes.js";
+test("sourced classifications use exact identities, honest denominators and chronology",()=>{
+    const a={uri:"spotify:track:a",title:"A"},b={uri:"spotify:track:b",title:"B"},c={uri:"spotify:local:a",title:"A"};
+    const notes=replaceClassification(replaceClassification(emptyNotes(),{identity:a.uri,dimension:"genre",label:"Rock",source:"Owner example"}),{identity:b.uri,dimension:"genre",label:"Pop",source:"Owner example"});
+    const p=[{id:1,tracks:[a,b,c,b]}],r=classify(p,[],{mode:"playlist",id:"1",type:"genre"},notes);
+    assert.equal(r.entries,4);assert.equal(r.known_entries,3);assert.equal(r.coverage,.75);assert.equal(r.known_pairs,1);assert.equal(r.change_rate,1);
+    assert.equal(r.rows[0].label,"Pop");assert.equal(r.rows[0].share_all,.5);
+    const e=(t,m,ms=1000)=>({...t,ts:new Date(Date.UTC(2024,0,1,0,m)).toISOString(),ms});
+    const x=classify([], [e(a,0),e(b,1),e(c,2),e(a,2),e(b,3)],{mode:"listening",type:"genre"},notes);
+    assert.equal(x.known_pairs,1);assert.equal(x.ambiguous,3);assert.equal(x.coverage,.8);assert.equal(x.years[0].coverage,.8);
+    assert.throws(()=>replaceClassification(notes,{identity:c.uri,dimension:"genre",label:"Guess",source:""}));
+    assert.equal(classify(p,[],{mode:"playlist",id:"1",type:"language"},notes).coverage,0);
+});
+test("classification updates invalidate cached views and cannot mix with demo data",async()=>{
+    clearMemory();
+    try{
+        const n=replaceClassification(emptyNotes(),{identity:"spotify:track:a",dimension:"genre",label:"Rock",source:"Fixture"});
+        await memoryApi("import?filename=Sample.csv",{method:"POST",body:new Blob(["Track URI,Track Name,Artist Name(s)\nspotify:track:a,A,Artist\n"])});
+        const path="analysis?kind=classifications&mode=playlist&id=1&type=genre";
+        assert.equal((await memoryApi(path)).coverage,0);
+        await memoryApi("research-notes",{method:"POST",body:JSON.stringify(n)});
+        assert.equal((await memoryApi(path)).coverage,1);
+        const backup=await memoryApi("backup");clearMemory();await memoryApi("restore",{method:"POST",body:backup});
+        assert.equal((await memoryApi(path)).coverage,1);
+        clearMemory();await memoryApi("research-notes",{method:"POST",body:JSON.stringify(n)});
+        await assert.rejects(()=>memoryApi("demo",{method:"POST"}));
+    }finally{clearMemory();}
+});
