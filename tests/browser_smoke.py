@@ -7,6 +7,7 @@ from pathlib import Path
 import threading
 import zipfile
 import shutil
+import struct
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -72,14 +73,25 @@ def main():
             expect(page.locator("#search-result")).to_contain_text("Collections containing this item")
             page.get_by_role("link", name="Music recap", exact=True).click()
             expect(page.locator("#recap-canvas")).to_be_visible()
-            assert page.locator("#recap-canvas").evaluate("c => [c.width,c.height]") == [1080,1920]
+            expect(page.locator("#recap-canvas")).to_have_attribute("width", "1080")
+            expect(page.locator("#recap-canvas")).to_have_attribute("height", "1920")
             page.locator("#recap-form [name=format]").select_option("square")
             page.get_by_role("button", name="Generate recap").click()
             expect(page.locator("#recap-canvas")).to_be_visible()
-            assert page.locator("#recap-canvas").evaluate("c => [c.width,c.height]") == [1080,1080]
+            expect(page.locator("#recap-canvas")).to_have_attribute("width", "1080")
+            expect(page.locator("#recap-canvas")).to_have_attribute("height", "1080")
             with page.expect_download() as png:
                 page.get_by_role("button", name="Download PNG").click()
-            assert Path(png.value.path()).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+            png_bytes = Path(png.value.path()).read_bytes()
+            assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+            assert struct.unpack(">II", png_bytes[16:24]) == (1080,1080)
+            page.locator("#recap-form [name=format]").select_option("landscape")
+            page.get_by_role("button", name="Generate recap").click()
+            expect(page.locator("#recap-canvas")).to_have_attribute("width", "1920")
+            expect(page.locator("#recap-canvas")).to_have_attribute("height", "1080")
+            with page.expect_download() as landscape:
+                page.get_by_role("button", name="Download PNG").click()
+            assert struct.unpack(">II", Path(landscape.value.path()).read_bytes()[16:24]) == (1920,1080)
             with page.expect_download() as csv_export:
                 page.get_by_role("button", name="Download CSV").click()
             assert "Listening milliseconds" in Path(csv_export.value.path()).read_text(encoding="utf-8-sig")
