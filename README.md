@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.17 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.18 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -250,3 +250,7 @@ Both editions reject supported ZIP members declaring more than 150 MiB before ex
 ## Large-history processing (0.7.17)
 
 DEV scans a JSON member for batch boundaries and parses at most 512 top-level records at once; the original text and staged normalized records still remain in RAM. PROD decodes ordinary UTF-8 JSON one top-level record at a time, preserving the existing SQLite savepoint rollback and fingerprints. Legacy UTF-16/32 members retain the bounded whole-array compatibility path. Analysis accepts event iterators for single-pass operations; chronological calculations avoid redundant sorts on ordered data. DEV journal reuses a lazily sorted reference index (invalidated when new history is imported or cleared) and returns only the requested page. The production stats top-100 selection uses a bounded heap. CI exercises two million actually imported synthetic events including UTC/Tokyo statistics, journal pagination and insights. This is not a mobile capacity guarantee or streaming decompression of arbitrary-sized files. The benchmark accepts up to five million events for manual testing on adequately sized hosts; archive/member limits remain unchanged.
+
+## Production capacity and request isolation (0.7.18)
+
+The Python-to-Node bridge now streams normalized NDJSON through a pipe rather than storing the entire analysis input in the container's temporary filesystem. Node retains parsed events for calculations requiring the archive in memory; its heap is bounded (default 1536 MiB, configurable via MUSIC_ARCHIVE_NODE_HEAP_MIB from 256 to 8192). The child deadline is 60 seconds including transmission, output is limited to 32 MiB, and the subprocess is killed/reaped on failure. Two computation slots remain per process; concurrent identical cache misses return 503 with Retry-After rather than duplicating computation. LRU aggregate caches have approximate serialized-size budgets (8 MiB analysis, 4 MiB stats, 2 MiB playlists) as well as entry limits. Admin JSON body limits are enforced on received chunks, not just Content-Length. Unexpected HTTP 500 responses retain security headers and omit exception details. CI now runs an actual two-million-event PROD ingestion, SQLite stats and Node insights benchmark in addition to DEV. Linux parent/child RSS peaks are reported separately, not summed. Public results are intentionally detailed: a visitor can infer individual activity from narrow date filters, timestamps, low-count aggregates or playlist snapshots. The mode is not private or anonymized. Do not publish until visible fields and data are reviewed. TLS/rate limiting and branch protection still require deployment/repository settings.

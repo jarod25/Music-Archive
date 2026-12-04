@@ -455,3 +455,115 @@ def test_iter_history_records_late_failure_and_encoding(client):
         assert upload(client,"broken.json",malformed).status_code==400
         assert client.get("/api/stats").json()["events"]==2050
     assert upload(client,"empty.json","[ \r\n\t ]").json()["plays"]==0
+
+
+def test_admin_json_actual_stream_bound_and_strict_values(client):
+    def chunks():
+        yield b'{"2024":'
+        yield b" " * (1024 * 1024)
+        yield b"123}"
+    result=client.post("/api/wrapped",content=chunks())
+    assert result.status_code==413
+    assert result.headers["cache-control"]=="no-store"
+    assert client.post("/api/wrapped",json={"2024":True}).status_code==400
+    assert client.post("/api/wrapped",json={"2024":"123"}).status_code==400
+    assert client.post("/api/wrapped",content=b"{bad").status_code==400
+    assert client.post("/api/wrapped-details",content=chunks()).status_code==413
+    assert client.post("/api/wrapped",json={"2024":123}).status_code==200
+
+
+def test_concurrent_duplicate_cache_miss_and_recovery(client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import sqlite3
+    assert upload(client,"one.csv","Track Name\nSong\n").status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    entered,release=Event(),Event()
+    original=main._calculate_stats
+    def delayed(year,tz,metric,until,since):
+        if year=="2024":
+            entered.set()
+            assert release.wait(10)
+        return original(year,tz,metric,until,since)
+    monkeypatch.setattr(main,"_calculate_stats",delayed)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future=pool.submit(client.get,"/api/stats?year=2024")
+        try:
+            assert entered.wait(10)
+            duplicate=client.get("/api/stats?year=2024")
+            assert duplicate.status_code==503 and duplicate.headers["retry-after"]=="1"
+            assert client.get("/api/stats?year=2025").status_code==200
+        finally:
+            release.set()
+        assert future.result(timeout=10).status_code==200
+    assert client.get("/api/stats?year=2024").status_code==200
+
+
+def test_result_cache_byte_budget_and_failure_not_cached():
+    from app.result_cache import bounded_result_cache
+    calls=[]
+    @bounded_result_cache(maxsize=3,maxbytes=24)
+    def compute(key):
+        calls.append(key)
+        if key=="error":
+            raise ValueError("fixture")
+        return {"v":key}
+    assert compute("a")==compute("a")
+    assert calls==["a"]
+    compute("b");compute("c")
+    compute("a")
+    assert calls.count("a")==2
+    compute("x"*100);compute("x"*100)
+    assert calls.count("x"*100)==2
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            compute("error")
+    assert calls.count("error")==2
+
+
+def test_engine_timeout_and_bounded_output(tmp_path, monkeypatch):
+    from app import engine
+    import subprocess
+    from fastapi import HTTPException
+    slow=tmp_path/"slow.mjs"
+    slow.write_text("setTimeout(()=>{},10000);",encoding="utf-8")
+    monkeypatch.setattr(engine,"TIMEOUT_SECONDS",0.15)
+    with pytest.raises(subprocess.TimeoutExpired):
+        engine.run_analysis(slow,{},[])
+    output=tmp_path/"output.mjs"
+    output.write_text('process.stdin.resume(); process.stdin.on("end",()=>process.stdout.write("x".repeat(1000)));',encoding="utf-8")
+    monkeypatch.setattr(engine,"TIMEOUT_SECONDS",5)
+    monkeypatch.setattr(engine,"MAX_RESULT_BYTES",32)
+    with pytest.raises(HTTPException) as exc:
+        engine.run_analysis(output,{},[])
+    assert exc.value.status_code==503
+
+
+def test_public_privacy_projection_and_error_headers(client, monkeypatch):
+    import sqlite3
+    sentinels={key:"PRIVATE-FIXTURE-"+key for key in ("ip_addr","username","user_agent","platform","reason_start","reason_end")}
+    assert upload(client,"history.json",json.dumps([event("2024-01-01T01:00:00Z",1000,**sentinels)])).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    raw=main.DB.read_bytes()
+    for secret in sentinels.values():
+        assert secret.encode() not in raw
+    monkeypatch.setattr(main,"MODE","prod")
+    for path in ("/api/stats","/api/analysis?kind=history","/api/analysis?kind=insights","/api/analysis?kind=search&q=Song"):
+        response=client.get(path)
+        assert response.status_code==200
+        assert all(secret not in response.text for secret in sentinels.values())
+    assert client.get("/api/analysis?kind=journal").status_code==400
+    assert client.get("/api/analytics-source?history=true").status_code==404
+    assert client.get("/api/analysis",params={"kind":"history","id":"x"*33}).status_code==400
+    def fail(*args):
+        raise RuntimeError("PRIVATE-FIXTURE-error")
+    monkeypatch.setattr(main,"_calculate_stats",fail)
+    with TestClient(main.app,raise_server_exceptions=False) as quiet:
+        response=quiet.get("/api/stats?year=2023")
+        assert response.status_code==500
+        assert "PRIVATE-FIXTURE-error" not in response.text
+        assert response.headers["cache-control"]=="no-store"
+        assert response.headers["x-content-type-options"]=="nosniff"

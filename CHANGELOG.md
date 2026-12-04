@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.18 — production capacity and request isolation
+
+- Stream normalized analysis input to Node via bounded NDJSON subprocess bridge; enforce deadline, heap and response-size limits without using a full temporary file.
+- Bound cached response sizes and prevent concurrent duplicate misses; return retry hints when busy.
+- Enforce received admin JSON body limits and strict official-minute values; retain security headers on generic 500 responses.
+- Add actual two-million-event PROD benchmark plus concurrent requests, timeout, output-limit and privacy regression tests.
+
 ## 0.7.17 — large-history processing
 
 - Parse history in bounded batches (DEV) or record-by-record (PROD), preserving member atomicity and fingerprints.
