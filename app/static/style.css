@@ -227,3 +227,5 @@ td.number { white-space:nowrap; text-align:right; }
 button:not(.text-button):not(.primary):not(.calendar-day),input,select{border-color:var(--control-line)}
 
 .multi-legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0}.multi-legend span{display:inline-flex;align-items:center;gap:6px;overflow-wrap:anywhere}.multi-legend i{display:inline-block;width:12px;height:12px;border-radius:2px;flex-shrink:0}#multi-options select{max-width:100%}#multi-options label{min-width:0}#multi-selected button{max-width:100%;overflow-wrap:anywhere}
+
+.wrapped-field{display:block;margin:12px 0}.wrapped-field textarea{display:block;width:100%;margin-top:5px;padding:10px;background:var(--bg);color:var(--text);border:1px solid var(--control-line);border-radius:6px;font:inherit;resize:vertical}

@@ -401,3 +401,36 @@ test("platform categories preserve privacy and old fingerprint on reimport",asyn
     assert.equal((await memoryApi("stats")).events,1);
     clearMemory();
 });
+
+import {validateWrappedDetails} from "../app/static/wrapped.js";
+import {buildReport} from "../app/static/report.js";
+test("official rankings persist separately and survive backups",async()=>{
+    clearMemory();
+    const v={year:2024,artists:[{name:"Artist A"}],tracks:[{name:"Song",artist:"Artist B"}]};
+    await memoryApi("wrapped",{method:"POST",body:JSON.stringify({"2024":1234})});
+    await memoryApi("wrapped-details",{method:"POST",body:JSON.stringify(v)});
+    assert.deepEqual(await memoryApi("wrapped-details"),[validateWrappedDetails(v)]);
+    const before=await memoryApi("stats");assert.equal(before.total_ms,0);assert.equal(before.wrapped[0].minutes,1234);
+    const blob=await memoryApi("backup");clearMemory();
+    await memoryApi("restore",{method:"POST",body:blob});
+    assert.deepEqual(await memoryApi("wrapped-details"),[validateWrappedDetails(v)]);
+    await memoryApi("wrapped",{method:"POST",body:JSON.stringify({"2024":1235})});
+    assert.deepEqual(await memoryApi("wrapped-details"),[validateWrappedDetails(v)]);
+    assert.throws(()=>validateWrappedDetails({...v,artists:Array(11).fill({name:"A"})}));
+    assert.throws(()=>validateWrappedDetails({...v,tracks:[{name:""}]}));
+    await assert.rejects(()=>memoryApi("wrapped-details",{method:"POST",body:JSON.stringify({...v,year:0})}));
+    clearMemory();await memoryApi("demo",{method:"POST"});
+    await assert.rejects(()=>memoryApi("wrapped-details",{method:"POST",body:JSON.stringify(v)}));clearMemory();
+});
+test("standalone report escapes user values and separates official year figures",()=>{
+    const events=[{ts:"2024-01-01T00:00:00.000Z",ms:60000,title:"<script>alert(1)</script>",artist:"Artist",album:"Album",uri:"spotify:track:1",platform:"windows"}];
+    const p={since:"2024-01-01",until:"2024-12-31"};
+    const d={stats:stats(events,[],[],[],p),insights:listeningInsights(events,p),history:historyAnalysis(events,[],p),decades:listeningDecades([],events,{start_a:p.since,end_a:p.until}),wrapped:[{year:2024,minutes:999},{year:2023,minutes:777}],details:[{year:2024,artists:[{name:"<img src=x onerror=alert(1)>"}]}],start:p.since,end:p.until,tz:"UTC",metric:"ms",fictional:true};
+    const h=buildReport(d);
+    assert.ok(h.startsWith("<!doctype html>"));
+    assert.ok(h.includes("Official Wrapped archive")&&h.includes("999")&&!h.includes(">777<"));
+    assert.ok(h.includes("&lt;script&gt;")&&h.includes("&lt;img src=x"));
+    assert.ok(!h.includes("<script")&&!h.includes("<img"));
+    assert.ok(h.includes("Fictional demo data")&&h.includes("Listening platforms"));
+    assert.ok(buildReport(d,x=>x,"fr").includes('<html lang="fr">'));
+});

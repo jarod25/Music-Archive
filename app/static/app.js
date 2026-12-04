@@ -1,3 +1,4 @@
+import {buildReport} from "./report.js";
 import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
 import {displayName,playlistLabel} from "./playlist-name.js";
 import {csvText,safeArtwork} from "./extras.js";
@@ -51,6 +52,7 @@ const routes={
     playlists:["Playlists","Browse your imported playlist snapshots."],
     search:["Search archive","Find music across your listening history and imported playlists."],
     recap:["Music recap","Create and download a personal listening summary."],
+    wrapped:["Official Wrapped archive","Preserve manually transcribed official annual rankings."],
     imports:["Import data","Import your Spotify history and playlist files."]
 };
 const rankNames={artists:"Artists",tracks:"Tracks",albums:"Albums"};
@@ -560,6 +562,41 @@ async function searchArchive(ticket){
     }
 }
 let pendingPlaylist=null,pendingEvolution=null;
+let selectedWrappedYear="";
+async function wrappedView(ticket){
+    const [totals,details]=await Promise.all([api("wrapped"),api("wrapped-details")]);if(ticket!==run)return;
+    const years=[...new Set([...totals,...details].map(x=>x.year))].sort((a,b)=>b-a);
+    const y=Number(selectedWrappedYear)||years[0]||new Date().getFullYear(),w=details.find(x=>x.year===y)||{},minutes=totals.find(x=>x.year===y)?.minutes;
+    const categories=[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]];
+    const show=categories.filter(([k])=>w[k]?.length).map(([k,label])=>panel(label,"",table(["Rank","Name","Artist"],w[k].map((r,i)=>[fmt(i+1),esc(r.name),esc(r.artist)])))).join("");
+    const controls='<form id="wrapped-year-form" class="toolbar"><label>'+tr("Year")+' <input type="number" min="1" max="9999" name="year" required value="'+y+'"></label><button>'+tr("Apply")+'</button></form><div class="toolbar">'+years.map(v=>'<button data-wrapped-year="'+v+'" '+(v===y?'aria-current="true"':"")+'>'+v+'</button>').join("")+'</div>';
+    const edit=production?"":panel("Edit official rankings","Enter only ranks actually shown by Spotify, in order. One entry per line; optionally separate track or album and artist with a tab. Blank lists mean no saved ranks.",
+        '<form id="wrapped-detail-form" data-year="'+y+'">'+categories.map(([k,label])=>'<label class="wrapped-field">'+tr(label)+'<textarea name="'+k+'" rows="5" maxlength="7000">'+esc((w[k]||[]).map(r=>r.name+(r.artist?"\t"+r.artist:"")).join("\n"))+'</textarea></label>').join("")+'<button class="primary">'+tr("Save official rankings")+'</button></form><p>'+tr("Official minutes can be edited in Import data.")+'</p>');
+    root.innerHTML=panel("Official Wrapped archive","Manually transcribed official figures; never merged into calculated listening statistics.",controls+stat("Year",y)+stat("Minutes listened",minutes==null?"—":fmt(minutes)))+(show||empty("No saved official rankings for this year."))+edit;
+    const changeYear=value=>{selectedWrappedYear=value;root.innerHTML=empty("Loading…");refresh();};
+    $("#wrapped-year-form").onsubmit=e=>{e.preventDefault();changeYear(new FormData(e.target).get("year"));};
+    root.querySelectorAll("[data-wrapped-year]").forEach(b=>b.onclick=()=>changeYear(b.dataset.wrappedYear));
+    if(!production)$("#wrapped-detail-form").onsubmit=async e=>{
+        e.preventDefault();const f=new FormData(e.target),value={year:y};
+        for(const [k] of categories)value[k]=String(f.get(k)).split(/\r?\n/).filter(v=>v.trim()).map(v=>{const [name,...artist]=v.split("\t");return {name,artist:k==="artists"?null:artist.join(" ").trim()||null};});
+        const button=e.target.querySelector("button");button.disabled=true;
+        try{await api("wrapped-details",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(value)});await refresh();$("#status").textContent=t("Wrapped saved.");}catch(err){$("#status").textContent=translateError(err);}finally{button.disabled=false;}
+    };
+}
+async function downloadFullReport(s,ticket,button){
+    button.disabled=true;$("#status").textContent=t("Preparing report…");
+    const filters={year:"all",since:s.start_a,until:s.end_a,tz:s.tz,metric:s.metric};
+    try{
+        const stats=await api("stats?"+new URLSearchParams(filters));
+        const insights=await analysisRequest("insights",filters),history=await analysisRequest("history",filters),decades=await analysisRequest("decades",{start_a:s.start_a,end_a:s.end_a,tz:s.tz});
+        const wrapped=await api("wrapped"),details=await api("wrapped-details");
+        if(ticket!==run)return;
+        const html=buildReport({stats,insights,history,decades,wrapped,details,start:s.start_a,end:s.end_a,tz:s.tz,metric:s.metric,fictional:demoActive},t,document.documentElement.lang);
+        downloadBlob(new Blob([html],{type:"text/html;charset=utf-8"}),"music-archive-report-"+s.start_a+"-"+s.end_a+".html");
+        $("#status").textContent=t("Report prepared.");
+    }catch(err){if(ticket===run)$("#status").textContent=translateError(err);}finally{button.disabled=false;}
+}
+
 async function recapView(ticket){
     const years=data.available_years||[];
     if(!years.length){root.innerHTML=missing();return;}
@@ -576,10 +613,11 @@ async function recapView(ticket){
     if(!a.plays){target.innerHTML=empty("No listening events in this period");return;}
     const labels={title:t("My music recap"),time:t("Minutes listened"),minutes:fmt(Math.round(a.ms/60000)),artists:t("Artists"),tracks:t("Tracks"),days:t("Active listening days"),artistCount:fmt(a.distinct_artists),trackCount:fmt(a.distinct_tracks),dayCount:fmt(a.active_days),topArtists:t("Artists"),topTracks:t("Tracks"),topAlbums:t("Albums"),partial:t("Partial archive coverage · Music Archive"),source:t("Calculated from imported listening history"),metric:t(s.metric==="ms"?"Ranked by listening time":"Ranked by positive-duration listens")};
     const decadeRows=decades.decades.map(r=>[String(r.decade)+"s",hours(r.ms),fmt(r.plays),percent(r.ms/decades.total_ms)]);
-    target.innerHTML=(a.partial?'<div class="notice">'+tr("One or both periods extend outside the recorded archive. Results may be incomplete.")+'</div>':"")+panel("Recap preview","Download a PNG created locally in your browser.",'<canvas id="recap-canvas" class="recap-canvas" role="img" aria-label="'+tr("Recap preview")+'"></canvas><div class="toolbar recap-checks"><button id="recap-png" class="primary">'+tr("Download PNG")+'</button><button id="recap-csv">'+tr("Download CSV")+'</button></div>')+
+    target.innerHTML=(a.partial?'<div class="notice">'+tr("One or both periods extend outside the recorded archive. Results may be incomplete.")+'</div>':"")+panel("Recap preview","Download a PNG created locally in your browser.",'<canvas id="recap-canvas" class="recap-canvas" role="img" aria-label="'+tr("Recap preview")+'"></canvas><div class="toolbar recap-checks"><button id="recap-png" class="primary">'+tr("Download PNG")+'</button><button id="recap-csv">'+tr("Download CSV")+'</button><button id="full-report">'+tr("Download complete report")+'</button></div>')+
         panel("Recap data","The same statistics as the image, available as text.",stat("Total listening time",hours(a.ms))+stat("Plays with listening time",fmt(a.plays))+stat("Tracks played",fmt(a.distinct_tracks))+stat("Artists listened to",fmt(a.distinct_artists))+stat("Active listening days",fmt(a.active_days))+[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]].filter(([kind])=>s[kind]).map(([kind,label])=>'<h3 class="recap-subhead">'+tr(label)+'</h3>'+table(["Rank","Name","Time listened","Plays with listening time"],a[kind].map((r,i)=>[fmt(i+1),esc(r.name)+(r.artist?'<small>'+esc(r.artist)+'</small>':""),hours(r.ms),fmt(r.plays)]))).join(""))+
         panel("Listening by album release decade","Exact Spotify track URI match against imported playlist release dates. Missing or conflicting dates remain separate.",stat("Listening time with matched release decade",percent(decades.matched_ms/decades.total_ms))+stat("Unknown release date",hours(decades.unknown_ms))+stat("Conflicting release decades",hours(decades.ambiguous_ms))+table(["Decade","Time listened","Plays with listening time","Share of listening time"],decadeRows));
     const canvas=$("#recap-canvas");drawRecap(canvas,a,s,labels);
+    $("#full-report").onclick=e=>downloadFullReport({...s},ticket,e.currentTarget);
     $("#recap-png").onclick=()=>canvas.toBlob(blob=>{if(blob)downloadBlob(blob,"music-archive-"+s.start_a+"-"+s.end_a+".png");},"image/png");
     $("#recap-csv").onclick=()=>{const rows=[["Music Archive",a.start,a.end,a.tz],["Coverage start",a.coverage_start],["Coverage end",a.coverage_end],["Listening milliseconds",a.ms],["Positive events",a.plays],["Distinct tracks",a.distinct_tracks],["Distinct artists",a.distinct_artists],["Active days",a.active_days],[],["Category","Rank","Name","Artist","Listening milliseconds","Positive events"]];
         for(const [kind,enabled] of [["artists",s.artists],["tracks",s.tracks],["albums",s.albums]])if(enabled)a[kind].forEach((r,i)=>rows.push([kind,i+1,r.name,r.artist,r.ms,r.plays]));
@@ -626,11 +664,12 @@ async function refresh(){
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
-    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi"].includes(page);
+    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi","wrapped"].includes(page);
     const active=Object.hasOwn(rankNames,page)||["movements","evolution","multi"].includes(page)?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
     const year=$("#year").value;
     try{
+        if(page==="wrapped"){await wrappedView(ticket);return;}
         if(page==="search"){await searchArchive(ticket);return;}
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}

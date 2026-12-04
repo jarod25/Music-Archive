@@ -1,3 +1,4 @@
+import {validateWrappedDetails} from "./wrapped.js";
 import {platformCategories} from "./platform.js";
 import {sameSequence} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
@@ -50,5 +51,8 @@ export async function validateBackup(body){
         })};
     });
     for(const h of history){if(h.versions.length&&!sameSequence(h.versions.at(-1).tracks,playlists.find(p=>p.id===h.playlist_id).tracks))fail();}
-    return {playlists,events,wrapped,albums,snapshots:history};
+    const details=s.wrapped_details??[],detailYears=new Set();
+    if(!Array.isArray(details))fail();
+    const wrapped_details=details.map(v=>{const w=validateWrappedDetails(v);if(detailYears.has(w.year))fail();detailYears.add(w.year);return w;});
+    return {playlists,events,wrapped,albums,snapshots:history,...(wrapped_details.length?{wrapped_details}:{})};
 }

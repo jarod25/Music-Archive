@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.13 — official Wrapped archive and printable reports
+
+- Separate manually transcribed official annual lists from computed metrics, with optional backup details and offline owner import.
+- Standalone printable HTML period report with rankings, listening insights, records and separate official annual figures.
+
 ## 0.7.12 — artist comparison and listening platforms
 
 - Compare up to six artists across annual full ranks, listening shares and listening time with accessible table and CSV.
