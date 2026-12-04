@@ -589,3 +589,30 @@ test("streamed backup roundtrip handles Unicode chunk boundaries, reordered fiel
         assert.strictEqual(await memoryApi("stats"),old);
     }finally{clearMemory();}
 });
+
+
+import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine} from "../app/static/research.js";
+test("research collection identity, directional overlap and missing-history semantics",()=>{
+    const track=(uri,title,artist="A",extra={})=>({uri,title,artist,...extra});
+    const a=track("spotify:track:a","Song","A",{added:"2024-01-03T00:00:00.000Z",isrc:"USABC1234567"}),local=track("spotify:local:a","Song"),remix=track("spotify:track:r","Song (Live)"),other=track("spotify:track:b","Other");
+    const playlists=[{id:1,name:"Collection",tracks:[a,a,local,remix]},{id:2,name:"Subset",tracks:[a,other,other]}];
+    const events=[{...a,ts:"2024-01-01T00:00:00.000Z",ms:1000},{...other,ts:"2024-04-01T00:00:00.000Z",ms:2000},{...local,ts:"2024-01-01T00:00:00.000Z",ms:0}];
+    const q=quality(playlists,events);assert.equal(q.collection.entries,7);assert.equal(q.collection.local_uri,1);assert.equal(q.history.events,3);assert.equal(q.unobserved_months,2);assert.equal(q.genres_available,false);
+    const c=collectionListening(playlists,events,{id:"1",mode:"matched"});assert.equal(c.collection_tracks,3);assert.equal(c.matched,1);assert.equal(c.unobserved,2);assert.equal(c.outside,1);assert.equal(c.rows[0].delay_days,2);
+    const g=genealogy(playlists,{id:"1"});assert.equal(g.relations[0].shared,1);assert.equal(g.relations[0].selected_coverage,1/3);assert.equal(g.relations[0].other_coverage,1/2);assert.equal(g.exclusive,2);
+    const i=candidates(playlists,{id:"1"});assert.equal(i.identities,3);assert.equal(i.repeated_identities,1);assert.equal(i.metadata_groups,1);assert.equal(i.family_groups,1);assert.equal(i.local_groups,2);
+    assert.equal(collectionListening(playlists,[],{id:"1"}).unobserved,3);
+});
+test("archaeology handles unsorted records, exact thresholds, zero plays and observed last date",()=>{
+    const e=(ts,title,ms=1000)=>({ts,uri:"spotify:track:"+title,title,artist:"A",ms});
+    const rows=[e("2025-01-01T00:00:00.000Z","Song"),e("2024-01-01T00:00:00.000Z","Song"),e("2024-02-01T00:00:00.000Z","Old"),e("2026-01-01T00:00:00.000Z","Zero",0)];
+    const a=archaeology(rows,{limit:365});assert.equal(a.rediscovered,1);assert.equal(a.rows[0].gap_days,366);assert.equal(a.last,"2025-01-01");
+    assert.equal(archaeology(rows,{limit:180,mode:"inactive"}).rows[0].title,"Old");
+    const m=timeMachine(rows,{start_a:"2026-01-01",tz:"UTC"});assert.equal(m.observed_years,3);assert.equal(m.rows[0].positive,0);assert.equal(m.rows[1].tracks[0].title,"Song");
+    assert.throws(()=>timeMachine(rows,{start_a:"2025-02-29"}));
+});
+test("large research collections use distinct membership and bounded candidate output",()=>{
+    const playlists=Array.from({length:24},(_,p)=>({id:p+1,name:"Playlist "+p,tracks:Array.from({length:10000},(_,i)=>({uri:"spotify:track:"+((i+p*100)%12000),title:"Song "+i,artist:"Artist "+i%500}))}));
+    const r=genealogy(playlists,{id:"1"});assert.equal(r.unique,10000);assert.equal(r.relations.length,23);assert.equal(r.rows.length,50);assert.equal(r.rows[0].collections,24);
+    const c=candidates(playlists,{id:"1"});assert.equal(c.identities,10000);assert.ok(c.rows.length<=50);
+});

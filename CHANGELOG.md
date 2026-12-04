@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.21 — music research foundations
+
+- Add shared bilingual research views for quality, collection vs listening, playlist overlap, candidate track identities, archaeology and calendar-day time machine.
+- Preserve source identities, provenance and existing snapshots; never infer ancestry or merge candidates.
+- Add parity, mobile and large synthetic collection/history tests.
+
 ## 0.7.20 — indexed query scopes and reproducible CI
 
 - Use indexed date candidate ranges with exact local-day filters and independent global coverage/year discovery.

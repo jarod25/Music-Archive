@@ -52,6 +52,7 @@ const routes={
     records:["Listening","Find your most active periods and listening habits."],
     playlists:["Playlists","Browse your imported playlist snapshots."],
     search:["Search archive","Find music across your listening history and imported playlists."],
+    research:["Music research","Explore collection relationships, musical history and data quality."],
     recap:["Music recap","Create and download a personal listening summary."],
     wrapped:["Official Wrapped archive","Preserve manually transcribed official annual rankings."],
     imports:["Import data","Import your Spotify history and playlist files."]
@@ -699,17 +700,85 @@ function imports(){
     };
     $("#wrapped").onsubmit=async e=>{e.preventDefault();if(importing)return;const f=new FormData(e.target);try{await api("wrapped",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[f.get("year")]:Number(f.get("minutes"))})});await refresh();$("#status").textContent=t("Wrapped saved.");}catch(err){$("#status").textContent=translateError(err);}};
 }
+
+let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC";
+const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"]];
+const researchModes={
+    "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
+    genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
+    "track-candidates":[["all","All candidates"],["isrc","Shared ISRC"],["metadata","Matching metadata"],["family","Possible version family"],["local","Local / Spotify candidates"]],
+    archaeology:[["rediscovered","Observed rediscoveries"],["inactive","Long absence"]]
+};
+const showMaybe=x=>x==null?"—":esc(x);
+async function researchView(ticket){
+    const tab=researchTab,scoped=["collection-listening","genealogy","track-candidates"].includes(tab);
+    const collections=scoped?await api("playlists"):[];
+    if(ticket!==run)return;
+    if(scoped&&researchId&&!collections.some(x=>String(x.id)===researchId))researchId="";
+    if(tab==="genealogy"&&!researchId&&collections.length)researchId=String(collections[0].id);
+    const modes=researchModes[tab]||[];
+    if(modes.length&&!modes.some(([v])=>v===researchMode))researchMode=modes[0][0];
+    const selectScope=scoped?choice("id","Collection",[...(tab==="genealogy"?[]:[["","All collections"]]),...collections.map(x=>[String(x.id),playlistLabel(x)])],researchId):"";
+    if(!researchDay)researchDay=new Date().toISOString().slice(0,10);
+    const controls=selectScope+(modes.length?choice("mode","View",modes,researchMode)+'<label>'+tr("Search")+' <input name="q" maxlength="500" value="'+esc(researchQuery)+'"></label>':"")+
+        (tab==="archaeology"?choice("type","Ranking category",[["tracks","Tracks"],["artists","Artists"]],researchType)+choice("limit","Absence threshold",["90","180","365","730"].map(n=>[n,n+" "+t("Days")]),researchDays):"")+
+        (tab==="time-machine"?'<label>'+tr("Calendar date")+' <input type="date" name="start_a" required value="'+esc(researchDay)+'"></label>':"")+
+        (["quality","time-machine"].includes(tab)?'<label>'+tr("Time zone")+' <input name="tz" maxlength="100" required value="'+esc(researchZone)+'"></label>':"");
+    root.innerHTML=toggle("research-tabs",researchTabs,tab)+panel(researchTabs.find(x=>x[0]===tab)[1],"All imported observations; global listening filters do not apply.",
+        '<form id="research-form" class="movement-controls">'+controls+'<button class="primary">'+tr("Apply")+'</button></form>')+'<div id="research-results" aria-live="polite">'+empty("Loading…")+'</div>';
+    bindToggle("research-tabs",v=>{researchTab=v;researchId="";researchMode="";researchQuery="";researchOffset=0;refresh();});
+    $("#research-form").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));researchId=f.id??researchId;researchMode=f.mode??researchMode;researchQuery=f.q??researchQuery;researchDays=f.limit??researchDays;researchType=f.type??researchType;researchDay=f.start_a??researchDay;researchZone=f.tz??researchZone;researchOffset=0;refresh();};
+    const params={offset:researchOffset};
+    if(scoped)params.id=researchId;
+    if(modes.length){params.mode=researchMode;params.q=researchQuery;}
+    if(tab==="archaeology"){params.limit=researchDays;params.type=researchType;}
+    if(tab==="time-machine")params.start_a=researchDay;
+    if(["quality","time-machine"].includes(tab))params.tz=researchZone;
+    const a=await analysisRequest(tab,params);if(ticket!==run)return;
+    const name=r=>esc(r.title)+(r.artist?' <small>'+esc(r.artist)+'</small>':"");
+    const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
+    let html="";
+    if(tab==="quality"){
+        const c=a.collection,h=a.history,rate=(n,total)=>fmt(n)+" / "+fmt(total)+(total?" ("+percent(n/total)+")":"");
+        const fields=[["Spotify URI",c.spotify_uri],["Local URI",c.local_uri],["Metadata-only identity",c.fallback],["Artist metadata",c.artist],["Album metadata",c.album],["ISRC",c.isrc],["Album release date",c.release],["Playlist addition date",c.addition],["Known duration",c.duration]];
+        const hist=[["Spotify URI",h.spotify_uri],["Local URI",h.local_uri],["Artist metadata",h.artist],["Album metadata",h.album],["Known shuffle flag",h.shuffle],["Known platform",h.platform],["Positive-duration events",h.positive]];
+        html=panel("Collection metadata","Counts refer to music entries, not unique recordings.",table(["Field","Coverage"],fields.map(([k,n])=>[tr(k),esc(rate(n,c.entries))])))+
+        panel("History coverage","Missing months are unobserved, not proof of no listening.",stats([["First observed day",h.first||"—"],["Last observed day",h.last||"—"],["Observed months",fmt(a.observed_months)],["Unobserved interior months",fmt(a.unobserved_months)]])+table(["Field","Coverage"],hist.map(([k,n])=>[tr(k),esc(rate(n,h.events))]))+table(["After month","Before month","Missing months"],a.gaps.map(g=>[esc(g.after),esc(g.before),fmt(g.months)])))+
+        panel("Data provenance","Genres and languages are unavailable in the current normalized imports. Dates are observations, not proof of discovery.",'<p>'+tr("Album release dates and playlist addition dates come from CSV; playback timestamps come from history JSON.")+'</p>');
+    }else if(tab==="collection-listening"){
+        html=panel("Collection vs listening","A missing match means not observed in the available positive-duration history, not never listened.",stats([["Collection identities",fmt(a.collection_tracks)],["Observed in history",fmt(a.matched)],["Not observed in history",fmt(a.unobserved)],["Outside collection",fmt(a.outside)],["Matched listening time",hours(a.matched_ms)],["Dated matches",fmt(a.dated_matches)],["Added before first observed play",fmt(a.added_before_observed)],["Mean signed delay (days)",a.mean_signed_delay_days==null?"—":fmt(a.mean_signed_delay_days,1)]]))+
+        panel("Track results","Dates are UTC days. Negative delays mean an addition precedes the first observed playback.",table(["Track","First observed play","Playlist addition date","Signed delay (days)","Listening time"],a.rows.map(r=>[name(r),showMaybe(r.first),showMaybe(r.added),showMaybe(r.delay_days),hours(r.ms)])));
+    }else if(tab==="genealogy"){
+        html=panel("Playlist genealogy","Shared identities indicate overlap, not confirmed ancestry.",stats([["Collection identities",fmt(a.unique)],["Exclusive tracks",fmt(a.exclusive)],["Shared tracks",fmt(a.shared)]])+table(["Collection","Shared tracks","Selected collection covered","Other collection covered","Jaccard overlap"],a.relations.map(r=>[esc(r.name),fmt(r.shared),percent(r.selected_coverage),percent(r.other_coverage),percent(r.jaccard)])))+
+        panel("Track results","Collection counts include the selected collection.",table(["Track","Collections"],a.rows.map(r=>[name(r),fmt(r.collections)])));
+    }else if(tab==="track-candidates"){
+        const reasons={isrc:"Shared ISRC",metadata:"Matching metadata",family:"Possible version family"};
+        html=panel("Track identities","Candidates are evidence for review, not confirmed equivalence. No identities are merged.",stats([["Collection identities",fmt(a.identities)],["Repeated identities",fmt(a.repeated_identities)],["Shared ISRC",fmt(a.isrc_groups)],["Matching metadata",fmt(a.metadata_groups)],["Possible version family",fmt(a.family_groups)],["Local / Spotify candidates",fmt(a.local_groups)]]))+
+        panel("Candidate groups","Groups may overlap. At most 20 members per group are displayed.",a.rows.length?a.rows.map(r=>'<details class="version-group"><summary>'+esc(r.title)+' · '+tr(reasons[r.reason])+' · '+fmt(r.identities)+'</summary>'+table(["Track","URI","ISRC"],r.members.map(m=>[name(m),showMaybe(m.uri),showMaybe(m.isrc)]))+'</details>').join(""):empty());
+    }else if(tab==="archaeology"){
+        html=panel("Musical archaeology","Gaps are between positive-duration observed plays. Absence is measured at the archive's last positive play, not today.",stats([["First observed day",a.first||"—"],["Last observed day",a.last||"—"],["Observed rediscoveries",fmt(a.rediscovered)],["Long absence",fmt(a.inactive)]]))+
+        panel("Track results","UTC dates; incomplete history may create apparent gaps.",table(["Name","First observed play","Last observed play","Longest qualifying gap (days)","Return date","Absence (days)","Returns"],a.rows.map(r=>[name(r),showMaybe(r.first),showMaybe(r.last),fmt(r.gap_days),showMaybe(r.gap_end),fmt(r.inactive_days),fmt(r.returns)])));
+    }else{
+        html=panel("Time machine","Only years with records on this calendar day are listed. Missing years remain unknown.",stat("Observed years",fmt(a.observed_years))+(a.rows.length?a.rows.map(r=>'<section class="version-group"><h3>'+esc(r.day)+'</h3>'+stats([["Listening time",hours(r.ms)],["Positive-duration events",fmt(r.positive)]])+table(["Track","Listening time"],r.tracks.map(m=>[name(m),hours(m.ms)]))+table(["Artist","Listening time"],r.artists.map(m=>[name(m),hours(m.ms)]))+'</section>').join(""):empty()));
+    }
+    if(a.page_size&&a.total>0)html+='<div class="toolbar"><button id="research-prev" '+(a.offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.offset+1)+'–'+fmt(Math.min(a.offset+a.page_size,a.total))+' / '+fmt(a.total)+'</span><button id="research-next" '+(a.offset+a.page_size<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>';
+    $("#research-results").innerHTML=html;
+    if($("#research-prev"))$("#research-prev").onclick=()=>{researchOffset=Math.max(0,a.offset-a.page_size);refresh();};
+    if($("#research-next"))$("#research-next").onclick=()=>{researchOffset=a.offset+a.page_size;refresh();};
+}
+
 async function refresh(){
     const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)&&!(production&&hash==="imports")?hash:"overview";
     root.setAttribute("aria-busy","true");$("#loading-indicator").hidden=false;
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
-    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi","wrapped"].includes(page);
+    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi","wrapped","research"].includes(page);
     const active=Object.hasOwn(rankNames,page)||["movements","evolution","multi"].includes(page)?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
     const year=$("#year").value;
     try{
+        if(page==="research"){await researchView(ticket);return;}
         if(page==="wrapped"){await wrappedView(ticket);return;}
         if(page==="search"){await searchArchive(ticket);return;}
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
