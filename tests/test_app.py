@@ -634,7 +634,7 @@ def test_streaming_research_matches_legacy_json_engine():
     ]
     playlists=[dict(id=1,name="Example",tracks=[dict(uri="spotify:track:a",title="A",artist="X",release_date="1999")])]
     script=main.ROOT/"analysis-cli.mjs"
-    for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1")]:
+    for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1"),dict(kind="history",since="2024-01-02"),dict(kind="insights",tz="Asia/Tokyo"),dict(kind="lifecycle",type="cohorts")]:
         legacy=json.loads(subprocess.run(["node",str(script)],input=json.dumps(dict(playlists=playlists,events=events,params=params)),capture_output=True,text=True,check=True,timeout=15).stdout)
         assert run_analysis(script,params,playlists,iter(events),ordered=True)==legacy
     from fastapi import HTTPException

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.27 — listening lifecycle and streamed core insights
+
+- Add observed track/artist return cohorts, second-observation delays and annual first-year/returning listening shares with explicit follow-up censoring.
+- Stream core history and listening insights over ordered SQLite input and reduce repeated threshold/monthly top allocations.
+- Extend actual large-history benchmark and streamed/legacy parity checks.
+
 ## 0.7.26 — sourced musical classifications
 
 - Add optional exact-identity genre, subgenre and language labels with mandatory provenance.
