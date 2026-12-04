@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.6 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.7 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -128,7 +128,7 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 The development demo has no persistent music storage or upload backend. Its dedicated worker performs imports and calculations in memory. An explicit manual backup contains personal data and is saved only by the visitor. Browser language and accent preferences are not music data.
 
-Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. Production caches at most 16 aggregate responses keyed by the immutable database file revision; the cache does not contain raw event collections. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
+Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. Production caches at most 16 advanced aggregate responses and 12 dashboard statistics responses keyed by the immutable database file revision; the caches do not contain raw event collections. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
 
 Playlist display names normalize Unicode, spacing, underscores and common acronyms while preserving emoji grapheme clusters. Original filename stems remain the import identities. Exportify cannot reliably recover the original Spotify title capitalization or omitted characters; the formatting is best effort.
 
@@ -158,7 +158,7 @@ The small test suite covers imports, deduplication, date filters, duplicate play
 ## Roadmap
 
 - [x] Custom PNG/CSV listening recaps, global archive search, optional album art and matched release decades.
-- [x] Synthetic 500k-event recap/search regression and expanded responsive browser checks.
+- [x] Synthetic 1M-event recap/search regression and expanded responsive browser checks.
 
 - [x] Local CSV/ZIP and extended-history imports.
 - [x] Core charts, rankings, records and playlist exploration.
@@ -177,3 +177,11 @@ Contributions: small pull requests are welcome. Use synthetic fixtures, describe
 ## License
 
 [MIT](LICENSE). Not affiliated with, endorsed by or sponsored by Spotify. Spotify and Spotify Wrapped are trademarks of their respective owners.
+
+## Custom playlist display names
+
+In DEV, open a playlist and use **Playlist display name**. The original filename stem remains its import identity. Names can be reset and are preserved in an explicitly downloaded session backup, but are never persisted automatically. Re-importing the same source does not erase its label.
+
+For PROD, stop the public service and supply an owner-only UTF-8 JSON object mapping original filename stems to display names, e.g. `{"my__playlist":"My Playlist","other":null}`. Run `python -m app.admin --db data/archive.sqlite3 --playlist-labels /private/path/labels.json` before restarting the service. Unknown sources fail the label transaction; null resets a label. The CLI also migrates the database schema. Visitors have no rename endpoint.
+
+Playlist tracks link to the global search detail (album artwork remains opt-in). The listening calendar has a single keyboard tab stop; arrow keys navigate days/weeks and Home/End jump to the beginning/end of the year.

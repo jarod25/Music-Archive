@@ -1,5 +1,5 @@
 import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
-import {displayName} from "./playlist-name.js";
+import {displayName,playlistLabel} from "./playlist-name.js";
 import {csvText,safeArtwork} from "./extras.js";
 import {drawRecap} from "./recap-card.js";
 import {t, setLanguage, locale, translateError} from "./i18n.js";
@@ -254,7 +254,7 @@ function listeningCalendar(){
         const day=date.toISOString().slice(0,10),ms=values.get(day)||0,level=ms?Math.ceil(4*ms/max):0;
         if(date.getUTCDate()===1)monthLabels.push('<span style="grid-column:'+(Math.floor(index/7)+1)+'">'+esc(monthFormat.format(date))+'</span>');
         index++;
-        cells.push('<button type="button" class="calendar-day" data-day="'+day+'" data-ms="'+ms+'" style="--level:'+level+'" aria-label="'+esc(day+" · "+hours(ms))+'" title="'+esc(day+" · "+hours(ms))+'"></button>');
+        cells.push('<button type="button" class="calendar-day" data-day="'+day+'" data-ms="'+ms+'" tabindex="'+(day===y+"-01-01"?"0":"-1")+'" style="--level:'+level+'" aria-label="'+esc(day+" · "+hours(ms))+'" title="'+esc(day+" · "+hours(ms))+'"></button>');
         date.setUTCDate(date.getUTCDate()+1);
     }
     return '<div class="toolbar"><label>'+tr("Year")+' <select id="calendar-year">'+available.map(v=>'<option value="'+v+'" '+(v===y?"selected":"")+'>'+v+'</option>').join("")+'</select></label><span id="calendar-value" aria-live="polite"></span></div><div class="calendar-scroll"><div class="calendar-months" aria-hidden="true">'+monthLabels.join("")+'</div><div class="calendar-days">'+cells.join("")+'</div></div><div class="heat-legend">'+tr("Less")+[0,1,2,3,4].map(v=>'<i style="--intensity:'+(v? v/4:.06)+'"></i>').join("")+tr("More")+'</div>';
@@ -269,7 +269,7 @@ async function records(ticket=run){
         data.heat.forEach((row,i)=>{heat+='<span>'+tr(labels[i])+'</span>'+row.map((v,h)=>'<i style="--intensity:'+(v?.18+.82*v/max:.07)+'" title="'+tr(labels[i])+" "+h+":00 · "+esc(hours(v))+'"></i>').join("");});
         heat+='</div></div><div class="heat-legend">'+tr("Less")+[.07,.25,.5,.75,1].map(v=>'<i style="--intensity:'+v+'"></i>').join("")+tr("More")+'</div>';
         body=panel("Monthly listening","Actual listening time, in hours.",line(timeSeries(data.months),"h"))+
-            panel("Weekly listening rhythm","Time is assigned to the end of each playback event in the selected time zone.",heat+'<p style="margin-top:12px">'+esc(data.tz)+'</p>')+panel("Daily listening calendar","Each cell is one calendar day. Blank days mean no positive listening in the selected history; missing export data cannot be distinguished from silence.",listeningCalendar());
+            panel("Weekly listening rhythm","Time is assigned to the end of each playback event in the selected time zone.",heat+'<p style="margin-top:12px">'+esc(data.tz)+'</p>')+panel("Daily listening calendar","Each cell is one calendar day. Blank days mean no positive listening in the selected history; missing export data cannot be distinguished from silence.",listeningCalendar()+'<p class="movement-note">'+tr("Use arrow keys to navigate days, Home or End to jump to the beginning or end of the year.")+'</p>');
     }else if(activityTab==="records"){
         const names={day:"Most active day",week:"Most active week",month:"Most active month",year:"Most active year"};
         body=panel("Personal records","Time is assigned to the end of each playback event in the selected time zone.",'<div class="record-list">'+Object.keys(names).map(k=>'<article><h3>'+tr(names[k])+'</h3><strong>'+esc(data.records[k]?hours(data.records[k].ms):"—")+'</strong><p>'+esc(data.records[k]?.label||t("No record yet"))+'</p></article>').join("")+'</div>');
@@ -287,13 +287,15 @@ async function records(ticket=run){
     bindToggle("activitytabs",v=>{activityTab=v;refresh();});
     if($("#calendar-year")){
         $("#calendar-year").onchange=e=>{calendarYear=e.target.value;records(ticket);};
-        document.querySelectorAll(".calendar-day").forEach(b=>b.onclick=()=>{$("#calendar-value").textContent=b.dataset.day+" · "+hours(Number(b.dataset.ms));});
+        const days=[...document.querySelectorAll(".calendar-day")];
+        function selectDay(b,focus=false){days.forEach(x=>x.tabIndex=x===b?0:-1);$("#calendar-value").textContent=b.dataset.day+" · "+hours(Number(b.dataset.ms));if(focus)b.focus();}
+        days.forEach((b,i)=>{b.onclick=()=>selectDay(b);b.onkeydown=e=>{const movement={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7,Home:-i,End:days.length-1-i}[e.key];if(movement===undefined)return;e.preventDefault();selectDay(days[Math.max(0,Math.min(days.length-1,i+movement))],true);};});
     }
 }
 const analysisRequest=(kind,params={})=>api("analysis?"+new URLSearchParams({kind,...params}));
 const libraryNav=()=>toggle("librarytabs",[["collections","Collections"],["library","Library statistics"],["compare","Compare playlists"],["versions","Recording versions"]],libraryTab);
 function bindLibraryNav(){bindToggle("librarytabs",v=>{libraryTab=v;activePlaylist=null;refresh();});}
-const options=(rows,value,allowAll=false)=>(allowAll?'<option value="">'+tr("All collections")+'</option>':"")+rows.map(x=>'<option value="'+Number(x.id)+'" '+(String(x.id)===String(value)?"selected":"")+'>'+esc(displayName(x.name))+'</option>').join("");
+const options=(rows,value,allowAll=false)=>(allowAll?'<option value="">'+tr("All collections")+'</option>':"")+rows.map(x=>'<option value="'+Number(x.id)+'" '+(String(x.id)===String(value)?"selected":"")+'>'+esc(playlistLabel(x))+'</option>').join("");
 const selectPlaylist=(id,label,rows,value,allowAll=false)=>'<label>'+tr(label)+' <select id="'+id+'" aria-label="'+tr(label)+'">'+options(rows,value,allowAll)+'</select></label>';
 const countBars=rows=>bars(rows.map(x=>({name:x.name,value:x.count,label:fmt(x.count)})));
 const scopeControl=rows=>'<div class="toolbar">'+selectPlaylist("scope","Collection",rows,scopeId,true)+'</div>';
@@ -314,7 +316,7 @@ async function libraryView(ticket,rows){
         const list='<form id="compare-search" class="toolbar"><input name="q" value="'+esc(compareQuery)+'" placeholder="'+tr("Track or artist")+'" aria-label="'+tr("Track or artist")+'"><button>'+tr("Search")+'</button></form>'+simpleTrackTable(c.tracks)+
             '<div class="toolbar" style="margin-top:12px"><button id="compare-prev" '+(!compareOffset?"disabled":"")+'>'+tr("Previous")+'</button><small>'+tr("{n} results",{n:fmt(c.results)})+'</small><button id="compare-next" '+(compareOffset+100>=c.results?"disabled":"")+'>'+tr("Next")+'</button></div>';
         root.innerHTML=nav+panel("Compare playlists","Compares distinct current music track identities, not playback history.",controls+summary)+panel("Track list","",tabs+list)+
-            panel("Similar playlists","Ranked by track-set similarity to the first playlist.",table(["Collection","Shared tracks","Track-set similarity","Compare"],similar.slice(0,20).map(x=>[esc(displayName(x.name)),fmt(x.shared),percent(x.similarity),'<button class="text-button" data-similar="'+Number(x.id)+'">'+tr("Compare")+'</button>'])));
+            panel("Similar playlists","Ranked by track-set similarity to the first playlist.",table(["Collection","Shared tracks","Track-set similarity","Compare"],similar.slice(0,20).map(x=>[esc(playlistLabel(x)),fmt(x.shared),percent(x.similarity),'<button class="text-button" data-similar="'+Number(x.id)+'">'+tr("Compare")+'</button>'])));
         bindLibraryNav();
         $("#compare-a").onchange=e=>{compareA=e.target.value;if(compareB===compareA)compareB=String(rows.find(x=>String(x.id)!==compareA).id);compareOffset=0;refresh();};
         $("#compare-b").onchange=e=>{compareB=e.target.value;if(compareA===compareB)compareA=String(rows.find(x=>String(x.id)!==compareB).id);compareOffset=0;refresh();};
@@ -373,10 +375,11 @@ async function playlists(ticket){
     if(libraryTab!=="collections"){await libraryView(ticket,rows);return;}
     root.innerHTML=libraryNav()+panel("Imported library","Playlist snapshots, independent of listening filters.",
         '<div class="toolbar"><input id="playlistsearch" value="'+esc(playlistQuery)+'" placeholder="'+tr("Search playlists")+'" aria-label="'+tr("Search playlists")+'"><select id="collectionfilter" aria-label="'+tr("Collection")+'"><option value="all">'+tr("All collections")+'</option><option value="matching">'+tr("Matching playlists")+'</option><option value="liked">'+tr("Liked tracks")+'</option></select><small id="collectioncount"></small></div><div class="playlistgrid" id="playlistgrid"></div>');
+    const labelsByName=new Map(rows.map(p=>[p.name,playlistLabel(p)]));
     function draw(){
-        const filtered=rows.filter(x=>(x.name+" "+displayName(x.name)).toLocaleLowerCase(locale()).includes(playlistQuery.toLocaleLowerCase(locale()))&&(collectionFilter==="all"||(collectionFilter==="matching"&&x.same_content.length)||(collectionFilter==="liked"&&x.kind==="liked")));
+        const filtered=rows.filter(x=>(x.name+" "+playlistLabel(x)).toLocaleLowerCase(locale()).includes(playlistQuery.toLocaleLowerCase(locale()))&&(collectionFilter==="all"||(collectionFilter==="matching"&&x.same_content.length)||(collectionFilter==="liked"&&x.kind==="liked")));
         $("#collectioncount").textContent=t("{n} collections",{n:fmt(filtered.length)});
-        $("#playlistgrid").innerHTML=filtered.map(x=>'<button data-pid="'+Number(x.id)+'"><strong title="'+esc(x.name)+'">'+esc(displayName(x.name))+'</strong><small>'+tr("{n} entries",{n:fmt(x.tracks)})+' · '+esc(hours(x.duration))+'</small>'+(x.kind==="liked"?'<small>'+tr("Liked tracks")+'</small>':"")+(x.same_content.length?'<small class="duplicate">'+tr("Identical track set")+': '+esc(x.same_content.map(displayName).join(", "))+'</small>':"")+'</button>').join("")||empty();
+        $("#playlistgrid").innerHTML=filtered.map(x=>'<button data-pid="'+Number(x.id)+'"><strong title="'+esc(x.name)+'">'+esc(playlistLabel(x))+'</strong><small>'+tr("{n} entries",{n:fmt(x.tracks)})+' · '+esc(hours(x.duration))+'</small>'+(x.kind==="liked"?'<small>'+tr("Liked tracks")+'</small>':"")+(x.same_content.length?'<small class="duplicate">'+tr("Identical track set")+': '+esc((x.same_content_labels||x.same_content.map(n=>labelsByName.get(n)||displayName(n))).join(", "))+'</small>':"")+'</button>').join("")||empty();
         document.querySelectorAll("[data-pid]").forEach(b=>b.onclick=()=>{activePlaylist=Number(b.dataset.pid);offset=0;query="";refresh();});
     }
     bindLibraryNav();
@@ -387,14 +390,21 @@ async function playlists(ticket){
 async function detail(ticket){
     const d=await api("playlists/"+activePlaylist+"?q="+encodeURIComponent(query)+"&offset="+offset+"&limit=100");if(ticket!==run)return;
     let cumulative=0;
+    const rename=localMode?'<form id="playlist-label" class="toolbar"><label>'+tr("Playlist display name")+' <input name="label" maxlength="250" value="'+esc(playlistLabel(d.playlist))+'"></label><button>'+tr("Save name")+'</button><button type="button" id="reset-label">'+tr("Reset name")+'</button></form><p>'+tr("Original import name")+': '+esc(d.playlist.name)+'</p>':"";
     root.innerHTML='<button class="text-button" id="back">← '+tr("All playlists")+'</button>'+
-        panel(displayName(d.playlist.name),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button>',"",true)+
+        panel(playlistLabel(d.playlist),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button>'+rename,"",true)+
         panel("Playlist growth","Reconstructed from surviving tracks with known addition dates; removed tracks are not represented.",line(d.growth.map(x=>({name:x.month,value:cumulative+=x.count})),"tracks"))+
         panel("Track list","",'<form id="searchtracks" class="toolbar"><input name="q" value="'+esc(query)+'" placeholder="'+tr("Track or artist")+'" aria-label="'+tr("Track or artist")+'"><button>'+tr("Search")+'</button></form>'+
-        table(["#","Track","Added (UTC)","Track duration"],d.tracks.map(x=>[fmt(x.position+1),'<span class="track-name">'+esc(x.title)+'</span><small>'+esc(x.artist)+'</small>',esc(x.added?.slice(0,10)||"—"),Math.floor(x.duration/60000)+":"+String(Math.floor(x.duration/1000)%60).padStart(2,"0")]))+
+        table(["#","Track","Added (UTC)","Track duration"],d.tracks.map(x=>[fmt(x.position+1),((!x.uri||x.uri.startsWith("spotify:track:")||x.uri.startsWith("spotify:local:"))?'<button class="rank-entity" data-library-track="'+esc(JSON.stringify(["tracks",x.uri||JSON.stringify([x.artist||"Unknown artist",x.title])]))+'" data-track-title="'+esc(x.title)+'">'+esc(x.title)+'</button>':'<span class="track-name">'+esc(x.title)+'</span>')+'<small>'+esc(x.artist)+'</small>',esc(x.added?.slice(0,10)||"—"),Math.floor(x.duration/60000)+":"+String(Math.floor(x.duration/1000)%60).padStart(2,"0")]))+
         '<div class="toolbar" style="margin-top:16px;margin-bottom:0"><button id="prev" '+(offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(Math.min(offset+1,d.total))+'–'+fmt(Math.min(offset+100,d.total))+' / '+fmt(d.total)+'</small><button id="next" '+(offset+100>=d.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
     $("#back").onclick=()=>{activePlaylist=null;refresh();};$("#compare-this").onclick=()=>{compareA=String(activePlaylist);activePlaylist=null;libraryTab="compare";compareOffset=0;refresh();};$("#prev").onclick=()=>{offset=Math.max(0,offset-100);refresh();};$("#next").onclick=()=>{offset+=100;refresh();};
     $("#searchtracks").onsubmit=e=>{e.preventDefault();query=new FormData(e.target).get("q");offset=0;refresh();};
+    if(localMode){
+        const saveLabel=async label=>{try{await api("playlists/"+activePlaylist+"/label",{method:"POST",body:JSON.stringify({label})});await refresh();}catch(err){$("#status").textContent=translateError(err);}};
+        $("#playlist-label").onsubmit=e=>{e.preventDefault();saveLabel(new FormData(e.target).get("label"));};
+        $("#reset-label").onclick=()=>saveLabel(null);
+    }
+    root.querySelectorAll("[data-library-track]").forEach(b=>b.onclick=()=>{searchSettings={q:b.dataset.trackTitle,type:"tracks",offset:0,entity:b.dataset.libraryTrack};searchArt=false;location.hash="search";});
 }
 // Search and exports never modify the archive.
 let searchSettings={q:"",type:"all",offset:0,entity:""},searchArt=false,recapSettings=null;

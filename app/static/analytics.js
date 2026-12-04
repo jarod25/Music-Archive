@@ -1,3 +1,4 @@
+import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
 // Shared, deterministic analytics for both editions. No network access in this module.
 const DAY=86400000, GAP=30*60000;
@@ -43,7 +44,7 @@ export function libraryAnalysis(playlists,params={}){
         if(isrc){isrcCount++;if(t.uri?.startsWith("spotify:track:")){if(!codes.has(isrc))codes.set(isrc,[]);codes.get(isrc).push(publicTrack(t));}}
     }
     const versions=[...codes].filter(([,v])=>v.length>1).map(([isrc,tracks])=>({isrc,tracks})).sort((a,b)=>b.tracks.length-a.tracks.length||a.isrc.localeCompare(b.isrc));
-    return {scope:selected?{id:selected.id,name:selected.name}:null,collections:scope.length,entries,unique:tracks.size,repeated_entries:entries-tracks.size,duration,duration_known:durationKnown,artist_credits:credits.size,albums:albums.size,
+    return {scope:selected?{id:selected.id,name:selected.name,display_name:selected.display_name||null}:null,collections:scope.length,entries,unique:tracks.size,repeated_entries:entries-tracks.size,duration,duration_known:durationKnown,artist_credits:credits.size,albums:albums.size,
         credits:countRows(credits).slice(0,30),top_albums:[...albums.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)).slice(0,30),
         decades:countRows(decades).sort((a,b)=>a.name.localeCompare(b.name)),unknown_release:unknownRelease,
         additions:[...adds].map(([name,count])=>({name,count})).sort((a,b)=>a.name.localeCompare(b.name)),unknown_added:unknownAdded,isrc_count:isrcCount,
@@ -58,13 +59,13 @@ export function comparePlaylists(playlists,params={}){
     const q=(params.q||"").toLowerCase(),matches=[];
     for(const [k,t] of source)if((mode==="shared"?other.has(k):!other.has(k))&&((t.title||"")+" "+(t.artist||"")).toLowerCase().includes(q))matches.push(publicTrack(t));
     const offset=Math.max(0,Number(params.offset)||0);
-    return {...s,left:a.name,right:b.name,results:matches.length,tracks:matches.slice(offset,offset+100)};
+    return {...s,left:playlistLabel(a),right:playlistLabel(b),results:matches.length,tracks:matches.slice(offset,offset+100)};
 }
 export function similarPlaylists(playlists,params={}){
     const a=pick(playlists,params.id);
     if(!a)return [];
     const A=playlistSet(a);
-    return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,...summary(A,playlistSet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
+    return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,...summary(A,playlistSet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
 }
 function localClock(tz){
     if(tz==="UTC")return ts=>ts.slice(0,10);
@@ -109,7 +110,7 @@ export function historyAnalysis(events,playlists=[],params={}){
         new_tracks:newTracks,new_artists:newArtists,discovery:[...discovery.values()].sort((a,b)=>a.month.localeCompare(b.month)),
         annual:[...annual.values()].map(x=>({year:x.year,ms:x.ms,plays:x.plays,tracks:x.tracks.size,artists:x.artists.size,active_days:x.days.size})).sort((a,b)=>Number(a.year)-Number(b.year)),
         replayed:[...repeat.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms).slice(0,100),
-        playlist:selected?{name:selected.name,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
+        playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
 export function entityAnalysis(events,params={}){
     const {type,entity,year="all",tz="UTC",until=""}=params,dayOf=localClock(tz);

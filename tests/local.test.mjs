@@ -203,11 +203,11 @@ test("recap totals, exact decade matching, partial coverage and safe CSV",()=>{
     assert.equal(csvText([["=SUM(1,2)",'a"b',-1]]),"\uFEFF\"'=SUM(1,2)\",\"a\"\"b\",\"-1\"\r\n");
     assert.throws(()=>recap(events,{...s,end_a:"2025-02-30"}));
 });
-test("500k-event recap and search scale regression",()=>{
-    const start=Date.UTC(2010,0,1),events=Array.from({length:500000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),uri:"spotify:track:"+i%3000,title:"Song "+i%3000,artist:"Artist "+i%500,album:"Album",ms:1000}));
+test("1M-event recap and search scale regression",()=>{
+    const start=Date.UTC(2010,0,1),events=Array.from({length:1000000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),uri:"spotify:track:"+i%3000,title:"Song "+i%3000,artist:"Artist "+i%500,album:"Album",ms:1000}));
     const begin=performance.now(),a=recap(events,{start_a:"2010-01-01",end_a:"2030-12-31"}),s=archiveSearch([],events,{q:"Song",type:"tracks"});
-    assert.equal(a.ms,500000000);assert.equal(a.distinct_tracks,3000);assert.equal(s.total,3000);assert.equal(s.rows.length,25);
-    console.log("500k-event recap and search:",Math.round(performance.now()-begin),"ms");
+    assert.equal(a.ms,1000000000);assert.equal(a.distinct_tracks,3000);assert.equal(s.total,3000);assert.equal(s.rows.length,25);
+    console.log("1M-event recap and search:",Math.round(performance.now()-begin),"ms");
 });
 
 import {readFileSync} from "node:fs";
@@ -218,4 +218,29 @@ test("literal UI translation keys are present and preferences preserve source la
     assert.deepEqual([...new Set(used.filter(k=>!keys.has(k)))],[]);
     const {setLanguage,t}=await import("../app/static/i18n.js");
     setLanguage("fr");assert.equal(t("Download PNG"),"Télécharger le PNG");setLanguage("en");assert.equal(t("Download PNG"),"Download PNG");
+});
+
+import {playlistLabel,validatePlaylistLabel} from "../app/static/playlist-name.js";
+test("custom playlist labels preserve source identity, survive import and optional backup",async()=>{
+    clearMemory();
+    const csv=new Blob(["Track URI,Track Name\nspotify:track:one,Demo\n"]);
+    const load=()=>memoryApi("import?filename=my__playlist.csv",{method:"POST",body:csv});
+    await load();
+    const id=(await memoryApi("playlists"))[0].id;
+    const label="my _ literal 🎵";
+    await memoryApi("playlists/"+id+"/label",{method:"POST",body:JSON.stringify({label})});
+    await load();
+    const p=(await memoryApi("playlists"))[0];
+    assert.equal(p.id,id);assert.equal(p.name,"my__playlist");assert.equal(playlistLabel(p),label);
+    const search=await memoryApi("analysis?kind=search&type=playlists&q=literal");
+    assert.equal(search.rows[0].name,label);
+    const backup=await memoryApi("backup");
+    clearMemory();
+    assert.equal((await memoryApi("playlists")).length,0);
+    await memoryApi("restore",{method:"POST",body:backup});
+    assert.equal(playlistLabel((await memoryApi("playlists"))[0]),label);
+    await memoryApi("playlists/"+id+"/label",{method:"POST",body:JSON.stringify({label:null})});
+    assert.equal(playlistLabel((await memoryApi("playlists"))[0]),"My playlist");
+    assert.throws(()=>validatePlaylistLabel("bad\nname"));
+    clearMemory();
 });

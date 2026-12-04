@@ -1,3 +1,4 @@
+import {validatePlaylistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 // Portable, normalized browser backup. Restore validates before replacing any store.
 import {timestamp} from "./local-core.js";
@@ -23,7 +24,8 @@ export async function validateBackup(body){
     const playlists=s.playlists.map(p=>{
         if(!object(p)||!integer(p.id)||p.id<1||ids.has(p.id)||!string(p.name)||!p.name||p.name.length>250||names.has(p.name)||!Array.isArray(p.tracks))fail();
         ids.add(p.id);names.add(p.name);
-        return {id:p.id,name:p.name,tracks:p.tracks.map((r,i)=>{
+        const label=validatePlaylistLabel(p.display_name??null);
+        return {id:p.id,name:p.name,...(label?{display_name:label}:{}),tracks:p.tracks.map((r,i)=>{
             if(!object(r)||!string(r.title)||!r.title||!integer(r.duration)||!["uri","artist","album","release_date","isrc","album_uri","artist_uris"].every(k=>maybe(r[k]))||(r.added!=null&&!validDate(r.added)))fail();
             return {...pick(r,["uri","title","artist","album","duration","added","release_date","isrc","album_uri","artist_uris"]),position:i,artwork:safeArtwork(r.artwork)};
         })};

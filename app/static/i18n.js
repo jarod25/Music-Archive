@@ -1,5 +1,11 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Playlist display name":"Nom affiché de la playlist",
+    "Save name":"Enregistrer le nom",
+    "Reset name":"Réinitialiser le nom",
+    "Original import name":"Nom d’importation d’origine",
+    "Invalid playlist name.":"Nom de playlist invalide.",
+    "Use arrow keys to navigate days, Home or End to jump to the beginning or end of the year.":"Utilisez les flèches pour naviguer entre les jours, Début ou Fin pour aller au début ou à la fin de l’année.",
     "Recap data":"Données du récapitulatif",
     "The same statistics as the image, available as text.":"Les mêmes statistiques que sur l’image, disponibles sous forme de texte.",
     "Search archive":"Rechercher dans l’archive",

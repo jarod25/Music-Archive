@@ -1,3 +1,4 @@
+import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
 import {parsePlaylist,parseAlbums,parseHistory,fingerprint,stats,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis} from "./analytics.js";
@@ -18,7 +19,7 @@ async function importFile(filename,body){
             if(name.toLowerCase()==="saved_albums"){albums=parseAlbums(input);result.saved_albums+=albums.length;}
             else {
                 const p=parsePlaylist(name,input),old=playlists.get(p.name);
-                p.id=old?.id??nextId++;playlists.set(p.name,p);
+                p.id=old?.id??nextId++;if(old?.display_name)p.display_name=old.display_name;playlists.set(p.name,p);
                 result.entries+=p.tracks.length;if(name.toLowerCase()!=="liked")result.playlists++;
             }
         }else if(/\.json$/i.test(path)){
@@ -51,6 +52,13 @@ export async function memoryApi(path,options={}){
     }
     if(route==="wrapped")return [...wrapped.values()];
     if(route==="playlists")return cached(path,()=>playlistSummary([...playlists.values()]));
+    if(/^playlists\/\d+\/label$/.test(route)&&options.method==="POST"){
+        const id=Number(route.split("/")[1]),p=[...playlists.values()].find(x=>x.id===id);
+        if(!p)throw Error("Playlist not found");
+        const label=validatePlaylistLabel(JSON.parse(options.body).label);
+        if(label)p.display_name=label;else delete p.display_name;
+        cache.clear();return {ok:true};
+    }
     if(route.startsWith("playlists/")){
         const id=Number(route.split("/")[1]),playlist=[...playlists.values()].find(x=>x.id===id);
         if(!playlist)throw Error("Playlist not found");

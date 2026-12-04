@@ -146,3 +146,21 @@ def test_search_recap_decades_public(client, monkeypatch):
     assert client.get("/api/analysis",params=dict(kind="recap",**params)).json()["ms"] == 120000
     assert client.get("/api/analysis",params=dict(kind="decades",**params)).json()["matched_ms"] == 120000
     assert client.get("/api/analytics-source?history=true").status_code == 404
+
+def test_owner_playlist_labels_preserve_source_and_public_read_only(client, monkeypatch):
+    csv = "Track URI,Track Name\nspotify:track:one,Demo\n"
+    assert upload(client,"my__playlist.csv",csv).status_code == 200
+    main.set_playlist_labels({"my__playlist":"My _ custom 🎵"})
+    assert upload(client,"my__playlist.csv",csv).status_code == 200
+    row=client.get("/api/playlists").json()[0]
+    assert row["name"] == "my__playlist" and row["display_name"] == "My _ custom 🎵"
+    with pytest.raises(ValueError):
+        main.set_playlist_labels({"my__playlist":"Changed","not-found":"Unknown"})
+    assert client.get("/api/playlists").json()[0]["display_name"] == "My _ custom 🎵"
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/playlists/"+str(row["id"])).json()["playlist"]["display_name"] == "My _ custom 🎵"
+    assert client.get("/api/analysis",params=dict(kind="search",type="playlists",q="custom")).json()["rows"][0]["name"] == "My _ custom 🎵"
+    assert client.post("/api/playlists/"+str(row["id"])+"/label",json={"label":"Changed"}).status_code == 405
