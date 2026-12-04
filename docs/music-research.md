@@ -51,3 +51,7 @@ Processing is linear in observations plus sorting distinct month/artist aggregat
 ## Research refinements (0.7.23)
 
 Era representative tracks are the top five observed identities by positive playback duration inside each detected segment (not necessarily the most representative semantic genres). Aggregation uses monthly identity maps only for era results. Gradual drift requires three consecutive qualified months, both adjacent total-variation distances in [0.30,0.60), and first-to-last distance >=0.60. A signal is not a causal claim; gaps never bridge. Snapshot retention counts distinct identities once per version: present in every recorded snapshot, absent in the latest, or observed again after absence in an intermediate snapshot. The counts cannot establish uninterrupted retention, and snapshots with unknown dates are still ordered by version. No pairwise track matching or persistence changes.
+
+## Streamed production research (0.7.24)
+
+The NDJSON child feeds records into the same reducers as DEV for quality, collection listening, time machine, profiles and, for explicitly ordered SQLite input, archaeology and listening transitions. No full event array is retained by these reducers. State is proportional to the distinct identities/periods required by each calculation, rather than a universal fixed memory cap. The legacy input path remains available and chronological order is verified in streaming mode. Production benchmarks exercise the actual HTTP endpoints.

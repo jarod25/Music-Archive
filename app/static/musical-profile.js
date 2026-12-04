@@ -2,7 +2,7 @@
 // No inferred genres/languages; no claim that adjacent observations equal actual queue order.
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
-import {releaseDecade,chronological} from "./research.js";
+import {releaseDecade,chronological,consumeResearch} from "./research.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -32,11 +32,12 @@ function paginate(rows,params){
     const offset=Math.max(0,Math.floor(Number(params.offset)||0));
     return {rows:rows.slice(offset,offset+50),total:rows.length,offset,page_size:50};
 }
-export function musicalProfile(events,params={}){
+export function musicalProfile(events,params={}){return consumeResearch(profileReducer(params),events);}
+export function* profileReducer(params={}){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC");
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
     const months=new Map(),tracksByMonth=new Map(),representative=mode==="eras"&&params.type!=="transitions"&&params.type!=="drift";
-    for(const e of events)if(music(e)){
+    for(let e=yield;e!==null;e=yield)if(music(e)){
         const day=dayOf(e.ts),month=day.slice(0,7);
         let b=months.get(month);if(!b){b=bucket(month);months.set(month,b);}
         if(e.ms<=0)continue;
@@ -111,7 +112,8 @@ export function musicalProfile(events,params={}){
     const rows=params.type==="persistent"?persistent:params.type==="movement"?movement:profiles;
     return {mode,observed_years:years.size,qualified_years:eligible,persistent_count:eligible>=2?persistent.filter(r=>r.years===eligible).length:null,movement_from:adjacent?prior.label:null,movement_to:adjacent?last.label:null,rules,...paginate(rows,params)};
 }
-export function musicalChaos(playlists,events,params={}){
+export function musicalChaos(playlists,events,params={}){return consumeResearch(chaosReducer(playlists,params),params.mode==="listening"?chronological(events):[]);}
+export function* chaosReducer(playlists,params={}){
     const mode=params.mode||"playlist";
     if(!["playlist","listening"].includes(mode))throw Error("Invalid research selection.");
     const p=mode==="playlist"?playlists.find(x=>String(x.id)===String(params.id)):null;
@@ -154,13 +156,14 @@ export function musicalChaos(playlists,events,params={}){
             }
             prev=g;
         }
-        for(const e of chronological(events))if(e.ms>0&&music(e)){
+        for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
             observe(e);
             if(current&&current.event.ts===e.ts)current.count++;
             else{finish(current);current={event:e,count:1};}
         }
         finish(current);
     }
+    if(mode==="playlist")yield; // match the common reducer lifecycle, no event input required
     let sum=0,top=0;for(const w of artists.values()){const share=w/knownWeight;sum+=share*share;top=Math.max(top,share);}
     return {mode,selected:p?{id:p.id,name:playlistLabel(p)}:null,entries,weight,known_weight:knownWeight,distinct_artists:artists.size,effective_artists:sum?1/sum:null,top_artist_share:knownWeight?top:null,known_decade_entries:knownDecade,transitions,artist_pairs:artistPairs,artist_changes:artistChanges,artist_change_rate:artistPairs?artistChanges/artistPairs:null,track_changes:trackChanges,track_change_rate:transitions?trackChanges/transitions:null,decade_pairs:decadePairs,decade_changes:decadeChanges,decade_change_rate:decadePairs?decadeChanges/decadePairs:null,ambiguous,overlap,session_breaks:sessionBreaks,decade_jumps:jumps.map((count,i)=>({years:i*10,count})),decades:[...decades].sort((a,b)=>a[0]-b[0]).map(([decade,weight])=>({decade,weight})),genres_available:false,languages_available:false};
 }

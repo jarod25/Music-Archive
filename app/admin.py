@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from . import main
 
@@ -41,9 +42,13 @@ def run():
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
     # A clean SQLite file is mountable read-only, without WAL sidecars.
-    with sqlite3.connect(main.DB) as conn:
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("PRAGMA journal_mode=DELETE")
+    with closing(sqlite3.connect(main.DB)) as conn:
+        busy, _, _ = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if busy:
+            parser.error("Database checkpoint is busy; stop other archive processes before publishing.")
+        mode = conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+        if mode.lower() != "delete":
+            parser.error("Database journal mode is not DELETE; archive is not ready for read-only publication.")
     print("Archive ready:", main.DB)
 
 if __name__ == "__main__":

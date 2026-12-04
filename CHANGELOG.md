@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.24 — streamed research and smaller runtime
+
+- Share synchronous/streaming reducers for six history research analyses; check trusted chronological input.
+- Benchmark research HTTP endpoints on large SQLite fixtures and compare legacy JSON/NDJSON outputs.
+- Remove the Debian Node package dependency tree from the container, use the official Node 22 binary only.
+- Verify offline SQLite publication checkpoint and journal mode.
+
 ## 0.7.23 — research refinements and worker isolation
 
 - Representative era tracks and three-month gradual-drift signals.

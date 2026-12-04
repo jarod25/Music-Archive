@@ -28,7 +28,11 @@ function catalog(p){
     }
     return map;
 }
-export function quality(p,events,s={}){
+// Generator reducers share exactly the same calculation in synchronous DEV and streamed PROD.
+// null is an internal end-of-input sentinel, never an archive event.
+export function consumeResearch(reducer,events){reducer.next();for(const e of events)reducer.next(e);return reducer.next(null).value;}
+export function quality(p,events,s={}){return consumeResearch(qualityReducer(p,s),events);}
+export function* qualityReducer(p,s={}){
     const c={entries:0,spotify_uri:0,local_uri:0,fallback:0,artist:0,album:0,isrc:0,release:0,addition:0,duration:0};
     for(const a of p)for(const t of a.tracks)if(music(t)){
         c.entries++;c[t.uri?.startsWith("spotify:track:")?"spotify_uri":t.uri?.startsWith("spotify:local:")?"local_uri":"fallback"]++;
@@ -38,7 +42,7 @@ export function quality(p,events,s={}){
     }
     const h={events:0,positive:0,spotify_uri:0,local_uri:0,artist:0,album:0,shuffle:0,platform:0,first:null,last:null};
     const months=new Set(),dayOf=localClock(s.tz||"UTC");
-    for(const e of events)if(music(e)){
+    for(let e=yield;e!==null;e=yield)if(music(e)){
         h.events++;if(e.ms>0)h.positive++;if(e.uri?.startsWith("spotify:track:"))h.spotify_uri++;if(e.uri?.startsWith("spotify:local:"))h.local_uri++;
         if(e.artist)h.artist++;if(e.album)h.album++;if(e.shuffle!=null)h.shuffle++;if(e.platform)h.platform++;
         const d=dayOf(e.ts);months.add(d.slice(0,7));if(!h.first||d<h.first)h.first=d;if(!h.last||d>h.last)h.last=d;
@@ -47,9 +51,10 @@ export function quality(p,events,s={}){
     for(let i=1;i<observed.length;i++){const a=observed[i-1],b=observed[i],n=idx(b)-idx(a)-1;if(n>0){missing+=n;gaps.push({after:a,before:b,months:n});}}
     return {collection:c,history:h,observed_months:observed.length,unobserved_months:missing,gaps:gaps.slice(0,100),gap_count:gaps.length,genres_available:false,languages_available:false};
 }
-export function collectionListening(p,events,s={}){
+export function collectionListening(p,events,s={}){return consumeResearch(collectionReducer(p,s),events);}
+export function* collectionReducer(p,s={}){
     const items=catalog(scope(p,s)),heard=new Map();let history_events=0,history_ms=0;
-    for(const e of events)if(e.ms>0&&music(e)){
+    for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         history_events++;history_ms+=e.ms;const id=key(e);let r=heard.get(id);
         if(!r){r={...row(e),first:e.ts,last:e.ts,ms:0,plays:0};heard.set(id,r);}
         if(e.ts<r.first)r.first=e.ts;if(e.ts>r.last)r.last=e.ts;r.ms+=e.ms;r.plays++;
@@ -108,11 +113,12 @@ export function chronological(events){
     if(Array.isArray(events)){let ready=true;for(let i=1;i<events.length;i++)if(events[i].ts<events[i-1].ts){ready=false;break;}if(ready)return events;}
     const rows=[...events];let ready=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){ready=false;break;}if(!ready)rows.sort((a,b)=>cmp(a.ts,b.ts));return rows;
 }
-export function archaeology(events,s={}){
+export function archaeology(events,s={}){return consumeResearch(archaeologyReducer(s),chronological(events));}
+export function* archaeologyReducer(s={}){
     const days=Number(s.limit||180),mode=s.mode||"rediscovered",q=norm(s.q),artistMode=s.type==="artists";
     if(![90,180,365,730].includes(days)||!["rediscovered","inactive"].includes(mode))throw Error("Invalid research selection.");
     const map=new Map();let first=null,last=null;
-    for(const e of chronological(events))if(e.ms>0&&music(e)){
+    for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         const at=Date.parse(e.ts);if(first===null)first=at;last=at;
         const id=artistMode?e.artist:key(e);if(!id)continue;
         let r=map.get(id);if(!r){r={id,title:artistMode?e.artist:e.title,artist:artistMode?null:e.artist||null,first:at,last:at,plays:0,ms:0,gap:0,gap_end:null,returns:0};map.set(id,r);}
@@ -127,11 +133,12 @@ export function archaeology(events,s={}){
     rows.sort((a,b)=>(mode==="rediscovered"?b.gap_days-a.gap_days:b.inactive_days-a.inactive_days)||cmp(a.title,b.title)||cmp(a.id,b.id));
     return {threshold_days:days,first:date(first),last:date(last),identities:map.size,rediscovered,inactive,...page(rows,s)};
 }
-export function timeMachine(events,s={}){
+export function timeMachine(events,s={}){return consumeResearch(timeMachineReducer(s),events);}
+export function* timeMachineReducer(s={}){
     const day=s.start_a||"",tz=s.tz||"UTC";
     if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day+"T00:00:00Z").toISOString().slice(0,10)!==day)throw Error("Choose a valid calendar date.");
     const suffix=day.slice(5),dayOf=localClock(tz),years=new Map();let first=null,last=null;
-    for(const e of events)if(music(e)){
+    for(let e=yield;e!==null;e=yield)if(music(e)){
         const d=dayOf(e.ts);if(!first||d<first)first=d;if(!last||d>last)last=d;
         if(d.slice(5)!==suffix)continue;
         let y=years.get(d);if(!y){y={day:d,events:0,positive:0,ms:0,artists:new Map(),tracks:new Map()};years.set(d,y);}

@@ -13,9 +13,9 @@ if not 256 <= NODE_HEAP_MIB <= 8192:
     raise RuntimeError("MUSIC_ARCHIVE_NODE_HEAP_MIB must be between 256 and 8192")
 
 
-def run_analysis(script, params, playlists, events=(), snapshots=None):
+def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False):
     command = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), "--ndjson"]
-    header = dict(params=params, playlists=playlists)
+    header = dict(params=params, playlists=playlists, ordered=ordered)
     if snapshots is not None:
         header["snapshots"] = snapshots
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

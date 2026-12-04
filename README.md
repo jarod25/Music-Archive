@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.23 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.24 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -274,3 +274,7 @@ The Research page adds three evidence-based views: monthly artist-share segmenta
 ## Research refinements (0.7.23)
 
 Detected eras include representative tracks ranked by observed duration; fixed three-month gradual-drift signals require two moderate monthly shifts and a net redistribution of at least 60%. Directional playlist overlap and monthly changes have accessible meter views. Playlist history includes distinct-identity retention, disappearance and return across recorded snapshots, not proof of uninterrupted retention. Worker lifecycle guards prevent late events from an abandoned worker affecting a new session. See the research methodology.
+
+## Streamed research and runtime reduction (0.7.24)
+
+Quality, collection listening, time machine and artist profiles now aggregate NDJSON records as they arrive in the production Node child. Archaeology and musical chaos also stream when the trusted SQLite source guarantees chronological order; the CLI checks monotonic timestamps. DEV and legacy JSON use the same reducers, with chronological sorting only when needed. This removes the full array of parsed history records for these analyses; aggregate maps still scale with unique identities and observed month/artist pairs. CI benchmarks these endpoints on real synthetic SQLite ingestion. The container uses only the official Node 22 binary from the Debian Bookworm slim Node image, rather than Debian's nodejs package and its dependency tree. Image tags remain mutable; Grype inventory must be reviewed for residual findings. Offline administration verifies checkpoint and journal mode before reporting readiness.
