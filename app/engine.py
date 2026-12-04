@@ -1,5 +1,6 @@
 """Bounded subprocess bridge: stream normalized NDJSON, not a full temporary file."""
 import json
+from itertools import islice
 import os
 import subprocess
 from threading import Event, Timer
@@ -13,9 +14,11 @@ if not 256 <= NODE_HEAP_MIB <= 8192:
     raise RuntimeError("MUSIC_ARCHIVE_NODE_HEAP_MIB must be between 256 and 8192")
 
 
-def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False):
+def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False, packed=False):
     command = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), "--ndjson"]
     header = dict(params=params, playlists=playlists, ordered=ordered)
+    if packed:
+        header["event_encoding"] = "rows-v1"
     if snapshots is not None:
         header["snapshots"] = snapshots
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -44,8 +47,14 @@ def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordere
     try:
         try:
             send(header)
-            for event in events:
-                send(event)
+            if packed:
+                # Fixed-width tuples, bounded batches: avoid repeating keys and per-row JSON writes.
+                iterator = iter(events)
+                while batch := list(islice(iterator, 256)):
+                    send(batch)
+            else:
+                for event in events:
+                    send(event)
             process.stdin.flush()
         except BrokenPipeError:
             # The child may have rejected input or reached its heap limit.

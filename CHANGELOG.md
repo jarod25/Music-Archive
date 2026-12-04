@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.29 — packed analysis transport
+
+- Batch fixed-width normalized SQLite event rows over the internal subprocess bridge.
+- Preserve legacy object NDJSON, chronological validation, bounded response and public API semantics.
+- Add encoding parity and batch-boundary regression tests.
+
 ## 0.7.28 — high-cardinality validation and chronological reuse
 
 - Reuse one DEV chronological or journal reference index with stable tie semantics and import/reset invalidation.

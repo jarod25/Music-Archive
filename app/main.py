@@ -34,7 +34,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.28", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.29", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -583,10 +583,8 @@ def _calculate_analysis(params):
                     pass  # The shared analytics engine validates the request.
             def normalized_events():
                 for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{column} FROM plays{clause} ORDER BY ts", args):
-                    e = dict(r)
-                    e["ts"] = public_timestamp(e["ts"])
-                    yield e
-            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True)
+                    yield (public_timestamp(r[0]), *r[1:])
+            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=True)
 
 
 
