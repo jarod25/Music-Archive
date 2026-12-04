@@ -236,7 +236,7 @@ def main():
             expect(page.locator("#wrapped-detail-form")).to_be_visible()
             page.locator("#wrapped-year-form [name=year]").fill("2024")
             page.locator("#wrapped-year-form button").click()
-            expect(page.locator("#wrapped-year-form [name=year]")).to_have_value("2024")
+            expect(page.locator("#wrapped-detail-form")).to_have_attribute("data-year","2024")
             page.locator("#wrapped-detail-form [name=artists]").fill("Official Artist")
             page.locator("#wrapped-detail-form [name=tracks]").fill("Official Song\tOfficial Artist")
             page.locator("#wrapped-detail-form button").click()

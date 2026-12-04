@@ -72,6 +72,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);
     if(route==="wrapped"&&options.method==="POST"){
+        if(demoActive)throw Error("Clear the demo session before importing personal data.");
         const values=JSON.parse(options.body);
         for(const [y,v] of Object.entries(values))if(!/^\d{4}$/.test(y)||Number(y)<1||!Number.isInteger(v)||v<0||v>600000)throw Error("Invalid year or minutes");
         for(const [year,minutes] of Object.entries(values))wrapped.set(Number(year),{year:Number(year),minutes});

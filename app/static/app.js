@@ -571,10 +571,11 @@ async function wrappedView(ticket){
     const show=categories.filter(([k])=>w[k]?.length).map(([k,label])=>panel(label,"",table(["Rank","Name","Artist"],w[k].map((r,i)=>[fmt(i+1),esc(r.name),esc(r.artist)])))).join("");
     const controls='<form id="wrapped-year-form" class="toolbar"><label>'+tr("Year")+' <input type="number" min="1" max="9999" name="year" required value="'+y+'"></label><button>'+tr("Apply")+'</button></form><div class="toolbar">'+years.map(v=>'<button data-wrapped-year="'+v+'" '+(v===y?'aria-current="true"':"")+'>'+v+'</button>').join("")+'</div>';
     const edit=production?"":panel("Edit official rankings","Enter only ranks actually shown by Spotify, in order. One entry per line; optionally separate track or album and artist with a tab. Blank lists mean no saved ranks.",
-        '<form id="wrapped-detail-form">'+categories.map(([k,label])=>'<label class="wrapped-field">'+tr(label)+'<textarea name="'+k+'" rows="5" maxlength="7000">'+esc((w[k]||[]).map(r=>r.name+(r.artist?"\t"+r.artist:"")).join("\n"))+'</textarea></label>').join("")+'<button class="primary">'+tr("Save official rankings")+'</button></form><p>'+tr("Official minutes can be edited in Import data.")+'</p>');
+        '<form id="wrapped-detail-form" data-year="'+y+'">'+categories.map(([k,label])=>'<label class="wrapped-field">'+tr(label)+'<textarea name="'+k+'" rows="5" maxlength="7000">'+esc((w[k]||[]).map(r=>r.name+(r.artist?"\t"+r.artist:"")).join("\n"))+'</textarea></label>').join("")+'<button class="primary">'+tr("Save official rankings")+'</button></form><p>'+tr("Official minutes can be edited in Import data.")+'</p>');
     root.innerHTML=panel("Official Wrapped archive","Manually transcribed official figures; never merged into calculated listening statistics.",controls+stat("Year",y)+stat("Minutes listened",minutes==null?"—":fmt(minutes)))+(show||empty("No saved official rankings for this year."))+edit;
-    $("#wrapped-year-form").onsubmit=e=>{e.preventDefault();selectedWrappedYear=new FormData(e.target).get("year");refresh();};
-    root.querySelectorAll("[data-wrapped-year]").forEach(b=>b.onclick=()=>{selectedWrappedYear=b.dataset.wrappedYear;refresh();});
+    const changeYear=value=>{selectedWrappedYear=value;root.innerHTML=empty("Loading…");refresh();};
+    $("#wrapped-year-form").onsubmit=e=>{e.preventDefault();changeYear(new FormData(e.target).get("year"));};
+    root.querySelectorAll("[data-wrapped-year]").forEach(b=>b.onclick=()=>changeYear(b.dataset.wrappedYear));
     if(!production)$("#wrapped-detail-form").onsubmit=async e=>{
         e.preventDefault();const f=new FormData(e.target),value={year:y};
         for(const [k] of categories)value[k]=String(f.get(k)).split(/\r?\n/).filter(v=>v.trim()).map(v=>{const [name,...artist]=v.split("\t");return {name,artist:k==="artists"?null:artist.join(" ").trim()||null};});
