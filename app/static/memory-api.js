@@ -1,3 +1,4 @@
+import {validateWrappedDetails} from "./wrapped.js";
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
@@ -7,10 +8,10 @@ import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false;
-const versions=new Map();
+const versions=new Map(),wrappedDetails=new Map();
 const cache=new Map();
-const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums,snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){playlists.clear();versions.clear();events.clear();wrapped.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+const snapshot=()=>({playlists:[...playlists.values()],events:[...events.values()],wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
+export function clearMemory(){playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -56,7 +57,7 @@ function cached(path,fn){
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="demo"&&options.method==="POST"){
-        if(playlists.size||events.size||wrapped.size||albums.length)throw Error("Clear the current session before loading demo data.");
+        if(playlists.size||events.size||wrapped.size||wrappedDetails.size||albums.length)throw Error("Clear the current session before loading demo data.");
         const names=["Northern Signals","Juniper Echo","Static Hours","Glass Horizon","Copper Pines","Midnight Atlas"],records=[];
         for(let y=2022;y<=2024;y++)for(let m=0;m<12;m++)for(let i=0;i<60;i++){
             const artist=(i+y+m*2)%names.length,track=(i*7+m+y)%48;
@@ -77,6 +78,11 @@ export async function memoryApi(path,options={},report=()=>{}){
         cache.clear();return {ok:true};
     }
     if(route==="wrapped")return [...wrapped.values()];
+    if(route==="wrapped-details"&&options.method==="POST"){
+        if(demoActive)throw Error("Clear the demo session before importing personal data.");
+        const v=validateWrappedDetails(JSON.parse(options.body));wrappedDetails.set(v.year,v);cache.clear();return {ok:true};
+    }
+    if(route==="wrapped-details")return [...wrappedDetails.values()].sort((a,b)=>a.year-b.year);
     if(route==="playlists")return cached(path,()=>playlistSummary([...playlists.values()]));
     if(/^playlists\/\d+\/label$/.test(route)&&options.method==="POST"){
         const id=Number(route.split("/")[1]),p=[...playlists.values()].find(x=>x.id===id);
@@ -101,7 +107,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="restore"&&options.method==="POST"){
         const s=await validateBackup(options.body);
         clearMemory();for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
-        for(const e of s.events)events.set(e.id,e);for(const w of s.wrapped)wrapped.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
+        for(const e of s.events)events.set(e.id,e);for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
         return {ok:true};
     }
     throw Error("Unknown local API route");

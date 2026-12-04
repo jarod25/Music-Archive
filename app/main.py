@@ -30,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.12", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.13", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -39,7 +39,7 @@ async def reject_cross_site(request: Request, call_next):
         if request.method not in ("GET", "HEAD"):
             return JSONResponse({"detail": "Read-only archive."}, status_code=405)
         path = request.url.path
-        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
+        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/wrapped-details", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
             return JSONResponse({"detail": "Not found"}, status_code=404)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Cross-site writes are not allowed"}, status_code=403)
@@ -79,6 +79,7 @@ def connect():
         CREATE INDEX IF NOT EXISTS plays_ts ON plays(ts);
         CREATE INDEX IF NOT EXISTS plays_uri ON plays(uri);
         CREATE TABLE IF NOT EXISTS wrapped(year INTEGER PRIMARY KEY, minutes INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS wrapped_details(year INTEGER PRIMARY KEY, details_json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS playlist_snapshots(playlist_id INTEGER NOT NULL, version INTEGER NOT NULL, observed_at TEXT, tracks_json TEXT NOT NULL, PRIMARY KEY(playlist_id,version));
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         """)
@@ -342,6 +343,54 @@ def save_wrapped(values: dict[str, int]):
 def get_wrapped():
     with connect() as c:
         return [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
+
+def validate_wrapped_details(value):
+    def fail():
+        raise ValueError("Invalid official Wrapped details.")
+    if not isinstance(value, dict) or type(value.get("year")) is not int or not 1<=value["year"]<=9999:
+        fail()
+    result={"year":value["year"]}
+    def name(v):
+        if not isinstance(v,str) or not v.strip() or len(v)>300 or re.search(r"[\x00-\x1f\x7f]",v):
+            fail()
+        return v.strip()
+    for k in ("artists","tracks","albums"):
+        rows=value.get(k)
+        if rows is None:
+            rows=[]
+        if not isinstance(rows,list) or len(rows)>10:
+            fail()
+        result[k]=[]
+        for row in rows:
+            if not isinstance(row,dict):
+                fail()
+            artist=row.get("artist")
+            result[k].append(dict(name=name(row.get("name")),artist=None if k=="artists" or artist is None or artist=="" else name(artist)))
+    return result
+
+def store_wrapped_details(values):
+    if not isinstance(values,list):
+        raise ValueError("Invalid official Wrapped details.")
+    rows=[validate_wrapped_details(v) for v in values]
+    if len({v["year"] for v in rows})!=len(rows):
+        raise ValueError("Invalid official Wrapped details.")
+    with connect() as c:
+        c.executemany("INSERT OR REPLACE INTO wrapped_details VALUES (?,?)", [(v["year"],json.dumps(v,ensure_ascii=False)) for v in rows])
+
+@app.post("/api/wrapped-details")
+def save_wrapped_details(value: dict):
+    try:
+        store_wrapped_details([value])
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    return {"ok":True}
+
+@app.get("/api/wrapped-details")
+def get_wrapped_details():
+    with connect() as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wrapped_details'").fetchone():
+            return []
+        return [json.loads(r["details_json"]) for r in c.execute("SELECT details_json FROM wrapped_details ORDER BY year")]
 
 @app.get("/api/playlists/{pid}/snapshots")
 def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", q: str = "", offset: int = 0):

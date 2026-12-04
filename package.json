@@ -1,1 +1,1 @@
-{"name":"music-archive","version":"0.7.12","private":true,"type":"module","scripts":{"test":"node --test tests/local.test.mjs"}}
+{"name":"music-archive","version":"0.7.13","private":true,"type":"module","scripts":{"test":"node --test tests/local.test.mjs"}}

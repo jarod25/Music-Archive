@@ -324,3 +324,27 @@ def test_platform_privacy_and_legacy_reimport(client, monkeypatch):
         assert c.execute("SELECT count(*) FROM plays").fetchone()[0]==1
         assert c.execute("SELECT platform FROM plays").fetchone()[0]=="windows"
     assert b"unique-device-secret" not in main.DB.read_bytes()
+
+def test_wrapped_details_legacy_and_read_only(client, monkeypatch):
+    import sqlite3
+    with main.connect() as c:
+        c.execute("DROP TABLE wrapped_details")
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/wrapped-details").json()==[]
+    monkeypatch.setattr(main,"MODE","admin")
+    assert client.post("/api/wrapped",json={"2024":1234}).status_code==200
+    v=dict(year=2024,artists=[dict(name="Artist")],tracks=[dict(name="Track",artist="Artist")])
+    assert client.post("/api/wrapped-details",json=v).status_code==200
+    assert client.post("/api/wrapped-details",json=dict(year=2024,artists=[dict(name="")])).status_code==400
+    assert client.post("/api/wrapped",json={"2024":1235}).status_code==200
+    assert client.get("/api/stats").json()["total_ms"]==0
+    assert client.get("/api/wrapped").json()==[dict(year=2024,minutes=1235)]
+    expected=[main.validate_wrapped_details(v)]
+    assert client.get("/api/wrapped-details").json()==expected
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/wrapped-details").json()==expected
+    assert client.post("/api/wrapped-details",json=v).status_code==405

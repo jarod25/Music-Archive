@@ -11,6 +11,7 @@ def run():
     parser.add_argument("--db", type=Path, default=main.DB)
     parser.add_argument("--wrapped", action="append", default=[], metavar="YEAR=MINUTES")
     parser.add_argument("--playlist-labels", type=Path, help="JSON object mapping original filename stems to custom display names (null resets a label)")
+    parser.add_argument("--wrapped-details", type=Path, help="JSON array of manually transcribed official annual top lists")
     args = parser.parse_args()
     main.MODE = "admin"
     main.DB = args.db
@@ -32,6 +33,11 @@ def run():
     if args.playlist_labels:
         try:
             main.set_playlist_labels(json.loads(args.playlist_labels.read_text(encoding="utf-8")))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+    if args.wrapped_details:
+        try:
+            main.store_wrapped_details(json.loads(args.wrapped_details.read_text(encoding="utf-8")))
         except (ValueError, OSError) as exc:
             parser.error(str(exc))
     # A clean SQLite file is mountable read-only, without WAL sidecars.
