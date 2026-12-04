@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.1 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.2 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -79,6 +79,12 @@ Availability depends on Exportify and Spotify API changes. Exportify source: [wa
 The export may take time. Its last timestamp determines the actual coverage. See [Understanding my data](https://support.spotify.com/article/understanding-my-data/). The ordinary account-data export is not yet supported as a listening-history source.
 
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
+
+## Ranking movements and daily calendar
+
+Open Rankings → Ranking changes. Select two inclusive date ranges or calendar-year presets, time zone, artists/tracks/albums, listening duration or positive-duration event count, and Top 10/25/50/100. The table shows the union of both top lists, full ranks (including ranks outside the selected top), signed rank changes, top entries/exits and the metric in each period. Ranks are calculated across every heard entity, with deterministic name/identity tie-breaking. A missing rank means no positive-duration event in that period, not proof that the artist was never heard. If either period has no recorded listening, movement is unavailable. Coverage warnings flag ranges beyond observed archive boundaries; gaps inside the archive cannot be verified. Overlapping ranges are allowed and totals are not normalized by period length. Artist identity uses the primary credited artist name from the history.
+
+Listening → Activity includes a clickable daily calendar. Intensity is relative to the most active day in the displayed year and respects the listening filters. Blank days do not establish that the export is complete.
 
 ## Advanced analysis and backups
 

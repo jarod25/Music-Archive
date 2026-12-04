@@ -131,6 +131,55 @@ export function entityAnalysis(events,params={}){
     return {first,last,total_ms:total,plays,active_days:days.size,monthly:[...monthly].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms})),top_tracks:[...tracks.values()].sort((a,b)=>b.ms-a.ms).slice(0,30)};
 }
 
+// Compare complete rankings, not just the previously returned top 100.
+function validDay(s){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(s||""))return false;
+    const d=new Date(s+"T00:00:00Z");
+    return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
+}
+export function rankingComparison(events,params={}){
+    const {type="artists",metric="ms",tz="UTC",start_a,end_a,start_b,end_b}=params;
+    const limit=Number(params.limit||25);
+    if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit))throw Error("Invalid ranking comparison settings.");
+    if(![start_a,end_a,start_b,end_b].every(validDay)||start_a>end_a||start_b>end_b)throw Error("Choose valid start and end dates.");
+    const dayOf=localClock(tz);
+    const periods=[{start:start_a,end:end_a},{start:start_b,end:end_b}].map(p=>({...p,items:new Map(),ms:0,plays:0,days:new Set(),first:null,last:null}));
+    let coverageStart=null,coverageEnd=null;
+    for(const e of events){
+        const day=dayOf(e.ts);
+        if(!coverageStart||day<coverageStart)coverageStart=day;
+        if(!coverageEnd||day>coverageEnd)coverageEnd=day;
+        if(e.ms<=0)continue;
+        const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
+        const id=type==="artists"?artist:type==="tracks"?(e.uri||JSON.stringify([artist,e.title])):JSON.stringify([artist,album]);
+        const name=type==="artists"?artist:type==="tracks"?e.title:album;
+        for(const p of periods){
+            if(day<p.start||day>p.end)continue;
+            p.ms+=e.ms;p.plays++;p.days.add(day);
+            if(!p.first||day<p.first)p.first=day;if(!p.last||day>p.last)p.last=day;
+            const r=p.items.get(id)||{id,name,artist:type==="artists"?null:artist,ms:0,plays:0};
+            r.ms+=e.ms;r.plays++;p.items.set(id,r);
+        }
+    }
+    const compareText=(a,b)=>a<b?-1:a>b?1:0;
+    for(const p of periods){
+        p.ranked=[...p.items.values()].sort((a,b)=>b[metric]-a[metric]||compareText(a.name,b.name)||compareText(a.id,b.id));
+        p.ranked.forEach((r,i)=>r.rank=i+1);
+    }
+    const [a,b]=periods,ids=new Set([...a.ranked.slice(0,limit),...b.ranked.slice(0,limit)].map(r=>r.id));
+    const comparable=a.plays>0&&b.plays>0;
+    const rows=[...ids].map(id=>{
+        const old=a.items.get(id),now=b.items.get(id),inA=!!old&&old.rank<=limit,inB=!!now&&now.rank<=limit;
+        const delta=comparable&&old&&now?old.rank-now.rank:null;
+        return {id,name:(now||old).name,artist:(now||old).artist,a:old||null,b:now||null,delta,
+            status:!comparable?"unavailable":!inA&&inB?"entered":inA&&!inB?"exited":delta>0?"up":delta<0?"down":"same"};
+    }).sort((x,y)=>(x.b?.rank??Infinity)-(y.b?.rank??Infinity)||(x.a?.rank??Infinity)-(y.a?.rank??Infinity));
+    const summarize=p=>({start:p.start,end:p.end,ms:p.ms,plays:p.plays,distinct:p.items.size,active_days:p.days.size,first:p.first,last:p.last,
+        outside_archive:!coverageStart||p.start<coverageStart||p.end>coverageEnd});
+    return {type,metric,limit,comparable,coverage_start:coverageStart,coverage_end:coverageEnd,a:summarize(a),b:summarize(b),rows,
+        counts:Object.fromEntries(["entered","exited","up","down","same","unavailable"].map(s=>[s,rows.filter(r=>r.status===s).length]))};
+}
+
 export function analysis(playlists,events,params={}){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
@@ -138,6 +187,7 @@ export function analysis(playlists,events,params={}){
         case "similar":return similarPlaylists(playlists,params);
         case "history":return historyAnalysis(events,playlists,params);
         case "entity":return entityAnalysis(events,params);
+        case "ranking-comparison":return rankingComparison(events,params);
         default:throw Error("Unknown analysis");
     }
 }

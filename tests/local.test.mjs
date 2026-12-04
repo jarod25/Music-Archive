@@ -108,3 +108,22 @@ test("temporary demo data stays in memory and resets",async()=>{
     assert.equal((await memoryApi("stats")).library_tracks,0);
     assert.equal((await memoryApi("playlists")).length,0);
 });
+
+import {rankingComparison} from "../app/static/analytics.js";
+test("ranking movement uses complete ranks and distinguishes top entries from unheard artists",()=>{
+    const event=(name,year,ms)=>({ts:year+"-06-01T00:00:00.000Z",ms,artist:name,title:"Song",uri:"spotify:track:"+name,album:"Album"});
+    const rows=[...Array.from({length:100},(_,i)=>event("Artist "+i,2024,1000-i)),event("Artist 99",2025,2000),event("Artist 0",2025,1000),event("New artist",2025,500)];
+    const p={start_a:"2024-01-01",end_a:"2024-12-31",start_b:"2025-01-01",end_b:"2025-12-31",limit:10};
+    const r=rankingComparison(rows,p);
+    const entered=r.rows.find(x=>x.name==="Artist 99");
+    assert.equal(entered.a.rank,100);assert.equal(entered.b.rank,1);assert.equal(entered.delta,99);assert.equal(entered.status,"entered");
+    assert.equal(r.rows.find(x=>x.name==="New artist").a,null);
+    assert.equal(r.rows.find(x=>x.name==="Artist 1").status,"exited");
+    assert.equal(r.rows.find(x=>x.name==="Artist 0").delta,-1);
+    assert.equal(r.counts.entered,2);assert.equal(r.counts.exited,9);
+    const missing=rankingComparison(rows,{...p,start_b:"2030-01-01",end_b:"2030-12-31"});
+    assert.equal(missing.comparable,false);assert.equal(missing.rows[0].status,"unavailable");
+    assert.throws(()=>rankingComparison(rows,{...p,start_a:"2024-02-30"}));
+    const tz=rankingComparison([event("A",2024,1000),{...event("A",2025,1000),ts:"2024-12-31T23:00:00.000Z"}],{...p,tz:"Asia/Tokyo"});
+    assert.equal(tz.b.plays,1);
+});

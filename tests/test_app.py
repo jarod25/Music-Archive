@@ -103,3 +103,16 @@ def test_public_mode_is_read_only_and_has_no_raw_history(client, monkeypatch):
         with pytest.raises(sqlite3.OperationalError):
             c.execute("DELETE FROM plays")
     assert client.get("/api/stats").json()["total_ms"] == 120000
+
+def test_ranking_comparison_server(client, monkeypatch):
+    raw = json.dumps([event("2024-01-01T00:00:00Z",120000),event("2025-01-01T00:00:00Z",60000)])
+    assert upload(client,"history.json",raw).status_code == 200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/analysis",params=dict(kind="ranking-comparison",type="artists",start_a="2024-01-01",end_a="2024-12-31",start_b="2025-01-01",end_b="2025-12-31",limit=10))
+    assert r.status_code == 200
+    d=r.json()
+    assert d["comparable"] and d["rows"][0]["status"] == "same"
+    assert d["a"]["ms"] == 120000 and d["b"]["ms"] == 60000

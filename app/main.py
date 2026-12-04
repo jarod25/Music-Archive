@@ -28,7 +28,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.1", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.2", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -274,14 +274,14 @@ def analytics_source(history: bool = False):
     return _analytics_source(history)
 
 @app.get("/api/analysis")
-def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = ""):
-    if kind not in ("library", "compare", "similar", "history", "entity") or len(q)>500 or len(entity)>2000 or len(tz)>100:
+def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int = 25, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = ""):
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison") or len(q)>500 or len(entity)>2000 or len(tz)>100:
         raise HTTPException(400, "Invalid analysis request")
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
-        params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity)
-        payload = dict(_analytics_source(kind in ("history", "entity")), params=params)
+        params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b)
+        payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison")), params=params)
         result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
         if result.returncode:
             raise HTTPException(400, "Unable to calculate analysis.")
