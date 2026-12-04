@@ -1,4 +1,48 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Music Archive</title><link rel="stylesheet" href="assets/style.css"><script type="module" src="assets/app.js"></script></head>
-<body><aside><a class="brand" href="#overview"><span class="logo">▥</span><span>music<span class="accent">archive.</span><small>LISTENING ANALYTICS</small></span></a><p class="section">ANALYTICS</p><nav id="nav"><a href="#overview">Overview</a><a href="#artists">Artists</a><a href="#tracks">Tracks</a><a href="#albums">Albums</a><a href="#records">Records & habits</a><a href="#playlists">Playlists</a></nav><p class="section">WORKSPACE</p><nav><a href="#imports">Import data</a></nav><label class="theme-picker" for="theme">Accent <select id="theme" aria-label="Accent theme"><option value="mint">Mint</option><option value="copper">Copper</option></select></label><footer>Local workspace · v0.3.0<br><small>Single-user preview</small></footer></aside>
-<main><header><div><p class="section">YOUR MUSIC / YOUR HISTORY</p><h1 id="heading">Overview</h1></div><div class="controls"><select id="year" aria-label="Year"><option value="all">All years</option></select><label>Time zone <input id="tz" aria-label="IANA time zone" value="UTC" list="zones"><datalist id="zones"><option value="UTC"><option value="Europe/Paris"><option value="Asia/Tokyo"><option value="America/New_York"></datalist></label><label>Until <input id="until" type="date"></label><a class="button" href="#imports">Import data</a></div></header><div id="status" role="status" aria-live="polite"></div><section id="content"></section><p class="fineprint">Independent open-source project · No Spotify API required · Keep this preview private</p></main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Music Archive</title>
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="module" src="assets/app.js"></script>
+</head>
+<body>
+  <a href="#content" class="skip-link" data-i18n="Skip to content">Skip to content</a>
+  <aside class="sidebar">
+    <a class="brand" href="#overview" aria-label="Music Archive">
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="9" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 23V13 M15 27V9 M21 22V14 M26 25V11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span>music<span class="brand-accent">archive</span><small data-i18n="Listening analytics">Listening analytics</small></span>
+    </a>
+    <p class="section-label" data-i18n="Explore">Explore</p>
+    <nav id="nav" aria-label="Explore">
+      <a href="#overview" data-i18n="Overview">Overview</a>
+      <a href="#records" data-i18n="Listening">Listening</a>
+      <a href="#artists" data-i18n="Rankings">Rankings</a>
+      <a href="#playlists" data-i18n="Playlists">Playlists</a>
+    </nav>
+    <p class="section-label" data-i18n="Workspace">Workspace</p>
+    <nav><a href="#imports" data-i18n="Import data">Import data</a></nav>
+    <div class="preferences">
+      <p class="section-label" data-i18n="Preferences">Preferences</p>
+      <label class="preference"><span data-i18n="Language">Language</span><select id="language" aria-label="Language"><option value="en">English</option><option value="fr">Français</option></select></label>
+      <label class="preference"><span data-i18n="Accent">Accent</span><select id="theme" aria-label="Accent theme"><option value="mint">Mint</option><option value="copper">Copper</option></select></label>
+    </div>
+    <footer><span class="status-dot"></span><span id="workspace-mode">Single-user preview</span><small>Music Archive / v0.4.0</small></footer>
+  </aside>
+  <main>
+    <header class="page-header"><div><h1 id="heading">Overview</h1><p id="description"></p></div><a class="button primary" href="#imports" data-i18n="Import data">Import data</a></header>
+    <section id="filterbar" class="filterbar" aria-label="Listening filters">
+      <label><span data-i18n="Period">Period</span><select id="year" aria-label="Period"><option value="all">All years</option></select></label>
+      <label><span data-i18n="Time zone">Time zone</span><input id="tz" aria-label="IANA time zone" value="UTC" list="zones"><datalist id="zones"><option value="UTC"><option value="Europe/Paris"><option value="Asia/Tokyo"><option value="America/New_York"></datalist></label>
+      <label><span data-i18n="Until (inclusive)">Until (inclusive)</span><input id="until" type="date"></label>
+      <button id="clearfilters" class="text-button" data-i18n="Clear filters">Clear filters</button>
+      <p data-i18n="Filters apply to listening history only.">Filters apply to listening history only.</p>
+    </section>
+    <div id="status" role="status" aria-live="polite"></div>
+    <section id="content" tabindex="-1" aria-live="off"></section>
+    <footer class="fineprint"><span data-i18n="Independent open-source project">Independent open-source project</span> · <span data-i18n="No Spotify API required">No Spotify API required</span> · <span id="privacy-footer">Keep this preview private</span></footer>
+  </main>
+</body>
+</html>

@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — v0.4 foundations
+## 0.4.0 — interface and localization
+
+- Redesigned navigation and overview: separate listening time, library and Wrapped figures.
+- Ranked artists, tracks and albums grouped under tabs; listening activity, records and countries/skips in separate views.
+- Clear metric definitions, contextual filters, playlist search/filter and guided import screen.
+- Authored English/French UI and localized number formatting, with persistent language preference.
+- Responsive layout and keyboard focus states; expanded existing browser smoke test.
+
+## v0.4 foundations
 
 - Shared Midnight Blue design tokens with Mint and Copper accent variants.
 - Instant theme switch across both editions, persisted in local browser preferences.
