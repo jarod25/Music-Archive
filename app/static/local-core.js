@@ -1,3 +1,4 @@
+import {classifyPlatform} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 // Pure parsers and aggregations for the browser-local edition.
@@ -82,7 +83,7 @@ function historyEvent(r){
     const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
     // Keep the existing identity format for compatibility with earlier backups.
     const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
-    return {identity,ts,uri,title,artist,album,ms,skipped,shuffle,country};
+    return {identity,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform:classifyPlatform(r.platform)};
 }
 export function parseHistory(input){
     const data=historyArray(input),events=[];let excluded=0;
@@ -105,7 +106,7 @@ export async function fingerprint(events){
 // Parse one JSON member at a time; normalize/hash bounded batches and release raw records.
 // Stage only new IDs until this member has finished, preserving file-level atomicity.
 export async function collectHistory(input,existing,report=()=>{}){
-    const data=historyArray(input),total=data.length,staged=new Map(),enc=new TextEncoder();
+    const data=historyArray(input),total=data.length,staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     let excluded=0,duplicates=0;
     report({stage:"history",done:0,total});
     for(let i=0;i<total;i+=512){
@@ -115,12 +116,14 @@ export async function collectHistory(input,existing,report=()=>{}){
             if(e)batch.push(e);else excluded++;
         }
         for(const e of await hashBatch(batch,enc)){
-            if(existing.has(e.id)||staged.has(e.id))duplicates++;
-            else staged.set(e.id,e);
+            if(existing.has(e.id)||staged.has(e.id)){
+                duplicates++;
+                if(existing.has(e.id)&&!existing.get(e.id).platform&&e.platform)enriched.set(e.id,e.platform);
+            }else staged.set(e.id,e);
         }
         if(end===total||end%8192===0)report({stage:"history",done:end,total});
     }
-    return {staged,excluded,duplicates};
+    return {staged,enriched,excluded,duplicates};
 }
 const sortedSeries = m => [...m].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms}));
 const addCount=(m,k,n)=>m.set(k,(m.get(k)||0)+n);

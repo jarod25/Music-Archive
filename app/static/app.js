@@ -46,6 +46,7 @@ const routes={
     albums:["Rankings","Explore the artists, tracks and albums you listen to most."],
     movements:["Rankings","Compare your music rankings between two periods."],
     evolution:["Rankings","Explore your ranking history across all recorded years."],
+    multi:["Rankings","Compare several artists across recorded years."],
     records:["Listening","Find your most active periods and listening habits."],
     playlists:["Playlists","Browse your imported playlist snapshots."],
     search:["Search archive","Find music across your listening history and imported playlists."],
@@ -53,7 +54,7 @@ const routes={
     imports:["Import data","Import your Spotify history and playlist files."]
 };
 const rankNames={artists:"Artists",tracks:"Tracks",albums:"Albums"};
-const rankTabs=page=>'<div class="tabs">'+Object.entries({...rankNames,movements:"Ranking changes",evolution:"Ranking history"}).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+' >'+tr(label)+'</a>').join("")+'</div>';
+const rankTabs=page=>'<div class="tabs">'+Object.entries({...rankNames,movements:"Ranking changes",evolution:"Ranking history",multi:"Compare artists"}).map(([k,label])=>'<a href="#'+k+'" class="'+(k===page?"selected":"")+'" '+(k===page?'aria-current="page"':"")+' >'+tr(label)+'</a>').join("")+'</div>';
 let movementSettings=null,movementFilter="all",calendarYear="";
 let data,metric="ms",run=0,activePlaylist=null,offset=0,query="",rankQuery="",playlistQuery="",collectionFilter="all",activityTab="activity",timelineMode=null,importing=false;
 let libraryTab="collections",scopeId="",compareA="",compareB="",compareMode="shared",compareOffset=0,compareQuery="",listeningPlaylist="";
@@ -241,6 +242,54 @@ async function evolution(ticket){
     }
 }
 
+let multiSettings=null,multiSelection=[],multiMode="rank";
+const multiColors=["#42D9A0","#60A5FA","#E9A064","#C4B5FD","#F472B6","#F4C46B"];
+function multiPlot(a){
+    const W=760,H=310,left=62,right=22,top=20,bottom=40,rank=multiMode==="rank";
+    const val=r=>rank?r.rank:multiMode==="share"?r.share:r.ms===null?null:r.ms/3600000;
+    const values=a.series.flatMap(s=>s.timeline.map(val)).filter(v=>v!==null);
+    const max=Math.max(rank?2:multiMode==="share"?.01:1,...values);
+    const X=i=>left+(a.years.length===1?(W-left-right)/2:i*(W-left-right)/(a.years.length-1));
+    const Y=v=>top+(H-top-bottom)*(rank?Math.log(Math.max(1,v))/Math.log(max):1-v/max);
+    const format=v=>rank?annualRank(v):multiMode==="share"?percent(v):fmt(v,1)+" h";
+    const ticks=rank?[1,2,5,10,25,50,100,250,500,1000,2500,5000,10000,100000].filter(v=>v<=max):[0,max/4,max/2,max*.75,max];
+    const grid=ticks.map(v=>'<line class="gridline" x1="'+left+'" x2="'+(W-right)+'" y1="'+Y(v)+'" y2="'+Y(v)+'"/><text x="'+(left-6)+'" y="'+(Y(v)+4)+'" text-anchor="end">'+esc(format(v))+'</text>').join("");
+    const labels=a.years.map((y,i)=>a.years.length<=12||i===0||i===a.years.length-1||i%Math.ceil(a.years.length/10)===0?'<text x="'+X(i)+'" y="'+(H-12)+'" text-anchor="middle">'+y.year+'</text>':"").join("");
+    const lines=a.series.map((s,j)=>{
+        const color=multiColors[j],dash=["","8 4","2 4","12 4 2 4","5 3","1 3"][j];let out="",segment=[];
+        const flush=()=>{if(segment.length>1)out+='<polyline fill="none" stroke="'+color+'" stroke-width="2.5" stroke-dasharray="'+dash+'" points="'+segment.join(" ")+'"/>';segment=[];};
+        s.timeline.forEach((r,i)=>{const v=val(r);if(v===null){flush();return;}const x=X(i),y=Y(v);segment.push(x+","+y);out+='<circle cx="'+x+'" cy="'+y+'" r="3.5" fill="'+color+'"><title>'+esc(s.name+" · "+r.year+" · "+format(v))+'</title></circle>';});flush();return out;
+    }).join("");
+    return '<div class="multi-legend">'+a.series.map((s,i)=>'<span><i style="background:'+multiColors[i]+'"></i>'+esc(s.name)+'</span>').join("")+'</div><svg class="chart evolution-chart" role="img" aria-label="'+tr("Multi-artist comparison chart")+'" viewBox="0 0 '+W+' '+H+'">'+grid+lines+labels+'</svg><p class="movement-note">'+tr(rank?"Rank chart uses a logarithmic scale. Gaps are not connected.":"Unobserved years are gaps, not zero listening.")+'</p>';
+}
+async function multiArtists(ticket){
+    const nav=rankTabs("multi");
+    if(!data.history_start){root.innerHTML=nav+missing();return;}
+    const years=data.available_years.map(Number).sort((a,b)=>a-b);
+    if(!years.length){root.innerHTML=nav+empty();return;}
+    if(!multiSettings){multiSettings={from_year:String(Math.max(years[0],years.at(-1)-99)),to_year:String(years.at(-1)),tz:$("#tz").value,metric:"ms",q:""};multiSelection=data.artists.slice(0,3).map(x=>x.name);}
+    const s=multiSettings,opts=Array.from({length:Math.min(100,years.at(-1)-years[0]+1)},(_,i)=>String(years.at(-1)-i)).reverse().map(v=>[v,v]);
+    root.innerHTML=nav+panel("Compare artists","Select up to six artists. Ranks are calculated against every artist heard, not just the selected artists.",
+        '<form id="multi-form" class="movement-controls">'+choice("from_year","First year",opts,s.from_year)+choice("to_year","Last year",opts,s.to_year)+choice("metric","Sort by",[["ms","Time listened"],["plays","Plays with listening time"]],s.metric)+'<label>'+tr("Time zone")+'<input name="tz" value="'+esc(s.tz)+'" required></label><label class="evolution-query">'+tr("Search artists")+'<input name="q" maxlength="500" value="'+esc(s.q)+'"></label><button class="primary">'+tr("Apply")+'</button></form><div id="multi-selected" class="multi-legend"></div><div id="multi-options"></div>')+'<div id="multi-result" aria-live="polite">'+empty("Loading…")+'</div>';
+    $("#multi-form").onsubmit=e=>{e.preventDefault();multiSettings=Object.fromEntries(new FormData(e.target));refresh();};
+    $("#multi-selected").innerHTML=multiSelection.map((id,i)=>'<button data-remove-artist="'+i+'" aria-label="'+esc(t("Remove artist")+": "+id)+'">'+esc(id)+' ×</button>').join("");
+    $("#multi-selected").querySelectorAll("[data-remove-artist]").forEach(b=>b.onclick=()=>{multiSelection.splice(Number(b.dataset.removeArtist),1);refresh();});
+    const a=await analysisRequest("multi-artists",{...s,selected:JSON.stringify(multiSelection)});if(ticket!==run)return;
+    const options=(a.options||[]).filter(x=>!multiSelection.includes(x));
+    $("#multi-options").innerHTML='<div class="toolbar"><label>'+tr("Add artist")+' <select id="multi-add-select">'+options.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><button id="multi-add" '+(!options.length||multiSelection.length>=6?"disabled":"")+'>'+tr("Add artist")+'</button></div><p>'+tr("Search to find artists outside the first 50 results.")+'</p>';
+    $("#multi-add").onclick=()=>{const name=$("#multi-add-select").value;if(name&&!multiSelection.includes(name)&&multiSelection.length<6){multiSelection.push(name);refresh();}};
+    const target=$("#multi-result");
+    if(!a.series?.length){target.innerHTML=empty("Select artists to compare.");return;}
+    const draw=()=>{
+        const value=r=>multiMode==="rank"?annualRank(r.rank):multiMode==="share"?r.share===null?"—":percent(r.share):r.ms===null?"—":hours(r.ms);
+        $("#multi-chart").innerHTML=multiPlot(a)+table(["Year",...a.series.map(s=>s.name)],a.years.map((y,i)=>[String(y.year),...a.series.map(s=>value(s.timeline[i]))]));
+    };
+    target.innerHTML=panel("Artist comparison","Boundary years may be partial; missing years are unknown, not proof of no listening.",'<p>'+esc(a.coverage_start)+" – "+esc(a.coverage_end)+'</p><div class="toolbar"><label>'+tr("Chart")+' <select id="multi-chart-mode"><option value="rank" '+(multiMode==="rank"?"selected":"")+'>'+tr("Rank")+'</option><option value="share" '+(multiMode==="share"?"selected":"")+'>'+tr("Listening share")+'</option><option value="ms" '+(multiMode==="ms"?"selected":"")+'>'+tr("Time listened")+'</option></select></label><button id="multi-csv">'+tr("Download CSV")+'</button></div><div id="multi-chart"></div>');
+    $("#multi-chart-mode").onchange=e=>{multiMode=e.target.value;draw();};
+    $("#multi-csv").onclick=()=>downloadCsv([["Time zone",s.tz,"Metric",s.metric],["Year","Artist","Rank","Listening milliseconds","Share","Positive events"],...a.series.flatMap(s=>s.timeline.map(r=>[r.year,s.name,r.rank,r.ms,r.share,r.plays]))],"music-archive-artists.csv");
+    draw();
+}
+
 function listeningCalendar(){
     const available=[...new Set(data.days.map(x=>x.label.slice(0,4)))];
     if(!available.length)return empty();
@@ -345,6 +394,7 @@ async function libraryView(ticket,rows){
     }
     bindLibraryNav();bindScope();
 }
+const platformNames={android:"Android",ios:"iOS",windows:"Windows",macos:"macOS",linux:"Linux",web:"Web player",speaker:"Connected speaker",tv:"TV",console:"Game console",other:"Other platform",unknown:"Unknown platform"};
 let journalQuery="",journalOffset=0,journalPeriod="";
 async function insightView(ticket,nav){
     const params={year:$("#year").value,tz:$("#tz").value,since:$("#since").value,until:$("#until").value};
@@ -373,7 +423,8 @@ async function insightView(ticket,nav){
             panel("Replay habits","Repeat events include earlier listens before the selected period. Gaps are measured between playback end times, not continuous listening.",
                 stat("Repeat events",fmt(a.repeat_events))+stat("Average gap between listens to the same track",a.mean_repeat_gap_ms===null?"—":hours(a.mean_repeat_gap_ms))+stat("Consecutive repeat events",fmt(a.consecutive_repeats))+table(["Track","Plays with listening time","Time listened"],a.most_replayed.map(x=>[esc(x.name)+'<small>'+esc(x.artist)+'</small>',fmt(x.plays),hours(x.ms)])))+
             panel("Cumulative listening milestones","Number of distinct tracks reaching each listening-time threshold within the selected period.",table(["Listening threshold","Tracks"],a.thresholds.map(x=>[fmt(x.hours)+" h",fmt(x.tracks)])))+
-            panel("Shuffle usage","Positive-duration events only. Unknown flags are excluded from the percentage.",stat("Shuffle enabled share",known?percent(a.shuffle.on/known):"—")+stat("Shuffle enabled",fmt(a.shuffle.on))+stat("Shuffle disabled",fmt(a.shuffle.off))+stat("Unknown shuffle flag",fmt(a.shuffle.unknown)));
+            panel("Shuffle usage","Positive-duration events only. Unknown flags are excluded from the percentage.",stat("Shuffle enabled share",known?percent(a.shuffle.on/known):"—")+stat("Shuffle enabled",fmt(a.shuffle.on))+stat("Shuffle disabled",fmt(a.shuffle.off))+stat("Unknown shuffle flag",fmt(a.shuffle.unknown)))+
+            panel("Listening platforms","Coarse categories inferred from the export platform field, not physical devices. Unknown and unrecognized labels are separate.",table(["Platform","Time listened","Plays with listening time","Share of listening time"],a.platforms.map(p=>[tr(platformNames[p.platform]),hours(p.ms),fmt(p.plays),a.ms?percent(p.ms/a.ms):"—"])));
     }
     bindToggle("activitytabs",v=>{activityTab=v;journalOffset=0;refresh();});
 }
@@ -575,20 +626,20 @@ async function refresh(){
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
-    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap"].includes(page);
-    const active=Object.hasOwn(rankNames,page)||["movements","evolution"].includes(page)?"artists":page;
+    $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi"].includes(page);
+    const active=Object.hasOwn(rankNames,page)||["movements","evolution","multi"].includes(page)?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
     const year=$("#year").value;
     try{
         if(page==="search"){await searchArchive(ticket);return;}
         if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}
-        const params=new URLSearchParams({year:["movements","evolution","recap"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution","recap"].includes(page)?"":$("#until").value,since:["movements","evolution","recap"].includes(page)?"":$("#since").value});
+        const params=new URLSearchParams({year:["movements","evolution","recap","multi"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution","recap","multi"].includes(page)?"":$("#until").value,since:["movements","evolution","recap","multi"].includes(page)?"":$("#since").value});
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
         $("#year").innerHTML='<option value="all">'+tr("All years")+'</option>'+data.available_years.map(y=>'<option value="'+esc(y)+'">'+esc(y)+'</option>').join("");
         $("#year").value=data.available_years.includes(year)?year:"all";
         if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
-        if(page==="overview")overview();else if(page==="recap")await recapView(ticket);else if(page==="movements")await movements(ticket);else if(page==="evolution")await evolution(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
+        if(page==="overview")overview();else if(page==="recap")await recapView(ticket);else if(page==="movements")await movements(ticket);else if(page==="evolution")await evolution(ticket);else if(page==="multi")await multiArtists(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
     finally{if(ticket===run){root.setAttribute("aria-busy","false");$("#loading-indicator").hidden=true;}}
 }

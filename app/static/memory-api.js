@@ -31,6 +31,7 @@ async function importFile(filename,body,report){
         }else if(/\.json$/i.test(path)){
             const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}));
             for(const [id,e] of parsed.staged)events.set(id,e);
+            for(const [id,platform] of parsed.enriched)events.get(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
         }else throw Error("Unsupported format");
         accepted++;cache.clear();
@@ -59,7 +60,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const names=["Northern Signals","Juniper Echo","Static Hours","Glass Horizon","Copper Pines","Midnight Atlas"],records=[];
         for(let y=2022;y<=2024;y++)for(let m=0;m<12;m++)for(let i=0;i<60;i++){
             const artist=(i+y+m*2)%names.length,track=(i*7+m+y)%48;
-            records.push({ts:new Date(Date.UTC(y,m,1+i%27,7+i%15,(i*13)%60)).toISOString(),ms_played:60000+(i*17000)%210000,master_metadata_track_name:"Demo song "+(track+1),master_metadata_album_artist_name:names[artist],master_metadata_album_album_name:"Demo album "+(artist+1),spotify_track_uri:"spotify:track:demo"+artist+"-"+track,shuffle:i%5===0?null:i%2===0,skipped:i%11===0,conn_country:i%4===0?"JP":"FR"});
+            records.push({ts:new Date(Date.UTC(y,m,1+i%27,7+i%15,(i*13)%60)).toISOString(),ms_played:60000+(i*17000)%210000,master_metadata_track_name:"Demo song "+(track+1),master_metadata_album_artist_name:names[artist],master_metadata_album_album_name:"Demo album "+(artist+1),spotify_track_uri:"spotify:track:demo"+artist+"-"+track,platform:["android","windows","ios","web_player",null][i%5],shuffle:i%5===0?null:i%2===0,skipped:i%11===0,conn_country:i%4===0?"JP":"FR"});
         }
         const parsed=await collectHistory(JSON.stringify(records),events);
         const csv=["Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At",...Array.from({length:24},(_,i)=>"spotify:track:demo"+i%6+"-"+i+",Demo song "+(i+1)+","+names[i%6]+",Demo album "+(i%6+1)+",180000,2024-01-01T00:00:00Z")].join("\n");
@@ -94,7 +95,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
     if(route==="stats")return cached(path,()=>{const s=snapshot();return stats(s.events,s.playlists,s.wrapped,s.albums,Object.fromEntries(p));});
-    if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
+    if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){

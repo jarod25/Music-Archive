@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.11 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.12 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -202,7 +202,7 @@ Run `node tests/benchmark-import.mjs 100000` (CI default) or `node tests/benchma
 
 - **0.7.10 — Listening exploration:** inclusive global start/end dates (intersection with year; comparison/recap pages retain their own dates), private DEV chronological journal, explicitly fictional isolated demo, diversity/concentration, monthly summary table, replay intervals/consecutive repeats, shuffle coverage, cumulative time thresholds.
 - **0.7.11 — Playlist archive:** implemented dated snapshots, explicit source identity, additions/removals/order changes, snapshot comparisons, backup and SQLite migrations. No invented past snapshots from surviving tracks.
-- **0.7.12 — Advanced comparisons:** multi-artist ranking/share chart and device/platform distribution (retain only necessary platform labels, never device identifiers; old imports may lack platform metadata).
+- **0.7.12 — Advanced comparisons:** implemented multi-artist ranking/share chart and device/platform distribution (retain only necessary platform labels, never device identifiers; old imports may lack platform metadata).
 - **0.7.13 — Historical reporting:** optional manually entered official Wrapped top lists and complete downloadable report, with provenance separated from computed listening history.
 - **0.8:** real extended-history compatibility, correctness, reimport and memory/load validation. **0.9:** final visual/UX/accessibility review with real data. **1.0:** stable release and documentation.
 
@@ -215,3 +215,9 @@ Open a collection and choose **Playlist history**. Each changed ordered sequence
 Compare any two recorded versions in either direction. Added/removed counts include duplicate occurrences. Shared occurrences are matched by URI (or exact artist/title if URI is absent) and occurrence ordinal; reordered counts measure changed positions in the relative sequence of shared occurrences, so insertion alone does not count as a reorder. With duplicate identical tracks the actual moved physical occurrence cannot be identified. Search and paging apply to the selected change list, not the totals. Versions retain compact track identity/title/artist, not full historical metadata or artwork. The timestamp is the import observation in UTC, not the original playlist modification time. Older collections have an unknown-date baseline when first reimported; no history is inferred from addition dates. No playlist cover or Spotify integration.
 
 DEV stores history only in memory and includes it in explicit backups (format v2, v1 accepted). PROD uses an additive SQLite table initialized by the offline admin command. Existing databases can still be read before migration, but show no snapshots. Keep the public service stopped when updating its database. History in PROD is publicly visible, including removed titles; do not publish collections whose history you want private. Full historical sequences use additional memory/disk space proportional to the number and size of changed observations.
+
+## Multi-artist comparison and platforms
+
+Rankings → Compare artists: select up to six artists across up to 100 calendar years, search the catalog, and switch between full annual rank, listening-time share and listening duration. Rank uses the selected time/event metric and includes every heard artist, not only the selection. Missing years remain gaps; an unheard artist in an observed year has zero time/share but no rank. CSV includes raw durations and shares. Boundary years may be partial.
+
+Listening → Listening insights shows time and positive-duration events by broad platform category. The import maps the Spotify platform string to an allowlisted category (Android, iOS, Windows, macOS, Linux, web, speaker, TV, console, other). Missing strings are unknown, unrecognized strings are other. This is a conservative heuristic, not device identification; raw platform strings, IDs and user agents are not retained. Existing event fingerprints remain unchanged. Reimport the original exports to fill missing categories where the existing fingerprint matches. Legacy SQLite schemas and old backups remain readable with unknown platforms. No Spotify API.

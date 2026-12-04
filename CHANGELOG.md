@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.12 — artist comparison and listening platforms
+
+- Compare up to six artists across annual full ranks, listening shares and listening time with accessible table and CSV.
+- Conservative allowlisted platform categories, legacy import enrichment without duplicate events, and aggregate platform statistics.
+
 ## 0.7.11 — playlist history
 
 - Retain changed ordered playlist observations with import timestamps and original source identity.

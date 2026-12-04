@@ -30,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.11", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.12", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -86,6 +86,13 @@ def connect():
         if "display_name" not in playlist_columns:
             try:
                 c.execute("ALTER TABLE playlists ADD COLUMN display_name TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column name" not in str(exc):
+                    raise
+        play_columns = {r[1] for r in c.execute("PRAGMA table_info(plays)")}
+        if "platform" not in play_columns:
+            try:
+                c.execute("ALTER TABLE plays ADD COLUMN platform TEXT")
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc):
                     raise
@@ -203,6 +210,26 @@ def import_csv(c, name, raw):
     c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
     return len(vals)
 
+def classify_platform(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    s = value.lower().strip()
+    if re.match(r"^(web|browser)(?:[ _-]|$)", s) or re.search(r"\bweb player\b", s):
+        return "web"
+    for category, pattern in (
+        ("tv", r"^(tv|smart tv|android tv|apple tv|tizen|webos)(?:[ _-]|$)"),
+        ("android", r"^android(?:[ _-]|$)"),
+        ("ios", r"^(ios|iphone|ipad)(?:[ _-]|$)"),
+        ("windows", r"^(windows|win32|win64)(?:[ _-]|$)"),
+        ("macos", r"^(osx|macos|mac os|darwin|macintosh)(?:[ _-]|$)"),
+        ("linux", r"^linux(?:[ _-]|$)"),
+        ("speaker", r"^(sonos|speaker|smart speaker|amazon echo)(?:[ _-]|$)"),
+        ("console", r"^(playstation|ps4|ps5|xbox)(?:[ _-]|$)"),
+    ):
+        if re.match(pattern,s):
+            return category
+    return "other"
+
 def import_json(c, raw):
     data = json.loads(raw)
     if not isinstance(data, list):
@@ -230,10 +257,12 @@ def import_json(c, raw):
         sh = sh if isinstance(sh, bool) else None
         country = country if isinstance(country, str) and country else None
         key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, r.get("platform"), r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
-        vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country))
+        vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country, classify_platform(r.get("platform"))))
     before = c.total_changes
-    c.executemany("INSERT OR IGNORE INTO plays VALUES (?,?,?,?,?,?,?,?,?,?)", vals)
-    return c.total_changes - before, excluded
+    c.executemany("INSERT OR IGNORE INTO plays (id,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform) VALUES (?,?,?,?,?,?,?,?,?,?,?)", vals)
+    inserted = c.total_changes - before
+    c.executemany("UPDATE plays SET platform=? WHERE id=? AND platform IS NULL", [(v[-1],v[0]) for v in vals if v[-1] is not None])
+    return inserted, excluded
 
 def import_archive(raw, filename):
     if len(raw) > MAX_BYTES:
@@ -345,7 +374,8 @@ def _analytics_source(history: bool = False):
             row = dict(r)
             row["added"] = public_timestamp(row["added"])
             collections[row.pop("playlist_id")]["tracks"].append(row)
-        events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms,shuffle FROM plays ORDER BY ts")] if history else []
+        platform_column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+        events = [dict(r) for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{platform_column} FROM plays ORDER BY ts")] if history else []
         for e in events:
             e["ts"] = public_timestamp(e["ts"])
         return {"playlists": list(collections.values()), "events": events}
@@ -368,22 +398,22 @@ def _cached_analysis(revision, key):
 
 def _calculate_analysis(params):
     kind = params["kind"]
-    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights")), params=params)
+    payload = dict(_analytics_source(kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists")), params=params)
     result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
     if result.returncode:
         raise HTTPException(400, "Unable to calculate analysis.")
     return json.loads(result.stdout)
 
 @app.get("/api/analysis")
-def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top"):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights") or len(q)>500 or len(entity)>2000 or len(tz)>100:
+def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top", selected: str = ""):
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
         raise HTTPException(400, "Invalid analysis request")
     type = type or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
     limit = limit if limit is not None else (5 if kind == "recap" else 25)
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.")
     try:
-        params = dict(kind=kind, year=year, tz=tz, until=until, since=since, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope)
+        params = dict(kind=kind, year=year, tz=tz, until=until, since=since, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope, selected=selected)
         if MODE == "prod":
             return _cached_analysis(_db_revision(), tuple(sorted(params.items())))
         return _calculate_analysis(params)

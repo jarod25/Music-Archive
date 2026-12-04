@@ -198,8 +198,8 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
                     spotify_track_uri=uri, master_metadata_album_album_name="Album",
                     ms_played=ms, **kwargs)
     rows = [
-        record("2025-01-01T00:00:00Z","Song","Zed","spotify:track:z",60000,skipped=False,conn_country="FR"),
-        record("2024-12-31T23:30:00Z","Été 100%","Été","spotify:track:a",60000,skipped=True,conn_country="JP"),
+        record("2025-01-01T00:00:00Z","Song","Zed","spotify:track:z",60000,skipped=False,conn_country="FR",platform="Windows 11 unique-secret"),
+        record("2024-12-31T23:30:00Z","Été 100%","Été","spotify:track:a",60000,skipped=True,conn_country="JP",platform="Android TV"),
         record("2024-10-27T01:30:00Z","Under_score","alpha","spotify:track:b",60000,skipped=False),
         record("2024-10-27T00:30:00Z","Under_score","alpha","spotify:track:b",60000),
         record("2024-03-31T00:30:00Z","No URI",None,None,1000),
@@ -232,6 +232,7 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
     add("similar",id="1")
     add("ranking-comparison",type="artists",start_a="2024-01-01",end_a="2024-12-31",start_b="2025-01-01",end_b="2025-12-31",limit=10)
     add("ranking-history",from_year=2024,to_year=2026,entity="Été",limit=10)
+    add("multi-artists",from_year=2024,to_year=2026,selected=json.dumps(["Été","alpha"]))
     add("search",q="ete")
     add("recap",start_a="2024-01-01",end_a="2025-12-31")
     add("decades",start_a="2024-01-01",end_a="2025-12-31")
@@ -306,3 +307,20 @@ def test_legacy_playlist_baseline_has_unknown_date(client, monkeypatch):
     h=client.get("/api/playlists/1/snapshots").json()
     assert h["versions"][0]["observed_at"] is None
     assert h["comparison"]["removed"]==1 and h["comparison"]["added"]==1
+
+def test_platform_privacy_and_legacy_reimport(client, monkeypatch):
+    raw=json.dumps([event("2024-01-01T00:00:00Z",60000,platform="Windows 11 unique-device-secret")])
+    assert upload(client,"history.json",raw).json()["plays"]==1
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("ALTER TABLE plays DROP COLUMN platform")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/analysis?kind=insights").json()["platforms"][0]["platform"]=="unknown"
+    monkeypatch.setattr(main,"MODE","admin")
+    assert upload(client,"history.json",raw).json()["plays"]==0
+    assert client.get("/api/analysis?kind=insights").json()["platforms"]==[dict(platform="windows",ms=60000,plays=1)]
+    with sqlite3.connect(main.DB) as c:
+        assert c.execute("SELECT count(*) FROM plays").fetchone()[0]==1
+        assert c.execute("SELECT platform FROM plays").fetchone()[0]=="windows"
+    assert b"unique-device-secret" not in main.DB.read_bytes()
