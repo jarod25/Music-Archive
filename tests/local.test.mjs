@@ -638,7 +638,7 @@ test("musical DNA reports presence only in qualified years and does not compare 
 test("musical chaos separates playlist adjacency, observed sessions and unknown metadata",()=>{
     const a={uri:"spotify:track:a",title:"A",artist:"A",release_date:"1985"},b={uri:"spotify:track:b",title:"B",artist:"B",release_date:"2024"},c={uri:"spotify:track:c",title:"C",artist:null,release_date:"2024-99"};
     const p=[{id:1,name:"One",tracks:[a,b,b,c]}];
-    const x=musicalChaos(p,[],{id:"1"});assert.equal(x.transitions,3);assert.equal(x.artist_pairs,2);assert.equal(x.artist_change_rate,.5);assert.equal(x.decade_pairs,2);assert.equal(x.decade_jumps[4].count,1);assert.equal(x.known_decade_entries,3);assert.equal(x.effective_artists,1.8);
+    const x=musicalChaos(p,[],{id:"1"});assert.equal(x.transitions,3);assert.equal(x.artist_pairs,2);assert.equal(x.artist_change_rate,.5);assert.equal(x.decade_pairs,2);assert.equal(x.decade_jumps[4].count,1);assert.equal(x.known_decade_entries,3);assert.ok(Math.abs(x.effective_artists-1.8)<1e-12);
     const e=(t,m,ms=1000)=>({...t,ts:new Date(Date.UTC(2024,0,1,0,m)).toISOString(),ms});
     const rows=[e(a,0),e(b,1),e(a,2),e(b,2),e(c,3),e(a,4,120000),e(b,40),e(a,41)];
     const y=musicalChaos(p,rows.reverse(),{mode:"listening"});
