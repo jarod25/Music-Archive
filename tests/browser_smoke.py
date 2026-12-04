@@ -31,7 +31,6 @@ def main():
             context = browser.new_context()
             page = context.new_page()
             errors, unexpected = [], []
-            csp_violations = []
             page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push(e.violatedDirective))")
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("request", lambda r: unexpected.append(r.url) if not r.url.startswith(base) or "/api/" in r.url else None)

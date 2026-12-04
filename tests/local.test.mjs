@@ -246,10 +246,13 @@ test("custom playlist labels preserve source identity, survive import and option
 });
 
 import {collectHistory} from "../app/static/local-core.js";
+import {createHash} from "node:crypto";
 test("bounded history import preserves previous fingerprints and reports exact progress",async()=>{
     const source={ts:"2026-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Demo",spotify_track_uri:"spotify:track:demo",ip_addr:"private"};
     const raw=JSON.stringify([...Array.from({length:1030},(_,i)=>({...source,ts:new Date(Date.UTC(2026,0,1)+i*1000).toISOString()})),source,{episode_name:"Podcast",ts:source.ts,ms_played:10}]);
-    const old=await fingerprint(parseHistory(raw).events);
+    const parsed=parseHistory(raw).events;
+    const old=await fingerprint(parsed);
+    assert.deepEqual(old.map(x=>x.id),parsed.map(x=>createHash("sha256").update(x.identity).digest("hex")));
     const existing=new Map([[old[0].id,old[0]]]),progress=[];
     const result=await collectHistory(raw,existing,p=>progress.push(p));
     assert.equal(existing.size,1);

@@ -11,6 +11,7 @@ import subprocess
 import re
 from threading import BoundedSemaphore
 import zipfile
+import zlib
 from collections import Counter
 from functools import lru_cache
 from contextlib import contextmanager
@@ -47,7 +48,8 @@ async def reject_cross_site(request: Request, call_next):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.scdn.co; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
+    if MODE == "prod" or request.url.path == "/" or request.url.path.startswith("/assets/"):
+        response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.scdn.co; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
     if MODE == "prod" and request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -251,7 +253,7 @@ def import_archive(raw, filename):
                             blob = member.read(i.file_size + 1)
                         if len(blob) != i.file_size:
                             raise ValueError("ZIP length mismatch")
-                    except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError) as exc:
+                    except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error) as exc:
                         result["warnings"].append(f"{Path(i.filename).name}: {exc}")
                         continue
                     accepted += process(c, i.filename, blob)
