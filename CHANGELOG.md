@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.6 — additional verification and refinements
+
+- Synthetic 500k-event search/recap checks, extended browser flows, CSV safety and explicit coverage warnings.
+
+## 0.7.5 — global search and metadata
+
+- Search across history and current playlist snapshots with paginated results and detail links.
+- Optional explicitly loaded Spotify album artwork from validated imported metadata; no automatic external requests.
+- Listening by album release decade with explicit unmatched/conflicting date totals.
+
+## 0.7.4 — customizable music recap
+
+- Custom date ranges, ranking metric and Top 5/10, selectable sections and palette.
+- Local PNG story/square/landscape rendering and CSV export, EN/FR interface.
+
 ## 0.7.3 — annual ranking history
 
 - Full annual ranks, historical best, top-year counts, verified consecutive streaks, first observed entries and confirmed returns.

@@ -64,6 +64,24 @@ def main():
             expect(page.locator("#status")).to_contain_text("1 new events", timeout=20000)
             upload()
             expect(page.locator("#status")).to_contain_text("history.json: 0 entries, 0 new events", timeout=20000)
+            page.get_by_role("link", name="Search archive", exact=True).click()
+            page.locator("#archive-search [name=q]").fill("Example Song")
+            page.locator("#archive-search button").click()
+            page.get_by_role("button", name="Example Song", exact=True).click()
+            expect(page.locator("#search-result")).to_contain_text("Collections containing this item")
+            page.get_by_role("link", name="Music recap", exact=True).click()
+            expect(page.locator("#recap-canvas")).to_be_visible()
+            assert page.locator("#recap-canvas").evaluate("c => [c.width,c.height]") == [1080,1920]
+            page.locator("#recap-form [name=format]").select_option("square")
+            page.get_by_role("button", name="Generate recap").click()
+            expect(page.locator("#recap-canvas")).to_be_visible()
+            assert page.locator("#recap-canvas").evaluate("c => [c.width,c.height]") == [1080,1080]
+            with page.expect_download() as png:
+                page.get_by_role("button", name="Download PNG").click()
+            assert Path(png.value.path()).read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+            with page.expect_download() as csv_export:
+                page.get_by_role("button", name="Download CSV").click()
+            assert "Listening milliseconds" in Path(csv_export.value.path()).read_text(encoding="utf-8-sig")
             page.goto(base + "/#tracks")
             expect(page.locator("#ranking")).to_contain_text("Example Song")
             page.locator("#ranking").get_by_role("button", name="Example Song").click()
@@ -142,6 +160,12 @@ def main():
             page.goto(base + "/#overview")
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile horizontal overflow"
+            page.goto(base + "/#recap")
+            expect(page.locator("#recap-canvas")).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Recap mobile overflow"
+            page.locator("#language").select_option("fr")
+            expect(page.get_by_role("button", name="Télécharger le PNG")).to_be_visible()
+            page.locator("#language").select_option("en")
             assert not errors, errors
             assert not unexpected, unexpected
             assert page.evaluate("indexedDB.databases().then(dbs => dbs.length)") == 0

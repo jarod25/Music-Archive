@@ -1,3 +1,4 @@
+import {safeArtwork} from "./extras.js";
 // Pure parsers and aggregations for the browser-local edition.
 const MAX_MS = Number.MAX_SAFE_INTEGER;
 const text = v => typeof v === "string" && v ? v : null;
@@ -42,7 +43,7 @@ const aliases = {
     uri:["Track URI","URI du titre"], title:["Track Name","Nom du titre"], artist:["Artist Name(s)","Nom(s) de l'artiste"],
     album:["Album Name","Nom de l'album"], duration:["Track Duration (ms)","Duration (ms)","Durée du titre (ms)"],
     added:["Added At","Ajouté le"], release:["Album Release Date","Date de sortie de l'album"],
-    isrc:["ISRC"], album_uri:["Album URI","URI de l'album"], artist_uris:["Artist URI(s)","URI(s) de l'artiste"]
+    artwork:["Album Image URL","URL de l’image de l’album","URL de l'image de l'album"], isrc:["ISRC"], album_uri:["Album URI","URI de l'album"], artist_uris:["Artist URI(s)","URI(s) de l'artiste"]
 };
 export function parsePlaylist(name, input) {
     const {header,rows} = parseCsv(input);
@@ -51,7 +52,7 @@ export function parsePlaylist(name, input) {
     for (const r of rows) {
         const f = k => get(r,...aliases[k]);
         if (!f("uri") && !f("title")) continue;
-        tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris")});
+        tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris"),artwork:safeArtwork(f("artwork"))});
     }
     return {name:name.slice(0,250),tracks};
 }

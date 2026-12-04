@@ -130,3 +130,19 @@ def test_annual_ranking_history_server(client, monkeypatch):
     assert d["best_rank"] == 1 and d["top_years"] == 2 and d["returns"] == 0
     assert d["timeline"][1]["status"] == "unobserved"
     assert d["timeline"][2]["status"] == "after_gap"
+
+def test_search_recap_decades_public(client, monkeypatch):
+    csv = "Track URI,Track Name,Artist Name(s),Album Release Date,Album Image URL\nspotify:track:one,Demo,Example Artist,1999,https://i.scdn.co/image/abc\n"
+    assert upload(client,"example.csv",csv).status_code == 200
+    assert upload(client,"history.json",json.dumps([event("2024-01-01T00:00:00Z",120000,"Demo",spotify_track_uri="spotify:track:one")])).status_code == 200
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    a=client.get("/api/analysis",params=dict(kind="search",type="tracks",q="Demo")).json()
+    assert a["rows"][0]["history"] and a["rows"][0]["library"]
+    assert a["rows"][0]["artwork"] == "https://i.scdn.co/image/abc"
+    params=dict(start_a="2024-01-01",end_a="2024-12-31",limit=5)
+    assert client.get("/api/analysis",params=dict(kind="recap",**params)).json()["ms"] == 120000
+    assert client.get("/api/analysis",params=dict(kind="decades",**params)).json()["matched_ms"] == 120000
+    assert client.get("/api/analytics-source?history=true").status_code == 404

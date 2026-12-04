@@ -1,0 +1,99 @@
+// Read-only analytics. No network calls, no persistence, no raw history response.
+import {displayName} from "./playlist-name.js";
+const norm=v=>String(v??"").normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[_\s]+/g," ").trim();
+const cmp=(a,b)=>a<b?-1:a>b?1:0;
+const uriKey=t=>t.uri||JSON.stringify([t.artist||"Unknown artist",t.title]);
+const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
+export function safeArtwork(value){
+    try{const u=new URL(value);return u.protocol==="https:"&&u.hostname==="i.scdn.co"&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&/^\/image\/[a-zA-Z0-9]+$/.test(u.pathname)?u.href:null;}catch{return null;}
+}
+function dateKey(tz){
+    if(tz==="UTC")return ts=>ts.slice(0,10);
+    const f=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
+    return ts=>{const p=Object.fromEntries(f.formatToParts(new Date(ts)).filter(x=>x.type!=="literal").map(x=>[x.type,x.value]));return p.year.padStart(4,"0")+"-"+p.month+"-"+p.day;};
+}
+function valid(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||"")&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;}
+function range(params){
+    const {start_a:start,end_a:end,tz="UTC"}=params;
+    if(!valid(start)||!valid(end)||start>end)throw Error("Choose valid start and end dates.");
+    return {start,end,dayOf:dateKey(tz)};
+}
+export function archiveSearch(playlists,events,params={}){
+    const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
+    if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
+    if(!query&&!selected)return {rows:[],total:0,offset,page_size:25,detail:null};
+    const catalog=new Map(),parts=query.split(" ").filter(Boolean);
+    const matches=(name,artist="")=>parts.every(p=>norm(name+" "+(artist||"")).includes(p));
+    function add(type,id,name,artist,source,ms=0,playlist=null,art=null){
+        if(!name)return;
+        const key=JSON.stringify([type,id]);
+        if(key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
+        let r=catalog.get(key);
+        if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:new Map(),artwork:null};catalog.set(key,r);}
+        if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
+        else{r.library=true;if(playlist)r.collections.set(playlist.id,playlist.name);}
+        if(!r.artwork)r.artwork=safeArtwork(art);
+    }
+    function track(t,source,p=null){
+        const artist=t.artist||"Unknown artist",album=t.album||"Unknown album";
+        add("artists",artist,artist,null,source,t.ms||0,p);
+        add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork);
+        add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork);
+    }
+    for(const p of playlists){
+        add("playlists",String(p.id),displayName(p.name),null,"library",0,p);
+        for(const t of p.tracks)if(music(t))track(t,"library",p);
+    }
+    for(const e of events)if(e.ms>0&&music(e))track(e,"history");
+    const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections.size};};
+    const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
+    const rows=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
+    const d=catalog.get(selected);
+    return {rows:rows.slice(offset,offset+25).map(simplify),total:rows.length,offset,page_size:25,detail:d?{...simplify(d),collections:[...d.collections].map(([id,name])=>({id,name:displayName(name)})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
+}
+export function recap(events,params={}){
+    const {start,end,dayOf}=range(params),metric=params.metric||"ms",limit=Number(params.limit||5);
+    if(!["ms","plays"].includes(metric)||![5,10].includes(limit))throw Error("Invalid recap settings.");
+    const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map();
+    let ms=0,plays=0,first=null,last=null;
+    const add=(m,key,name,artist,e)=>{const r=m.get(key)||{name,artist,ms:0,plays:0};r.ms+=e.ms;r.plays++;m.set(key,r);};
+    for(const e of events){
+        const day=dayOf(e.ts);
+        if(!first||day<first)first=day;if(!last||day>last)last=day;
+        if(day<start||day>end||e.ms<=0)continue;
+        ms+=e.ms;plays++;days.set(day,(days.get(day)||0)+e.ms);
+        const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
+        add(artists,artist,artist,null,e);add(tracks,uriKey(e),e.title,artist,e);add(albums,JSON.stringify([artist,album]),album,artist,e);
+    }
+    const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||cmp(a.name,b.name)||cmp(a.artist||"",b.artist||"")).slice(0,limit);
+    const peak=[...days].sort((a,b)=>b[1]-a[1]||cmp(a[0],b[0]))[0];
+    return {start,end,tz:params.tz||"UTC",metric,limit,ms,plays,distinct_tracks:tracks.size,distinct_artists:artists.size,active_days:days.size,
+        artists:top(artists),tracks:top(tracks),albums:top(albums),peak:peak?{day:peak[0],ms:peak[1]}:null,coverage_start:first,coverage_end:last,partial:!first||start<first||end>last};
+}
+export function listeningDecades(playlists,events,params={}){
+    const {start,end,dayOf}=range(params),metadata=new Map();
+    for(const p of playlists)for(const t of p.tracks){
+        if(!t.uri?.startsWith("spotify:track:"))continue;
+        const y=/^\d{4}(?:-|$)/.test(t.release_date||"")?Number(t.release_date.slice(0,4)):0;
+        if(y>0){if(!metadata.has(t.uri))metadata.set(t.uri,new Set());metadata.get(t.uri).add(Math.floor(y/10)*10);}
+    }
+    const counts=new Map();let total=0,matched=0,unknown=0,ambiguous=0;
+    for(const e of events){
+        if(e.ms<=0)continue;
+        const day=dayOf(e.ts);if(day<start||day>end)continue;
+        total+=e.ms;
+        const set=metadata.get(e.uri);
+        if(!set?.size){unknown+=e.ms;continue;}
+        if(set.size>1){ambiguous+=e.ms;continue;}
+        matched+=e.ms;const decade=[...set][0];const r=counts.get(decade)||{decade,ms:0,plays:0};r.ms+=e.ms;r.plays++;counts.set(decade,r);
+    }
+    return {total_ms:total,matched_ms:matched,unknown_ms:unknown,ambiguous_ms:ambiguous,decades:[...counts.values()].sort((a,b)=>a.decade-b.decade)};
+}
+// Spreadsheet formula injection is avoided for every text cell, including user-supplied names.
+export function csvText(rows){
+    return "\uFEFF"+rows.map(row=>row.map(v=>{
+        let s=String(v??"");
+        if(typeof v!=="number"&&/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(s))s="'"+s;
+        return '"'+s.replace(/"/g,'""')+'"';
+    }).join(",")).join("\r\n")+"\r\n";
+}

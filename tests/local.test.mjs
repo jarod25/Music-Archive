@@ -175,3 +175,37 @@ test("annual rank history synthetic scale and bounded pages",()=>{
     assert.equal(a.years.reduce((s,y)=>s+y.plays,0),100000);
     console.log("100k-event annual ranking history:",Math.round(performance.now()-begin),"ms");
 });
+
+import {archiveSearch,recap,listeningDecades,csvText,safeArtwork} from "../app/static/extras.js";
+test("global search includes unranked and library-only entries, supports accents and bounds results",()=>{
+    const track={title:"Été",artist:"Artist",album:"Album",uri:"spotify:track:one",release_date:"1999",artwork:"https://i.scdn.co/image/abc"};
+    const p={id:1,name:"my_playlist",tracks:[track,{...track,title:"Other",uri:"spotify:track:two"}]};
+    const e={...track,ts:"2024-01-01T00:00:00.000Z",ms:60000};
+    const search=archiveSearch([p],[e],{q:"ete"});
+    assert.equal(search.total,1);
+    assert.equal(search.rows[0].history,true);assert.equal(search.rows[0].library,true);
+    const detail=archiveSearch([p],[e],{q:"ete",entity:search.rows[0].key}).detail;
+    assert.equal(detail.collections[0].name,"My playlist");
+    assert.equal(detail.artwork,track.artwork);
+    assert.equal(archiveSearch([p],[e],{q:"Other",type:"tracks"}).rows[0].history,false);
+    assert.equal(archiveSearch([p],[e],{q:"my playlist",type:"playlists"}).total,1);
+    assert.equal(safeArtwork("https://i.scdn.co.evil.example/image/abc"),null);
+    assert.equal(safeArtwork("https://i.scdn.co/image/abc?secret=1"),null);
+});
+test("recap totals, exact decade matching, partial coverage and safe CSV",()=>{
+    const p={id:1,name:"one",tracks:[{uri:"spotify:track:1",release_date:"1999"},{uri:"spotify:track:2",release_date:"2010"},{uri:"spotify:track:2",release_date:"2020"}]};
+    const events=[1,2,3].map(i=>({uri:"spotify:track:"+i,title:"Song "+i,artist:"Artist",album:"Album",ms:i*60000,ts:"2024-12-31T23:59:00.000Z"}));
+    const s={start_a:"2025-01-01",end_a:"2025-12-31",tz:"Asia/Tokyo"};
+    const a=recap(events,s),d=listeningDecades([p],events,s);
+    assert.equal(a.ms,360000);assert.equal(a.plays,3);assert.equal(a.active_days,1);assert.equal(a.partial,true);assert.equal(a.tracks[0].name,"Song 3");
+    assert.equal(d.matched_ms,60000);assert.equal(d.ambiguous_ms,120000);assert.equal(d.unknown_ms,180000);
+    assert.equal(d.decades[0].decade,1990);
+    assert.equal(csvText([["=SUM(1,2)",'a"b',-1]]),"\uFEFF\"'=SUM(1,2)\",\"a\"\"b\",\"-1\"\r\n");
+    assert.throws(()=>recap(events,{...s,end_a:"2025-02-30"}));
+});
+test("500k-event recap and search scale regression",()=>{
+    const start=Date.UTC(2010,0,1),events=Array.from({length:500000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),uri:"spotify:track:"+i%3000,title:"Song "+i%3000,artist:"Artist "+i%500,album:"Album",ms:1000}));
+    const begin=performance.now(),a=recap(events,{start_a:"2010-01-01",end_a:"2030-12-31"}),s=archiveSearch([],events,{q:"Song",type:"tracks"});
+    assert.equal(a.ms,500000000);assert.equal(a.distinct_tracks,3000);assert.equal(s.total,3000);assert.equal(s.rows.length,25);
+    console.log("500k-event recap and search:",Math.round(performance.now()-begin),"ms");
+});
