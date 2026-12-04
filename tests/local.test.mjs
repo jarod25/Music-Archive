@@ -87,3 +87,24 @@ test("large deterministic history smoke (100,000 events)",()=>{
     assert.equal(s.total_ms,12000000000);assert.equal(a.plays,100000);assert.equal(s.unique_tracks,500);assert.equal(a.new_tracks,500);
     console.log("100k-event core stats + history analysis:",Math.round(performance.now()-begin),"ms");
 });
+
+import {displayName} from "../app/static/playlist-name.js";
+import {memoryApi,clearMemory} from "../app/static/memory-api.js";
+test("playlist display normalization preserves emoji clusters and source identities",()=>{
+    assert.equal(displayName("my_audhd_playlist🧠✨🤯🚀💡"),"My AuDHD playlist 🧠✨🤯🚀💡");
+    assert.equal(displayName("dance_mix_2026🔥dance_remixes"),"Dance mix 2026 🔥 dance remixes");
+    assert.equal(displayName("brazilian_phonk_🇧🇷 (1)"),"Brazilian phonk 🇧🇷 (1)");
+    assert.equal(displayName("mix\u00a0années__2010_"),"Mix années 2010");
+    assert.equal(displayName("music👩‍🎤"),"Music 👩‍🎤");
+});
+test("temporary demo data stays in memory and resets",async()=>{
+    clearMemory();
+    const csv=new Blob(["Track URI,Track Name\nspotify:track:one,Demo\n"]);
+    await memoryApi("import?filename=test_one.csv",{method:"POST",body:csv});
+    await memoryApi("import?filename=test__one.csv",{method:"POST",body:csv});
+    assert.equal((await memoryApi("playlists")).length,2);
+    assert.equal((await memoryApi("stats")).library_tracks,1);
+    clearMemory();
+    assert.equal((await memoryApi("stats")).library_tracks,0);
+    assert.equal((await memoryApi("playlists")).length,0);
+});

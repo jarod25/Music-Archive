@@ -22,17 +22,17 @@
       <a href="#artists" data-i18n="Rankings">Rankings</a>
       <a href="#playlists" data-i18n="Playlists">Playlists</a>
     </nav>
-    <p class="section-label" data-i18n="Workspace">Workspace</p>
-    <nav><a href="#imports" data-i18n="Import data">Import data</a></nav>
+    <p class="section-label" data-import-only data-i18n="Workspace">Workspace</p>
+    <nav data-import-only><a href="#imports" data-i18n="Import data">Import data</a></nav>
     <div class="preferences">
       <p class="section-label" data-i18n="Preferences">Preferences</p>
       <label class="preference"><span data-i18n="Language">Language</span><select id="language" aria-label="Language"><option value="en">English</option><option value="fr">Français</option></select></label>
       <label class="preference"><span data-i18n="Accent">Accent</span><select id="theme" aria-label="Accent theme"><option value="mint">Mint</option><option value="copper">Copper</option></select></label>
     </div>
-    <footer><span class="status-dot"></span><span id="workspace-mode">Single-user preview</span><small>Music Archive / v0.7.0</small></footer>
+    <footer><span class="status-dot"></span><span id="workspace-mode">Single-user preview</span><small>Music Archive / v0.7.1</small></footer>
   </aside>
   <main>
-    <header class="page-header"><div><h1 id="heading">Overview</h1><p id="description"></p></div><a class="button primary" href="#imports" data-i18n="Import data">Import data</a></header>
+    <header class="page-header"><div><h1 id="heading">Overview</h1><p id="description"></p></div><a class="button primary" data-import-only href="#imports" data-i18n="Import data">Import data</a></header>
     <section id="filterbar" class="filterbar" aria-label="Listening filters">
       <label><span data-i18n="Period">Period</span><select id="year" aria-label="Period"><option value="all">All years</option></select></label>
       <label><span data-i18n="Time zone">Time zone</span><input id="tz" aria-label="IANA time zone" value="UTC" list="zones"><datalist id="zones"><option value="UTC"><option value="Europe/Paris"><option value="Asia/Tokyo"><option value="America/New_York"></datalist></label>

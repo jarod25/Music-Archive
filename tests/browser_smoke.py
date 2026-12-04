@@ -73,6 +73,11 @@ def main():
             expect(page.locator("#ranking")).to_contain_text("Unknown album")
             page.get_by_role("link", name="Tracks", exact=True).click()
             page.reload()
+            expect(page.locator("#ranking")).to_contain_text("No data")
+            page.goto(base + "/#imports")
+            upload()
+            expect(page.locator("#status")).to_contain_text("1 new events", timeout=20000)
+            page.goto(base + "/#tracks")
             expect(page.locator("#ranking")).to_contain_text("Example Song")
             page.goto(base + "/#records")
             page.get_by_role("button", name="Personal records", exact=True).click()
@@ -111,6 +116,9 @@ def main():
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile horizontal overflow"
             assert not errors, errors
             assert not unexpected, unexpected
+            assert page.evaluate("indexedDB.databases().then(dbs => dbs.length)") == 0
+            assert page.evaluate("Object.keys(localStorage).sort()") == ["music-archive-language", "music-archive-theme"]
+            assert not page.evaluate("document.cookie")
             context.close()
             browser.close()
     finally:

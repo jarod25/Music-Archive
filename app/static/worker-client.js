@@ -16,3 +16,5 @@ function call(operation,path,options){
 export const localApi=(path,options)=>call("local",path,options);
 export const clearLocalData=()=>call("clear");
 export const serverAnalysis=path=>call("server-analysis",path);
+
+export function discardSession(){worker?.terminate();worker=null;for(const p of pending.values())p.reject(Error("Session ended."));pending.clear();}
