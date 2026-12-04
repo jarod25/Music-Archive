@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.14 — monthly calendar and final pre-data refinement
+
+- Interactive monthly calendar with daily selection, inclusive coverage boundaries, keyboard navigation and monthly summaries.
+- Calendar-spaced timelines with explicit gaps; no interpolation of missing months or years.
+- Remove unused legacy IndexedDB adapter and run the complete million-event synthetic import benchmark in CI.
+
 ## 0.7.13 — official Wrapped archive and printable reports
 
 - Separate manually transcribed official annual lists from computed metrics, with optional backup details and offline owner import.

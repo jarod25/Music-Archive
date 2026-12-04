@@ -1,3 +1,4 @@
+import {calendarBounds,monthDays,monthIndex,monthLabel,timelineLayout} from "./calendar.js";
 import {buildReport} from "./report.js";
 import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
 import {displayName,playlistLabel} from "./playlist-name.js";
@@ -83,17 +84,19 @@ function line(items,unit){
     const highest=items.reduce((m,x)=>Math.max(m,x.value),0);
     const target=Math.max(unit==="tracks"?.25:.01,highest/4),power=10**Math.floor(Math.log10(target)),factor=[1,2,2.5,5,10].find(n=>n*power>=target)||10;
     const stepSize=unit==="tracks"?Math.max(1,Math.ceil(factor*power)):factor*power,max=stepSize*4;
-    const x=i=>items.length===1?338:55+i*570/(items.length-1),y=v=>190-v/max*165;
-    const points=items.map((v,i)=>x(i)+","+y(v.value)).join(" ");
+    const {points,segments}=timelineLayout(items),x=p=>55+p.fraction*570,y=v=>190-v/max*165;
     let svg='<svg class="chart" viewBox="0 0 655 225" role="img" aria-label="'+tr("Timeline")+'">';
     for(const f of [0,.25,.5,.75,1])svg+='<line x1="55" x2="625" y1="'+y(max*f)+'" y2="'+y(max*f)+'" class="gridline"/><text x="46" y="'+(y(max*f)+4)+'" text-anchor="end">'+esc(fmt(max*f,2))+'</text>';
-    svg+='<polygon class="area" points="'+x(0)+',190 '+points+' '+x(items.length-1)+',190"/><polyline class="series" points="'+points+'"/>';
-    const step=Math.max(1,Math.ceil((items.length-1)/5));
-    items.forEach((v,i)=>{
-        svg+='<circle cx="'+x(i)+'" cy="'+y(v.value)+'" r="3" class="point"><title>'+esc(v.name)+': '+esc(fmt(v.value,2))+' '+tr(unit)+'</title></circle>';
-        if(i===items.length-1||(i%step===0&&items.length-1-i>=step*.55))svg+='<text x="'+x(i)+'" y="213" text-anchor="middle">'+esc(v.name)+'</text>';
+    for(const segment of segments)if(segment.length>1){
+        const coords=segment.map(v=>x(v)+","+y(v.value)).join(" ");
+        svg+='<polygon class="area" points="'+x(segment[0])+',190 '+coords+' '+x(segment.at(-1))+',190"/><polyline class="series" points="'+coords+'"/>';
+    }
+    let previous=-1;
+    points.forEach((v,i)=>{
+        svg+='<circle cx="'+x(v)+'" cy="'+y(v.value)+'" r="3" class="point"><title>'+esc(v.name)+': '+esc(fmt(v.value,2))+' '+tr(unit)+'</title></circle>';
+        if(i===points.length-1||(v.fraction-previous>=.17&&v.fraction<=.83)){svg+='<text x="'+x(v)+'" y="213" text-anchor="middle">'+esc(v.name)+'</text>';previous=v.fraction;}
     });
-    return svg+'</svg>';
+    return svg+'</svg>'+(segments.length>1?'<p class="movement-note">'+tr("Missing periods are not connected in this chart.")+'</p>':"");
 }
 const timeSeries=rows=>rows.map(x=>({name:x.label,value:x.ms/3600000,label:hours(x.ms)}));
 const wrappedSeries=()=>data.wrapped.map(x=>({name:String(x.year),value:x.minutes,label:fmt(x.minutes)+" min"}));
@@ -312,7 +315,7 @@ function listeningCalendar(){
 }
 
 async function records(ticket=run){
-    const nav=toggle("activitytabs",[["activity","Activity"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"],["insights","Listening insights"],...(localMode?[["journal","Listening journal"]]:[])],activityTab);
+    const nav=toggle("activitytabs",[["activity","Activity"],["monthly","Monthly calendar"],["records","Personal records"],["countries","Countries & skips"],["discovery","Sessions & discovery"],["annual","Compare years"],["playlist-listening","Playlist listening"],["insights","Listening insights"],...(localMode?[["journal","Listening journal"]]:[])],activityTab);
     let body="";
     if(activityTab==="activity"){
         const labels=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],max=Math.max(1,...data.heat.flat());
@@ -332,6 +335,7 @@ async function records(ticket=run){
     }else{
         root.innerHTML=nav+missing()+empty("Loading…");
         bindToggle("activitytabs",v=>{activityTab=v;refresh();});
+        if(activityTab==="monthly"){await monthlyView(ticket,nav);return;}
         if(activityTab==="insights"||activityTab==="journal"){await insightView(ticket,nav);return;}
         await advancedListening(ticket,nav);return;
     }
@@ -344,6 +348,43 @@ async function records(ticket=run){
         days.forEach((b,i)=>{b.onclick=()=>selectDay(b);b.onkeydown=e=>{const movement={ArrowUp:-1,ArrowDown:1,ArrowLeft:-7,ArrowRight:7,Home:-i,End:days.length-1-i}[e.key];if(movement===undefined)return;e.preventDefault();selectDay(days[Math.max(0,Math.min(days.length-1,i+movement))],true);};});
     }
 }
+let selectedMonth="";
+async function monthlyView(ticket,nav){
+    const bounds=calendarBounds(data,$("#year").value);
+    if(!bounds){root.innerHTML=nav+missing()+empty();bindToggle("activitytabs",v=>{activityTab=v;refresh();});return;}
+    const params={year:$("#year").value,tz:$("#tz").value,since:$("#since").value,until:$("#until").value};
+    const insights=await analysisRequest("insights",params);if(ticket!==run)return;
+    const min=monthIndex(bounds.low.slice(0,7)),max=monthIndex(bounds.high.slice(0,7));
+    let current=monthIndex(selectedMonth);
+    if(current===null||current<min||current>max)current=max;
+    const summaries=new Map(insights.months.map(m=>[m.month,m]));
+    const monthFormat=new Intl.DateTimeFormat(locale(),{month:"long",year:"numeric",timeZone:"UTC"});
+    const render=()=>{
+        selectedMonth=monthLabel(current);
+        const {offset,days}=monthDays(selectedMonth,bounds,data.days),m=summaries.get(selectedMonth),peak=Math.max(1,...days.map(d=>d.ms||0));
+        const first=days.find(d=>d.available)?.date;
+        const label=monthFormat.format(new Date(selectedMonth+"-01T00:00:00Z"));
+        const cells=Array.from({length:offset},()=>'<span aria-hidden="true"></span>').concat(days.map(d=>{
+            const value=d.available?hours(d.ms):t("Outside selected coverage");
+            return '<button type="button" class="month-day" data-date="'+d.date+'" data-ms="'+(d.ms??"")+'" tabindex="'+(d.date===first?"0":"-1")+'" '+(d.available?"":'disabled')+' style="--level:'+Math.ceil(4*(d.ms||0)/peak)+'" aria-label="'+esc(d.date+" · "+value)+'" aria-pressed="false"><strong>'+d.day+'</strong><small>'+esc(d.available?hours(d.ms):"—")+'</small></button>';
+        })).join("");
+        root.innerHTML=nav+panel("Monthly calendar","Days outside the selected archive bounds are unavailable. A zero inside the bounds means no recorded positive listening, not proof of no listening.",
+            '<form id="month-form" class="toolbar"><button type="button" id="month-prev" '+(current<=min?"disabled":"")+'>'+tr("Previous")+'</button><label>'+tr("Month")+' <input type="month" name="month" min="'+monthLabel(min)+'" max="'+monthLabel(max)+'" value="'+selectedMonth+'" required></label><button>'+tr("Apply")+'</button><button type="button" id="month-next" '+(current>=max?"disabled":"")+'>'+tr("Next")+'</button></form><h3>'+esc(label)+'</h3>'+
+            '<div class="month-grid">'+["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(v=>'<span class="month-weekday">'+tr(v)+'</span>').join("")+cells+'</div><p id="month-day-detail" aria-live="polite"></p><p class="movement-note">'+tr("Use arrow keys to navigate days, Home or End to jump within the month.")+'</p>')+
+            panel("Monthly summaries","Discoveries are first observed in the entire archive.",
+                '<div class="movement-summary"><div>'+stat("Total listening time",hours(m?.ms||0))+stat("Plays with listening time",fmt(m?.plays||0))+stat("Active listening days",fmt(m?.active_days||0))+stat("New tracks in period",fmt(m?.discoveries||0))+'</div><div>'+stat("Artists listened to",fmt(m?.artists||0))+stat("Tracks played",fmt(m?.tracks||0))+stat("Top artist",m?.top_artist||"—")+stat("Top track",m?.top_track||"—")+'</div></div>');
+        bindToggle("activitytabs",v=>{activityTab=v;refresh();});
+        $("#month-form").onsubmit=e=>{e.preventDefault();const n=monthIndex(new FormData(e.target).get("month"));if(n!==null&&n>=min&&n<=max){current=n;render();}};
+        $("#month-prev").onclick=()=>{if(current>min){current--;render();$("#month-prev").focus();}};
+        $("#month-next").onclick=()=>{if(current<max){current++;render();$("#month-next").focus();}};
+        const buttons=[...root.querySelectorAll(".month-day:not(:disabled)")];
+        const select=(b,focus=false)=>{buttons.forEach(x=>{x.tabIndex=x===b?0:-1;x.setAttribute("aria-pressed",String(x===b));});$("#month-day-detail").textContent=b.dataset.date+" · "+hours(Number(b.dataset.ms));if(focus)b.focus();};
+        buttons.forEach((b,i)=>{b.onclick=()=>select(b);b.onkeydown=e=>{const delta={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7,Home:-i,End:buttons.length-1-i}[e.key];if(delta===undefined)return;e.preventDefault();select(buttons[Math.max(0,Math.min(buttons.length-1,i+delta))],true);};});
+        if(buttons.length)select(buttons[0]);
+    };
+    render();
+}
+
 const analysisRequest=(kind,params={})=>api("analysis?"+new URLSearchParams({kind,...params}));
 const libraryNav=()=>toggle("librarytabs",[["collections","Collections"],["library","Library statistics"],["compare","Compare playlists"],["versions","Recording versions"]],libraryTab);
 function bindLibraryNav(){bindToggle("librarytabs",v=>{libraryTab=v;activePlaylist=null;refresh();});}

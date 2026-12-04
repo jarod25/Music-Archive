@@ -434,3 +434,29 @@ test("standalone report escapes user values and separates official year figures"
     assert.ok(h.includes("Fictional demo data")&&h.includes("Listening platforms"));
     assert.ok(buildReport(d,x=>x,"fr").includes('<html lang="fr">'));
 });
+
+import {calendarBounds,monthDays,monthIndex,monthLabel,timelineLayout} from "../app/static/calendar.js";
+test("monthly calendar observes local boundaries, date filters, leap years and missing days",()=>{
+    const s={history_start:"2024-02-01T22:30:00.000Z",history_end:"2024-03-01T10:00:00.000Z",tz:"Asia/Tokyo",since:"2024-02-03",until:"2024-02-29"};
+    const b=calendarBounds(s,"2024");
+    assert.deepEqual(b,{low:"2024-02-03",high:"2024-02-29"});
+    const m=monthDays("2024-02",b,[{label:"2024-02-02",ms:9000},{label:"2024-02-03",ms:3600000}]);
+    assert.equal(m.offset,3);assert.equal(m.days.length,29);
+    assert.deepEqual(m.days[1],{date:"2024-02-02",day:2,available:false,ms:null});
+    assert.equal(m.days[2].ms,3600000);assert.equal(m.days[3].ms,0);
+    assert.equal(monthDays("2023-02",b,[]).days.length,28);
+    assert.equal(calendarBounds(s,"2023"),null);
+    assert.equal(calendarBounds({...s,history_end:null}),null);
+    assert.equal(monthLabel(monthIndex("2024-12")+1),"2025-01");
+    assert.equal(monthIndex("2024-13"),null);
+    assert.throws(()=>monthDays("2024-00",b,[]));
+});
+test("timeline preserves chronological distance and breaks unobserved periods",()=>{
+    const x=timelineLayout([{name:"2024-05",value:5},{name:"2024-01",value:1},{name:"2024-02",value:2}]);
+    assert.deepEqual(x.points.map(p=>p.fraction),[0,.25,1]);
+    assert.deepEqual(x.segments.map(s=>s.map(p=>p.name)),[["2024-01","2024-02"],["2024-05"]]);
+    const y=timelineLayout([{name:"2020",value:1},{name:"2021",value:0},{name:"2024",value:3}]);
+    assert.deepEqual(y.points.map(p=>p.fraction),[0,.25,1]);assert.equal(y.segments.length,2);
+    assert.equal(timelineLayout([{name:"2024",value:1}]).points[0].fraction,.5);
+    assert.deepEqual(timelineLayout([]),{points:[],segments:[]});
+});
