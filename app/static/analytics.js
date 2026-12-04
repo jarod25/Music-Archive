@@ -1,5 +1,6 @@
 import {localClock} from "./clock.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine} from "./research.js";
+import {musicalProfile,musicalChaos} from "./musical-profile.js";
 import {platformCategories} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
@@ -369,6 +370,8 @@ export function analysis(playlists,events,params={}){
         case "track-candidates":return candidates(playlists,params);
         case "archaeology":return archaeology(events,params);
         case "time-machine":return timeMachine(events,params);
+        case "musical-profile":return musicalProfile(events,params);
+        case "musical-chaos":return musicalChaos(playlists,events,params);
         default:throw Error("Unknown analysis");
     }
 }

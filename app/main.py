@@ -540,8 +540,8 @@ def _cached_analysis(revision, key):
 
 def _calculate_analysis(params):
     kind = params["kind"]
-    needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine")
-    needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates")
+    needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile") or kind == "musical-chaos" and params["mode"] == "listening"
+    needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos")
     if kind == "search" and params["type"] == "playlists" and not params["entity"]:
         needs_history = False
     if kind == "entity" and params["type"] not in ("artists", "tracks", "albums"):
@@ -575,7 +575,7 @@ def _calculate_analysis(params):
 
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top", selected: str = ""):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine", "musical-profile", "musical-chaos") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
         raise HTTPException(400, "Invalid analysis request")
     if any(len(value) > bound for value, bound in ((year,4),(until,10),(since,10),(id,32),(a,32),(b,32),(mode,16),(type,16),(metric,5),(start_a,10),(end_a,10),(start_b,10),(end_b,10),(from_year,4),(to_year,4),(sort,16),(scope,16))) or abs(offset)>2**53-1 or (limit is not None and abs(limit)>10000):
         raise HTTPException(400, "Invalid analysis request")
