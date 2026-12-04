@@ -1,6 +1,7 @@
 import {classifyPlatform} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
+import {localClock} from "./clock.js";
 // Pure parsers and aggregations for the browser-local edition.
 const MAX_MS = Number.MAX_SAFE_INTEGER;
 const text = v => typeof v === "string" && v ? v : null;
@@ -223,7 +224,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
     if(until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||!timestamp(until)))throw Error("Invalid cutoff");
     if(since&&(!/^\d{4}-\d{2}-\d{2}$/.test(since)||!timestamp(since))||since&&until&&since>until)throw Error("Invalid start date");
-    const formatter=new Intl.DateTimeFormat("en-GB",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"});
+    const clockOf=localClock(tz,true);
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
@@ -235,13 +236,7 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     }
     for(const r of events){
         if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
-        let day,hour;
-        if(tz==="UTC"){day=r.ts.slice(0,10);hour=Number(r.ts.slice(11,13));}
-        else{
-            let y,m,d,h;for(const {type,value} of formatter.formatToParts(new Date(r.ts))){if(type==="year")y=value;else if(type==="month")m=value;else if(type==="day")d=value;else if(type==="hour")h=value;}
-            day=y.padStart(4,"0")+"-"+m+"-"+d;hour=Number(h);
-        }
-        const y=String(Number(day.slice(0,4)));
+        const local=clockOf(r.ts),day=local.slice(0,10),hour=Number(local.slice(11,13)),y=String(Number(day.slice(0,4)));
         allYears.add(y);
         if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until)||(since&&day<since))continue;
         count++;total+=r.ms;

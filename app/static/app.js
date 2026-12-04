@@ -103,7 +103,7 @@ const wrappedSeries=()=>data.wrapped.map(x=>({name:String(x.year),value:x.minute
 const rankedBars=rows=>bars(rows.slice(0,5).map(x=>({name:unknown(x.name,"Unknown artist"),value:x.ms,label:hours(x.ms)})));
 function table(headers,rows){
     if(!rows.length)return empty();
-    return '<div class="tablewrap"><table><thead><tr>'+headers.map(x=>'<th scope="col">'+tr(x)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
+    return '<div class="tablewrap" tabindex="0" role="region" aria-label="'+esc(t("Data table"))+'"><table><thead><tr>'+headers.map(x=>'<th scope="col">'+tr(x)+'</th>').join("")+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join("")+'</tr>').join("")+'</tbody></table></div>';
 }
 function overview(){
     const has=data.events>0,period=$("#year").value;

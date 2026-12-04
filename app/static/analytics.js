@@ -1,3 +1,4 @@
+import {localClock} from "./clock.js";
 import {platformCategories} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {archiveSearch,recap,listeningDecades} from "./extras.js";
@@ -84,11 +85,7 @@ function chronologicalPositive(events){
     if(!ordered)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
     return rows;
 }
-function localClock(tz){
-    if(tz==="UTC")return ts=>ts.slice(0,10);
-    const f=new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
-    return ts=>{let year,month,day;for(const {type,value} of f.formatToParts(new Date(ts))){if(type==="year")year=value;else if(type==="month")month=value;else if(type==="day")day=value;}return year.padStart(4,"0")+"-"+month+"-"+day;};
-}
+
 export function historyAnalysis(events,playlists=[],params={}){
     const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
     checkPeriod(params);
