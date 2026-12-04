@@ -35,18 +35,19 @@ function paginate(rows,params){
 export function musicalProfile(events,params={}){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC");
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
-    const months=new Map();
+    const months=new Map(),tracksByMonth=new Map(),representative=mode==="eras"&&params.type!=="transitions"&&params.type!=="drift";
     for(const e of events)if(music(e)){
         const day=dayOf(e.ts),month=day.slice(0,7);
         let b=months.get(month);if(!b){b=bucket(month);months.set(month,b);}
         if(e.ms<=0)continue;
         b.events++;b.ms+=e.ms;
         if(e.artist){b.known_events++;b.known_ms+=e.ms;b.days.add(day);inc(b.artists,e.artist,e.ms);}
+        if(representative){let tracks=tracksByMonth.get(month);if(!tracks){tracks=new Map();tracksByMonth.set(month,tracks);}const id=identity(e);let r=tracks.get(id);if(!r){r={id,title:e.title,artist:e.artist||null,ms:0};tracks.set(id,r);}r.ms+=e.ms;}
     }
     const ordered=[...months.values()].sort((a,b)=>cmp(a.label,b.label)),rules={min_known_events:MIN_EVENTS,min_known_days:MIN_DAYS,min_known_share:MIN_SHARE,moderate:MODERATE,abrupt:ABRUPT};
     if(mode==="eras"){
         const rows=[],transitions=[],eras=[];let current=null,previous=null,sparse=0,qualifiedMonths=0,unknownMonths=0;
-        function finish(){if(current){eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data)});current=null;}}
+        function finish(){if(current){const tracks=[];const order=(a,b)=>b.ms-a.ms||cmp(a.id,b.id);for(const r of current.tracks.values()){if(tracks.length<5||order(r,tracks.at(-1))<0){tracks.push(r);tracks.sort(order);if(tracks.length>5)tracks.pop();}}eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data),tracks});current=null;}}
         for(const m of ordered){
             const ok=qualified(m),gap=previous?monthIndex(m.label)-monthIndex(previous.label)-1:0;
             if(gap>0)unknownMonths+=gap;
@@ -57,14 +58,23 @@ export function musicalProfile(events,params={}){
             qualifiedMonths++;
             if(!current||gap>0||score===null||change==="abrupt"){
                 finish();
-                current={start:m.label,end:m.label,months:0,reason:!previous?"first":gap>0?"gap":score===null?"sparse":change,data:bucket(m.label)};
+                current={start:m.label,end:m.label,months:0,reason:!previous?"first":gap>0?"gap":score===null?"sparse":change,data:bucket(m.label),tracks:new Map()};
             }
-            current.end=m.label;current.months++;absorb(current.data,m);previous=m;
+            current.end=m.label;current.months++;absorb(current.data,m);
+            for(const [id,r] of tracksByMonth.get(m.label)||[]){const old=current.tracks.get(id);if(old)old.ms+=r.ms;else current.tracks.set(id,{...r});}tracksByMonth.delete(m.label);previous=m;
         }
         finish();
         // Page eras and transitions independently using the same offset; no full month catalog sent.
         const useTransitions=params.type==="transitions";
-        const selected=useTransitions?transitions:eras;
+        // Fixed three-month windows: two moderate adjacent shifts plus a large net shift.
+        // This is a drift signal, not an inferred genre or a second segmentation algorithm.
+        const drift=[];
+        if(params.type==="drift")for(let i=2;i<ordered.length;i++){
+            const [a,b,c]=ordered.slice(i-2,i+1);if(!qualified(a)||!qualified(b)||!qualified(c)||monthIndex(c.label)-monthIndex(b.label)!==1||monthIndex(b.label)-monthIndex(a.label)!==1)continue;
+            const first=distance(a,b),second=distance(b,c),net=distance(a,c);
+            if(first>=MODERATE&&first<ABRUPT&&second>=MODERATE&&second<ABRUPT&&net>=ABRUPT)drift.push({from:a.label,through:b.label,to:c.label,first,second,net});
+        }
+        const selected=useTransitions?transitions:params.type==="drift"?drift:eras;
         return {mode,observed_months:ordered.length,qualified_months:qualifiedMonths,sparse_months:sparse,unobserved_months:unknownMonths,era_count:eras.length,transition_count:transitions.length,rules,...paginate(selected,params)};
     }
     const years=new Map();

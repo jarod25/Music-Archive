@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.22 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.23 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -270,3 +270,7 @@ The Research page adds data quality/coverage, current collection vs positive-dur
 ## Musical eras, DNA and chaos (0.7.22)
 
 The Research page adds three evidence-based views: monthly artist-share segmentation, annual artist profiles and explicitly defined playlist/observed-session transitions. Thresholds, exclusions, known-metadata denominators and missing periods are documented in [the research methodology](docs/music-research.md). No genre or language is inferred; no actual playback queue, true discovery date or confirmed era is reconstructed. No new persistence or dependencies.
+
+## Research refinements (0.7.23)
+
+Detected eras include representative tracks ranked by observed duration; fixed three-month gradual-drift signals require two moderate monthly shifts and a net redistribution of at least 60%. Directional playlist overlap and monthly changes have accessible meter views. Playlist history includes distinct-identity retention, disappearance and return across recorded snapshots, not proof of uninterrupted retention. Worker lifecycle guards prevent late events from an abandoned worker affecting a new session. See the research methodology.

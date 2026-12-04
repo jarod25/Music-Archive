@@ -30,7 +30,18 @@ export function compareSnapshots(a,b,params={}){
     return {a:a.version,b:b.version,added:added.length,removed:removed.length,shared:sharedB.length,reordered:reordered.length,
         total:rows.length,offset,page_size:100,rows:rows.slice(offset,offset+100).map(x=>({uri:x.uri,title:x.title,artist:x.artist,position_a:lm.get(x.key)?.position??null,position_b:rm.get(x.key)?.position??null}))};
 }
+export function snapshotRetention(versions,params={}){
+    const seen=new Map();let previous=new Set(),latest=new Set();
+    for(const v of versions){
+        latest=new Set();for(const t of v.tracks){const id=identity(t);if(latest.has(id))continue;latest.add(id);let r=seen.get(id);if(!r){r={id,title:t.title,artist:t.artist||null,first:v.version,last:v.version,observations:0,returns:0};seen.set(id,r);}else if(!previous.has(id))r.returns++;r.last=v.version;r.observations++;}previous=latest;
+    }
+    const mode=params.mode||"retained",q=(params.q||"").toLowerCase();let retained=0,removed=0,returned=0;const rows=[];
+    for(const r of seen.values()){const present=latest.has(r.id),all=r.observations===versions.length;if(all)retained++;if(!present)removed++;if(r.returns)returned++;if((mode==="retained"&&all||mode==="absent"&&!present||mode==="returned"&&r.returns)&&(!q||(r.title+" "+(r.artist||"")).toLowerCase().includes(q)))rows.push({...r,present});}
+    rows.sort((a,b)=>b.observations-a.observations||b.returns-a.returns||(a.id<b.id?-1:a.id>b.id?1:0));const offset=Math.max(0,Math.floor(Number(params.offset)||0));
+    return {versions:versions.length,distinct:seen.size,retained,removed,returned,total:rows.length,offset,page_size:50,rows:rows.slice(offset,offset+50)};
+}
 export function snapshotView(versions,params={}){
+    if(["retained","absent","returned"].includes(params.mode))return snapshotRetention(versions,params);
     const list=versions.map((v,i)=>{
         const prev=versions[i-1],d=prev?compareSnapshots(prev,v):null;
         return {version:v.version,observed_at:v.observed_at,tracks:v.tracks.length,added:d?.added??null,removed:d?.removed??null,reordered:d?.reordered??null};
