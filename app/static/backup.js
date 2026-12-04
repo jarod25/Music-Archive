@@ -1,8 +1,9 @@
+import {sameSequence} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 // Portable, normalized browser backup. Restore validates before replacing any store.
 import {timestamp} from "./local-core.js";
-const FORMAT="music-archive-backup",VERSION=1,MAX=600*1024*1024;
+const FORMAT="music-archive-backup",VERSION=2,MAX=600*1024*1024;
 const object=v=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const string=v=>typeof v==="string"&&v.length<=100000;
 const maybe=v=>v===null||v===undefined||string(v);
@@ -19,7 +20,7 @@ export function makeBackup(s){
 export async function validateBackup(body){
     if(!(body instanceof Blob)||body.size>MAX)fail();
     let s;try{s=JSON.parse(await body.text());}catch{fail();}
-    if(!object(s)||s.format!==FORMAT||s.version!==VERSION||!["playlists","events","wrapped","albums"].every(k=>Array.isArray(s[k])))fail();
+    if(!object(s)||s.format!==FORMAT||![1,VERSION].includes(s.version)||!["playlists","events","wrapped","albums"].every(k=>Array.isArray(s[k])))fail();
     const names=new Set(),ids=new Set(),playIds=new Set(),years=new Set(),albumIds=new Set();
     const playlists=s.playlists.map(p=>{
         if(!object(p)||!integer(p.id)||p.id<1||ids.has(p.id)||!string(p.name)||!p.name||p.name.length>250||names.has(p.name)||!Array.isArray(p.tracks))fail();
@@ -46,5 +47,6 @@ export async function validateBackup(body){
             return {version:v.version,observed_at:v.observed_at,tracks:v.tracks.map(t=>{if(!object(t)||!string(t.title)||!t.title||!maybe(t.uri)||!maybe(t.artist))fail();return pick(t,["uri","title","artist"]);})};
         })};
     });
+    for(const h of history){if(h.versions.length&&!sameSequence(h.versions.at(-1).tracks,playlists.find(p=>p.id===h.playlist_id).tracks))fail();}
     return {playlists,events,wrapped,albums,snapshots:history};
 }

@@ -236,6 +236,7 @@ def main():
             expect(page.locator("#demo-banner")).to_be_visible()
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
             page.goto(base + "/#playlists")
+            page.get_by_role("button", name="Collections", exact=True).click()
             page.get_by_role("button", name="Demo collection", exact=True).click()
             page.get_by_role("button", name="Playlist history").click()
             expect(page.locator("#snapshot-form")).to_be_visible()
