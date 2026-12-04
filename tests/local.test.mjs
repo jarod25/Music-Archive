@@ -244,3 +244,35 @@ test("custom playlist labels preserve source identity, survive import and option
     assert.throws(()=>validatePlaylistLabel("bad\nname"));
     clearMemory();
 });
+
+import {collectHistory} from "../app/static/local-core.js";
+import {createHash} from "node:crypto";
+test("bounded history import preserves previous fingerprints and reports exact progress",async()=>{
+    const source={ts:"2026-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Demo",spotify_track_uri:"spotify:track:demo",ip_addr:"private"};
+    const raw=JSON.stringify([...Array.from({length:1030},(_,i)=>({...source,ts:new Date(Date.UTC(2026,0,1)+i*1000).toISOString()})),source,{episode_name:"Podcast",ts:source.ts,ms_played:10}]);
+    const parsed=parseHistory(raw).events;
+    const old=await fingerprint(parsed);
+    assert.deepEqual(old.map(x=>x.id),parsed.map(x=>createHash("sha256").update(x.identity).digest("hex")));
+    const existing=new Map([[old[0].id,old[0]]]),progress=[];
+    const result=await collectHistory(raw,existing,p=>progress.push(p));
+    assert.equal(existing.size,1);
+    assert.equal(result.staged.size,1029);assert.equal(result.excluded,1);assert.equal(result.duplicates,2);
+    assert.deepEqual([...result.staged.keys()],[...new Set(old.map(x=>x.id))].slice(1));
+    assert.deepEqual(progress[0],{stage:"history",done:0,total:1032});
+    assert.deepEqual(progress.at(-1),{stage:"history",done:1032,total:1032});
+    assert.equal(JSON.stringify([...result.staged.values()]).includes("private"),false);
+    clearMemory();
+    const messages=[];
+    const a=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])},p=>messages.push(p));
+    assert.equal(a.plays,1030);assert.equal(a.duplicates,1);assert.equal(a.excluded,1);
+    assert.equal(messages[0].stage,"entry");assert.equal(messages.at(-1).done,1032);
+    const b=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])});
+    assert.equal(b.plays,0);assert.equal(b.duplicates,1031);
+    await assert.rejects(()=>memoryApi("import?filename=broken.json",{method:"POST",body:new Blob(["not JSON"])}));
+    assert.equal((await memoryApi("stats")).events,1030);
+    clearMemory();
+});
+test("ZIP extraction rejects a declaration smaller than actual output",async()=>{
+    const [entry]=zipEntries(makeZip("Track URI,Track Name\nspotify:track:1,Demo\n",8));
+    await assert.rejects(()=>extractEntry({...entry,length:entry.length-1}));
+});

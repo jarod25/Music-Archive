@@ -31,8 +31,8 @@ function applyLanguage(value){
     $("#privacy-footer").textContent=t(localMode?"Imported data is discarded when you leave or reload.":production?"Public listening statistics · read only":"Keep this preview private");
 }
 applyLanguage(readPref("music-archive-language","en"));
-const api=async(path,options)=>{
-    if(localMode)return localApi(path,options);
+const api=async(path,options,onProgress)=>{
+    if(localMode)return localApi(path,options,onProgress);
     if(production&&options?.method&&options.method!=="GET")throw Error("Read-only archive.");
     if(path.startsWith("analysis?"))return serverAnalysis(path);
     const response=await fetch("api/"+path,options),data=await response.json();
@@ -485,19 +485,25 @@ function imports(){
     $("#upload").onsubmit=async e=>{
         e.preventDefault();if(importing)return;importing=true;
         const btn=e.target.querySelector("button"),files=Array.from($("#files").files),messages=[];btn.disabled=true;
+        const progress=$("#import-progress"),bar=$("#import-bar"),label=$("#import-progress-text");progress.hidden=false;
+        const show=(i,file,p)=>{const prefix=t("File {n} of {total}: {file}",{n:fmt(i+1),total:fmt(files.length),file:file.name});
+            const member=p?t("Archive member {n} of {total}: {file}",{n:fmt(p.entry),total:fmt(p.totalEntries),file:p.name}):"";
+            label.textContent=[prefix,member,p?.stage==="history"?t("History records processed: {n} / {total}",{n:fmt(p.done),total:fmt(p.total)}):t("Reading file…")].filter(Boolean).join(" — ");
+            if(p?.stage==="history"&&p.total>0){bar.max=p.total;bar.value=p.done;}else bar.removeAttribute("value");};
         try{
-            for(const file of files){
-                $("#status").textContent=t("Importing {file}…",{file:file.name});
-                try{const r=await api("import?filename="+encodeURIComponent(file.name),{method:"POST",body:file});messages.push(t("{file}: {entries} entries, {plays} new events, {excluded} excluded, {albums} saved albums",{file:file.name,entries:fmt(r.entries),plays:fmt(r.plays),excluded:fmt(r.excluded),albums:fmt(r.saved_albums)}),...r.warnings);}
+            for(const [i,file] of files.entries()){
+                show(i,file);$("#status").textContent=t("Importing {file}…",{file:file.name});
+                try{const r=await api("import?filename="+encodeURIComponent(file.name),{method:"POST",body:file},p=>show(i,file,p));messages.push(t("{file}: {entries} entries, {plays} new events, {excluded} excluded, {albums} saved albums",{file:file.name,entries:fmt(r.entries),plays:fmt(r.plays),excluded:fmt(r.excluded),albums:fmt(r.saved_albums)})+(Number.isInteger(r.duplicates)?" · "+t("{n} duplicate events",{n:fmt(r.duplicates)}):""),...r.warnings);}
                 catch(err){messages.push(file.name+": "+t("Import failed")+" — "+translateError(err));}
             }
             await refresh();$("#status").textContent=messages.join("\n");
-        }finally{importing=false;btn.disabled=false;}
+        }finally{importing=false;btn.disabled=false;progress.hidden=true;bar.removeAttribute("value");}
     };
     $("#wrapped").onsubmit=async e=>{e.preventDefault();if(importing)return;const f=new FormData(e.target);try{await api("wrapped",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[f.get("year")]:Number(f.get("minutes"))})});await refresh();$("#status").textContent=t("Wrapped saved.");}catch(err){$("#status").textContent=translateError(err);}};
 }
 async function refresh(){
     const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)&&!(production&&hash==="imports")?hash:"overview";
+    root.setAttribute("aria-busy","true");$("#loading-indicator").hidden=false;
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
@@ -516,9 +522,10 @@ async function refresh(){
         if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
         if(page==="overview")overview();else if(page==="recap")await recapView(ticket);else if(page==="movements")await movements(ticket);else if(page==="evolution")await evolution(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
+    finally{if(ticket===run){root.setAttribute("aria-busy","false");$("#loading-indicator").hidden=true;}}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
-window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();$("#heading").setAttribute("tabindex","-1");$("#heading").focus({preventScroll:true});window.scrollTo(0,0);});
+window.addEventListener("hashchange",()=>{if(location.hash==="#content"){root.focus();return;}root.innerHTML=empty("Loading…");activePlaylist=pendingPlaylist;pendingPlaylist=null;if(activePlaylist!==null){offset=0;query="";libraryTab="collections";}if(pendingEvolution){evolutionSettings=null;evolutionEntity=pendingEvolution.entity;}rankQuery="";$("#status").textContent="";refresh();$("#heading").setAttribute("tabindex","-1");$("#heading").focus({preventScroll:true});window.scrollTo(0,0);});
 ["year","tz","until"].forEach(id=>$("#"+id).onchange=()=>{timelineMode=null;$("#status").textContent="";refresh();});
 $("#clearfilters").onclick=()=>{$("#year").value="all";$("#tz").value="UTC";$("#until").value="";timelineMode=null;$("#status").textContent="";refresh();};
 refresh();

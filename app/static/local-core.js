@@ -67,32 +67,58 @@ export function parseAlbums(input) {
     }
     return [...albums.values()];
 }
-export function parseHistory(input) {
+function historyArray(input){
     const data=JSON.parse(input);
     if(!Array.isArray(data)|| (data.length && !data.some(r=>r && typeof r==="object" && "ts" in r && "ms_played" in r))) throw Error("Expected an Extended Streaming History JSON array");
-    const events=[];let excluded=0;
-    for(const r of data){
-        if(!r||typeof r!=="object"){excluded++;continue;}
-        const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
-        if(!ts||!title){excluded++;continue;}
-        const uri=text(r.spotify_track_uri),artist=text(r.master_metadata_album_artist_name),album=text(r.master_metadata_album_album_name),ms=number(r.ms_played);
-        const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
-        // Fingerprint input deliberately excludes IP, account identifiers and user agent.
-        const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
-        events.push({identity,ts,uri,title,artist,album,ms,skipped,shuffle,country});
-    }
+    return data;
+}
+function historyEvent(r){
+    if(!r||typeof r!=="object")return null;
+    const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
+    if(!ts||!title)return null;
+    const uri=text(r.spotify_track_uri),artist=text(r.master_metadata_album_artist_name),album=text(r.master_metadata_album_album_name),ms=number(r.ms_played);
+    const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
+    // Keep the existing identity format for compatibility with earlier backups.
+    const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
+    return {identity,ts,uri,title,artist,album,ms,skipped,shuffle,country};
+}
+export function parseHistory(input){
+    const data=historyArray(input),events=[];let excluded=0;
+    for(const r of data){const e=historyEvent(r);if(e)events.push(e);else excluded++;}
     return {events,excluded};
 }
-export async function fingerprint(events) {
-    // Bounded batches avoid thousands of simultaneous Web Crypto calls.
-    const enc=new TextEncoder(), result=[];
-    for(let i=0;i<events.length;i+=512){
-        result.push(...await Promise.all(events.slice(i,i+512).map(async ({identity,...e})=>{
-            const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
-            return {...e,id:Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("")};
-        })));
-    }
+const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
+async function hashBatch(batch,enc){
+    return Promise.all(batch.map(async ({identity,...e})=>{
+        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
+        let id="";for(const b of bytes)id+=hex[b];
+        return {...e,id};
+    }));
+}
+export async function fingerprint(events){
+    const enc=new TextEncoder(),result=[];
+    for(let i=0;i<events.length;i+=512)result.push(...await hashBatch(events.slice(i,i+512),enc));
     return result;
+}
+// Parse one JSON member at a time; normalize/hash bounded batches and release raw records.
+// Stage only new IDs until this member has finished, preserving file-level atomicity.
+export async function collectHistory(input,existing,report=()=>{}){
+    const data=historyArray(input),total=data.length,staged=new Map(),enc=new TextEncoder();
+    let excluded=0,duplicates=0;
+    report({stage:"history",done:0,total});
+    for(let i=0;i<total;i+=512){
+        const batch=[],end=Math.min(i+512,total);
+        for(let j=i;j<end;j++){
+            const e=historyEvent(data[j]);data[j]=null;
+            if(e)batch.push(e);else excluded++;
+        }
+        for(const e of await hashBatch(batch,enc)){
+            if(existing.has(e.id)||staged.has(e.id))duplicates++;
+            else staged.set(e.id,e);
+        }
+        if(end===total||end%8192===0)report({stage:"history",done:end,total});
+    }
+    return {staged,excluded,duplicates};
 }
 const sortedSeries = m => [...m].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms}));
 const addCount=(m,k,n)=>m.set(k,(m.get(k)||0)+n);

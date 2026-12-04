@@ -1,5 +1,10 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "File {n} of {total}: {file}":"Fichier {n} sur {total} : {file}",
+    "Archive member {n} of {total}: {file}":"Élément {n} sur {total} de l’archive : {file}",
+    "History records processed: {n} / {total}":"Événements traités : {n} / {total}",
+    "Reading file…":"Lecture du fichier…",
+    "{n} duplicate events":"{n} événements en double",
     "Playlist display name":"Nom affiché de la playlist",
     "Save name":"Enregistrer le nom",
     "Reset name":"Réinitialiser le nom",

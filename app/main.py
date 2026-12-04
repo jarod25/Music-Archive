@@ -11,6 +11,7 @@ import subprocess
 import re
 from threading import BoundedSemaphore
 import zipfile
+import zlib
 from collections import Counter
 from functools import lru_cache
 from contextlib import contextmanager
@@ -29,7 +30,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.7", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.8", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
@@ -43,6 +44,12 @@ async def reject_cross_site(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Cross-site writes are not allowed"}, status_code=403)
     response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if MODE == "prod" or request.url.path == "/" or request.url.path.startswith("/assets/"):
+        response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.scdn.co; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
     if MODE == "prod" and request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -203,6 +210,8 @@ def import_json(c, raw):
     return c.total_changes - before, excluded
 
 def import_archive(raw, filename):
+    if len(raw) > MAX_BYTES:
+        raise ValueError("File exceeds 150 MiB")
     result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, warnings=[])
     def process(c, path, blob):
         name, ext = Path(path).stem, Path(path).suffix.lower()
@@ -234,10 +243,20 @@ def import_archive(raw, filename):
         if filename.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(raw)) as z:
                 items = [i for i in z.infolist() if not i.is_dir() and Path(i.filename).suffix.lower() in (".csv", ".json") and "__MACOSX" not in i.filename]
-                if len(items) > 1000 or sum(i.file_size for i in items) > MAX_BYTES * 4:
+                if len(z.infolist()) > 10000 or len(items) > 1000 or sum(i.file_size for i in items) > MAX_BYTES * 4:
                     raise ValueError("Archive exceeds extraction limits")
                 for i in items:
-                    accepted += process(c, i.filename, z.read(i))
+                    try:
+                        if i.flag_bits & 1 or i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                            raise ValueError("Unsupported or encrypted ZIP member")
+                        with z.open(i) as member:
+                            blob = member.read(i.file_size + 1)
+                        if len(blob) != i.file_size:
+                            raise ValueError("ZIP length mismatch")
+                    except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError, EOFError, zlib.error) as exc:
+                        result["warnings"].append(f"{Path(i.filename).name}: {exc}")
+                        continue
+                    accepted += process(c, i.filename, blob)
         else:
             accepted += process(c, filename, raw)
         if not accepted:
