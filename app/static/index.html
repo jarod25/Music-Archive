@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>Music Archive</title>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.scdn.co; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/style.css">
   <script type="module" src="assets/app.js"></script>
 </head>
@@ -31,7 +34,7 @@
       <label class="preference"><span data-i18n="Language">Language</span><select id="language" aria-label="Language"><option value="en">English</option><option value="fr">Français</option></select></label>
       <label class="preference"><span data-i18n="Accent">Accent</span><select id="theme" aria-label="Accent theme"><option value="mint">Mint</option><option value="copper">Copper</option></select></label>
     </div>
-    <footer><span class="status-dot"></span><span id="workspace-mode">Single-user preview</span><small>Music Archive / v0.7.7</small></footer>
+    <footer><span class="status-dot"></span><span id="workspace-mode">Single-user preview</span><small>Music Archive / v0.7.8</small></footer>
   </aside>
   <main>
     <header class="page-header"><div><h1 id="heading">Overview</h1><p id="description"></p></div><a class="button primary" data-import-only href="#imports" data-i18n="Import data">Import data</a></header>
@@ -42,6 +45,8 @@
       <button id="clearfilters" class="text-button" data-i18n="Clear filters">Clear filters</button>
       <p data-i18n="Filters apply to listening history only.">Filters apply to listening history only.</p>
     </section>
+    <div id="loading-indicator" role="status" hidden><span class="loading-mark" aria-hidden="true"></span><span data-i18n="Loading…">Loading…</span></div>
+    <div id="import-progress" hidden><progress id="import-bar" aria-labelledby="import-progress-text"></progress><p id="import-progress-text" role="status" aria-live="polite"></p></div>
     <div id="status" role="status" aria-live="polite"></div>
     <section id="content" tabindex="-1" aria-live="off"></section>
     <footer class="fineprint"><span data-i18n="Independent open-source project">Independent open-source project</span> · <span data-i18n="No Spotify API required">No Spotify API required</span> · <span id="privacy-footer">Keep this preview private</span></footer>

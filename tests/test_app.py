@@ -164,3 +164,23 @@ def test_owner_playlist_labels_preserve_source_and_public_read_only(client, monk
     assert client.get("/api/playlists/"+str(row["id"])).json()["playlist"]["display_name"] == "My _ custom 🎵"
     assert client.get("/api/analysis",params=dict(kind="search",type="playlists",q="custom")).json()["rows"][0]["name"] == "My _ custom 🎵"
     assert client.post("/api/playlists/"+str(row["id"])+"/label",json={"label":"Changed"}).status_code == 405
+
+def test_security_headers_and_partial_zip_import(client, monkeypatch):
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w") as z:
+        z.writestr("good.csv","Track URI,Track Name\nspotify:track:one,Demo\n")
+        z.writestr("bad.csv","Track URI,Track Name\nspotify:track:two,Bad\n",compress_type=zipfile.ZIP_BZIP2)
+    res=upload(client,"sample.zip",buf.getvalue())
+    assert res.status_code == 200 and res.json()["playlists"] == 1
+    assert len(res.json()["warnings"]) == 1
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    response=client.get("/")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert client.get("/api/stats").headers["cache-control"] == "no-store"
+    assert client.get("/assets/favicon.svg").status_code == 200

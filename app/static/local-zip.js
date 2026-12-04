@@ -43,16 +43,15 @@ export async function extractEntry(entry){
         let stream;
         try{stream=new Blob([entry.bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));}
         catch{throw Error("Raw DEFLATE is unavailable. Extract the ZIP and import individual files.");}
-        const reader=stream.getReader(),chunks=[];let size=0;
+        const reader=stream.getReader();result=new Uint8Array(entry.length);let size=0;
         try{
             while(true){
                 const {done,value}=await reader.read();if(done)break;
-                size+=value.length;
-                if(size>entry.length){await reader.cancel();throw Error("ZIP decompressed length exceeds declaration");}
-                chunks.push(value);
+                if(size+value.length>entry.length){await reader.cancel();throw Error("ZIP decompressed length exceeds declaration");}
+                result.set(value,size);size+=value.length;
             }
         }finally{reader.releaseLock();}
-        result=new Uint8Array(size);let offset=0;for(const c of chunks){result.set(c,offset);offset+=c.length;}
+        if(size!==entry.length)throw Error("ZIP length or checksum mismatch");
     }
     if(result.length!==entry.length||crc32(result)!==entry.crc)throw Error("ZIP length or checksum mismatch");
     return decode.decode(result);

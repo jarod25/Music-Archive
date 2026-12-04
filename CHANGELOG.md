@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.8 — import progress and defensive hardening
+
+- Bounded normalization/hash batches preserve existing IDs, stage new events per JSON member, and expose exact record progress and duplicate counts.
+- Single-buffer ZIP decompression and stricter server ZIP member limits; unsupported members are reported.
+- Loading status, import progress, local favicon, restrictive CSP and production security headers.
+- Regression checks for compatibility, partial archives and security headers.
+
 ## 0.7.7 — playlist labels and quality improvements
 
 - Custom display names in the temporary DEV session, preserved through re-import and optional backups; offline owner-only labels in PROD.

@@ -31,6 +31,8 @@ def main():
             context = browser.new_context()
             page = context.new_page()
             errors, unexpected = [], []
+            csp_violations = []
+            page.add_init_script("window.__cspViolations=[];document.addEventListener('securitypolicyviolation',e=>window.__cspViolations.push(e.violatedDirective))")
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("request", lambda r: unexpected.append(r.url) if not r.url.startswith(base) or "/api/" in r.url else None)
             page.goto(base + "/#imports")
@@ -65,6 +67,10 @@ def main():
             expect(page.locator("#status")).to_contain_text("1 new events", timeout=20000)
             upload()
             expect(page.locator("#status")).to_contain_text("history.json: 0 entries, 0 new events", timeout=20000)
+            expect(page.locator("#status")).to_contain_text("1 duplicate events")
+            expect(page.locator("#import-progress")).to_be_hidden()
+            expect(page.locator("#loading-indicator")).to_be_hidden()
+            assert page.evaluate("window.__cspViolations") == []
             page.get_by_role("link", name="Search archive", exact=True).click()
             page.locator("#archive-search [name=q]").fill("Example Song")
             page.locator("#archive-search button").click()
@@ -199,6 +205,7 @@ def main():
             page.locator("#language").select_option("fr")
             expect(page.get_by_role("button", name="Télécharger le PNG")).to_be_visible()
             page.locator("#language").select_option("en")
+            assert page.evaluate("window.__cspViolations") == []
             assert not errors, errors
             assert not unexpected, unexpected
             assert page.evaluate("indexedDB.databases().then(dbs => dbs.length)") == 0
