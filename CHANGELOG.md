@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.20 — indexed query scopes and reproducible CI
+
+- Use indexed date candidate ranges with exact local-day filters and independent global coverage/year discovery.
+- Push selective entity filters into SQLite, add an additive artist/album index, and skip irrelevant history for playlist-only searches.
+- Benchmark selected-year/entity requests, pin existing Actions commits and expose optional five-million-event CI stress testing.
+
 ## 0.7.19 — large backups, local clocks and container inventory
 
 - Build portable JSON backup blobs in chunks and restore from streamed UTF-8 rows into a staged normalized event map.

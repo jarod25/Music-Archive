@@ -567,3 +567,45 @@ def test_public_privacy_projection_and_error_headers(client, monkeypatch):
         assert "PRIVATE-FIXTURE-error" not in response.text
         assert response.headers["cache-control"]=="no-store"
         assert response.headers["x-content-type-options"]=="nosniff"
+
+
+def test_indexed_stats_scopes_match_exhaustive_timezone_boundaries(client):
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+    stamps=["2011-12-30T09:59:59Z","2011-12-30T10:00:00Z","2013-12-31T23:59:59Z","2014-01-01T00:00:00Z","2024-03-10T06:59:59Z","2024-03-10T07:00:00Z","2024-12-31T23:59:59Z","2025-01-01T00:00:00Z"]
+    records=[event(ts,1000 if i%2 else 0,title="Song "+str(i),skipped=i%2==0) for i,ts in enumerate(stamps)]
+    assert upload(client,"history.json",json.dumps(records)).status_code==200
+    for tz in ("UTC","Asia/Tokyo","America/New_York","Pacific/Apia","Asia/Kathmandu","Australia/Lord_Howe"):
+        zone=ZoneInfo(tz)
+        days=[datetime.fromisoformat(ts.replace("Z","+00:00")).astimezone(zone).date() for ts in stamps]
+        years=sorted({str(d.year) for d in days},key=int)
+        for year,since,until in (("all","",""),("2014","",""),("2025","",""),("2020","",""),("all","2024-12-31","2025-01-01"),("2024","2025-01-01","2025-01-02")):
+            selected=[i for i,d in enumerate(days) if (year=="all" or d.year==int(year)) and (not since or d>=date.fromisoformat(since)) and (not until or d<=date.fromisoformat(until))]
+            r=client.get("/api/stats",params=dict(tz=tz,year=year,since=since,until=until))
+            assert r.status_code==200
+            value=r.json()
+            assert value["events"]==len(selected)
+            assert value["total_ms"]==sum(records[i]["ms_played"] for i in selected)
+            assert value["available_years"]==years
+            assert value["history_start"]=="2011-12-30T09:59:59.000Z"
+            assert value["history_end"]=="2025-01-01T00:00:00.000Z"
+
+
+def test_entity_sql_scope_matches_full_shared_engine(client):
+    from app.engine import run_analysis
+    rows=[
+        dict(ts="2024-01-01T00:00:00Z",ms_played=1000,master_metadata_track_name="Été",master_metadata_album_artist_name="A",master_metadata_album_album_name="B",spotify_track_uri="spotify:track:1"),
+        dict(ts="2024-01-02T00:00:00Z",ms_played=2000,master_metadata_track_name="Été",master_metadata_album_artist_name="A",master_metadata_album_album_name="B"),
+        dict(ts="2024-01-03T00:00:00Z",ms_played=3000,master_metadata_track_name="Été",master_metadata_album_artist_name=None,master_metadata_album_album_name=None),
+        dict(ts="2024-01-04T00:00:00Z",ms_played=4000,master_metadata_track_name="Other",master_metadata_album_artist_name="Unknown artist",master_metadata_album_album_name="Unknown album"),
+        dict(ts="2024-01-05T00:00:00Z",ms_played=5000,master_metadata_track_name="Literal",master_metadata_album_artist_name="Z",spotify_track_uri='["A","Été"]'),
+        dict(ts="2024-01-06T00:00:00Z",ms_played=0,master_metadata_track_name="Été",master_metadata_album_artist_name="A",spotify_track_uri="spotify:track:1"),
+    ]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    source=main._analytics_source(True)
+    for kind,entity in (("artists","A"),("artists","Unknown artist"),("artists","absent"),("albums",'["A","B"]'),("albums",'["Unknown artist","Unknown album"]'),("tracks","spotify:track:1"),("tracks",'["A","Été"]'),("tracks",'["Unknown artist","Été"]')):
+        params=dict(kind="entity",type=kind,entity=entity,tz="Asia/Tokyo",year="all",since="2024-01-02",until="2024-01-06")
+        expected=run_analysis(main.ROOT/"analysis-cli.mjs",params,[],source["events"])
+        response=client.get("/api/analysis",params=params)
+        assert response.status_code==200
+        assert response.json()==expected

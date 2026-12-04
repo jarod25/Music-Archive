@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.19 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.20 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -258,3 +258,7 @@ The Python-to-Node bridge now streams normalized NDJSON through a pipe rather th
 ## Portable large backups, timezone hot path and container audit (0.7.19)
 
 Portable backup format remains JSON v2 (v1 accepted), with a 600 MiB total limit. Export constructs small Blob chunks rather than one giant string. Restore incrementally decodes UTF-8 and validates each top-level array record; one record is limited to 150 Mi characters and duplicate top-level keys are rejected. The session is only replaced after full validation, including snapshot references, and the staged event map becomes the active store without rebuilding it. Existing and staged sessions may coexist during validation, so restoring on a low-memory device still needs care. CI adds a 500,000-event backup/restore roundtrip. Shared local timezone conversion uses verified compact Intl formatting with a formatToParts fallback, preserving IANA conversion and DST boundaries. Tables can receive keyboard focus for horizontal scrolling and new server resource-limit messages are localized. Container OS/package inventory uses the official Grype v0.122.1 Linux amd64 release binary with pinned SHA-256, scans the locally built image archive, and reports findings without automatically failing on vulnerability severity; scanner errors still fail CI. Review findings before deployment. No real data is shipped.
+
+## Indexed query scopes and reproducible CI (0.7.20)
+
+PROD stats use indexed UTC candidate bounds for selected dates/years, followed by exact local-date filtering. Global available years and coverage are independently recovered by indexed seeks and exact checks at UTC year boundaries. Entity queries stream only matching candidates (including unknown metadata and missing URI identities) and the shared engine still performs exact identity matching. An additive artist/album index accelerates selective queries at the cost of additional database space and ingestion work; initialize or migrate offline with the owner CLI. Playlist-only search skips unnecessary history, while decades and chronological queries safely narrow future events where possible. CI benchmarks a filtered year and an entity lookup, pins the existing GitHub Actions to immutable commit SHAs, and offers a manual 5-million-event stress option in the existing workflow (default remains two million). The manual option is not a capacity claim until it has actually succeeded. The public service remains read-only and the production data remains offline until publication is explicitly chosen.
