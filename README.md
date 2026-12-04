@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.30 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.31 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -302,3 +302,7 @@ SQLite analysis rows travel to the Node subprocess as fixed-width JSON arrays in
 ## Compressed portable backups (0.7.30)
 
 DEV optionally exports a gzip-compressed copy of the same version-2 JSON backup (`.json.gz`). Browser-native compression is streamed from bounded serialization chunks; no complete uncompressed JSON Blob is created. Restore detects gzip by magic bytes, not extension, and streams decompression through the existing transactional validator. Compressed input/output remains limited to 600 MiB and expanded content to 2 GiB; individual parser values retain their existing limit. Plain JSON compatibility is unchanged. The compressed Blob and restored event store still require memory; large restores may exceed device capacity, particularly when replacing a populated session. Compression is not encryption. The regular CI tests a 500k-event compressed roundtrip; five-million-event backup capacity is not yet established by that test. Keep original exports.
+
+## Container release gate and resource policy (0.7.31)
+
+CI now parses the scanner's JSON inventory and fails on every critical match and every high-severity match with a known fix (`fix.state=fixed`). It still reports residual high findings, including unpatched or unknown states; a green gate does not certify an image as secure. Invalid scan results fail closed. The Compose deployment uses one concurrent expensive calculation by default to reduce peak memory pressure; `MUSIC_ARCHIVE_ANALYSIS_SLOTS` accepts 1–4 (standalone default 2). This is not a total memory ceiling; select heap/concurrency limits for the host. Container Uvicorn disables access logs (which may contain query strings with listening entities) and the Server header. Reverse-proxy access logs require separate configuration. Review residual vulnerabilities, TLS, rate limiting and all public fields before deployment.
