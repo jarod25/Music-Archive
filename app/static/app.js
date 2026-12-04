@@ -2,6 +2,17 @@ import {localApi, clearLocalData} from "./local-api.js";
 const localMode = document.documentElement.dataset.mode === "local";
 const $ = s => document.querySelector(s);
 const root = $("#content");
+const themeControl = $("#theme");
+function applyTheme(value) {
+    const theme = value === "copper" ? "copper" : "mint";
+    document.documentElement.dataset.theme = theme;
+    themeControl.value = theme;
+    try { localStorage.setItem("music-archive-theme", theme); } catch {}
+}
+let initialTheme = "mint";
+try { initialTheme = localStorage.getItem("music-archive-theme") || "mint"; } catch {}
+applyTheme(initialTheme);
+themeControl.addEventListener("change", e => applyTheme(e.target.value));
 const fmt = n => Number(n || 0).toLocaleString();
 const hours = ms => (ms / 3600000).toLocaleString(undefined, {maximumFractionDigits: 1}) + " h";
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
@@ -30,10 +41,10 @@ function line(items, unit) {
     const x = i => 48 + i*580/Math.max(1,items.length-1), y = v => 190-v/max*170;
     const points = items.map((v,i)=>x(i)+","+y(v.value)).join(" ");
     let svg = '<svg class="chart" viewBox="0 0 660 225" role="img" aria-label="Timeline">';
-    for (const t of [0,.25,.5,.75,1]) svg += '<line x1="48" x2="628" y1="'+y(max*t)+'" y2="'+y(max*t)+'" stroke="#393442"/><text x="40" y="'+(y(max*t)+4)+'" text-anchor="end">'+fmt(Math.round(max*t))+'</text>';
-    svg += '<polygon fill="#a78bfa" opacity=".12" points="'+x(0)+',190 '+points+' '+x(items.length-1)+',190"/><polyline points="'+points+'" fill="none" stroke="#b7a5ff" stroke-width="2.5"/>';
+    for (const t of [0,.25,.5,.75,1]) svg += '<line x1="48" x2="628" y1="'+y(max*t)+'" y2="'+y(max*t)+'" class="gridline"/><text x="40" y="'+(y(max*t)+4)+'" text-anchor="end">'+fmt(Math.round(max*t))+'</text>';
+    svg += '<polygon class="area" points="'+x(0)+',190 '+points+' '+x(items.length-1)+',190"/><polyline points="'+points+'" fill="none" class="series" stroke-width="2.5"/>';
     items.forEach((v,i)=>{
-        svg += '<circle cx="'+x(i)+'" cy="'+y(v.value)+'" r="3" fill="#b7a5ff"><title>'+esc(v.name)+': '+fmt(v.value)+' '+esc(unit)+'</title></circle>';
+        svg += '<circle cx="'+x(i)+'" cy="'+y(v.value)+'" r="3" class="point"><title>'+esc(v.name)+': '+fmt(v.value)+' '+esc(unit)+'</title></circle>';
         if (i%Math.max(1,Math.ceil(items.length/6))===0 || i===items.length-1) svg += '<text x="'+x(i)+'" y="213" text-anchor="middle">'+esc(v.name)+'</text>';
     });
     return svg+'</svg>';
@@ -66,7 +77,7 @@ function rank(page) {
 function records() {
     const labels=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"], max=Math.max(1,...data.heat.flat());
     let heat='<div class="heat"><span></span>'+Array.from({length:24},(_,i)=>'<span>'+(i%3===0?i:"")+'</span>').join("");
-    data.heat.forEach((row,i)=>{heat+='<span>'+labels[i]+'</span>'+row.map((v,h)=>'<i style="background:rgba(171,145,255,'+(v?.18+.82*v/max:.07)+')" title="'+labels[i]+" "+h+":00 · "+hours(v)+'"></i>').join("");});
+    data.heat.forEach((row,i)=>{heat+='<span>'+labels[i]+'</span>'+row.map((v,h)=>'<i style="--intensity:'+(v?.18+.82*v/max:.07)+'" title="'+labels[i]+" "+h+":00 · "+hours(v)+'"></i>').join("");});
     root.innerHTML=missing()+cards(["day","week","month","year"].map(k=>["Record "+k,data.records[k]?hours(data.records[k].ms):"—",data.records[k]?.label||"No data"]))+
     panel("Monthly listening","Duration attributed to event end in the selected time zone",line(timeSeries(data.months),"h"))+
     panel("Weekly rhythm",data.tz,heat+'</div>')+'<div class="split">'+panel("Countries","Connection country in the export",bars(timeSeries(data.countries)))+

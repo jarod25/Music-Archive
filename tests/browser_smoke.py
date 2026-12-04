@@ -33,6 +33,17 @@ def main():
             page.on("request", lambda r: unexpected.append(r.url) if not r.url.startswith(base) or "/api/" in r.url else None)
             page.goto(base + "/#imports")
             expect(page.locator("#files")).to_be_visible()
+            theme = page.locator("#theme")
+            expect(theme).to_have_value("mint")
+            accent = lambda: page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase()")
+            assert accent() == "#42d9a0"
+            theme.select_option("copper")
+            assert accent() == "#e9a064"
+            page.reload()
+            expect(theme).to_have_value("copper")
+            assert accent() == "#e9a064"
+            theme.select_option("mint")
+            assert accent() == "#42d9a0"
             def upload():
                 page.locator("#files").set_input_files([
                     {"name":"demo.zip","mimeType":"application/zip","buffer":archive.getvalue()},

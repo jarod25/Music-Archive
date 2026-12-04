@@ -18,6 +18,10 @@ Explore your own music history, from your first stream to your latest playlist. 
 - Record official Wrapped totals separately. Actual time is never combined with Wrapped totals.
 - Filter listening history by year, IANA time zone and inclusive cutoff date. No fixed set of years.
 
+## Appearance
+
+Both editions share a Midnight Blue foundation and two interchangeable accents: Mint (`#42D9A0`) and Copper (`#E9A064`). The Accent selector applies the chosen theme to navigation, buttons and charts and remembers it locally. The theme tokens live in `app/static/style.css`; use `var(--accent)` for theme-aware components. Mint is the provisional default while the v0.4 interface is being redesigned.
+
 ## Quick start
 
 ### Browser-local edition (recommended for public hosting)
