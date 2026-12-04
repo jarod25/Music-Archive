@@ -1,6 +1,7 @@
 import {createInterface} from "node:readline";
 import {snapshotView} from "./static/snapshots.js";
-import {analysis} from "./static/analytics.js";
+import {analysis,historyReducer,insightsReducer} from "./static/analytics.js";
+import {lifecycleReducer} from "./static/lifecycle.js";
 import {qualityReducer,collectionReducer,archaeologyReducer,timeMachineReducer} from "./static/research.js";
 import {profileReducer,chaosReducer} from "./static/musical-profile.js";
 import {classificationReducer} from "./static/classifications.js";
@@ -8,6 +9,9 @@ import {classificationReducer} from "./static/classifications.js";
 function reducerFor(h){
     const p=h.params,c=h.playlists;
     switch(p.kind){
+        case "history":return h.ordered?historyReducer(c,p):null;
+        case "insights":return h.ordered?insightsReducer(p):null;
+        case "lifecycle":return h.ordered?lifecycleReducer(p):null;
         case "quality":return qualityReducer(c,p);
         case "collection-listening":return collectionReducer(c,p);
         case "time-machine":return timeMachineReducer(p);

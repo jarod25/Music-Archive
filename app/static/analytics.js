@@ -1,5 +1,6 @@
 import {localClock} from "./clock.js";
-import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine} from "./research.js";
+import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch} from "./research.js";
+import {listeningLifecycle} from "./lifecycle.js";
 import {musicalProfile,musicalChaos} from "./musical-profile.js";
 import {classify} from "./classifications.js";
 import {platformCategories} from "./platform.js";
@@ -89,15 +90,15 @@ function chronologicalPositive(events){
     return rows;
 }
 
-export function historyAnalysis(events,playlists=[],params={}){
+export function historyAnalysis(events,playlists=[],params={}){return consumeResearch(historyReducer(playlists,params),chronologicalPositive(events));}
+export function* historyReducer(playlists=[],params={}){
     const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
     checkPeriod(params);
-    const sorted=chronologicalPositive(events);
     const firstTrack=new Map(),firstArtist=new Map(),seen=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
     const selected=pick(playlists,id),member=new Set(selected?selected.tracks.filter(t=>t.uri?.startsWith("spotify:track:")).map(t=>t.uri):[]);
     let plays=0,total=0,repeated=0,newTracks=0,newArtists=0,matched=0,matchedMs=0,matchedIds=new Set(),sessions=0,session=null,best=null;
     const finish=()=>{if(session){sessions++;if(!best||session.ms>best.ms)best={...session};session=null;}};
-    for(const e of sorted){
+    for(let e=yield;e!==null;e=yield)if(e.ms>0){
         const day=dayOf(e.ts);if(until&&day>until)continue;
         const y=String(Number(day.slice(0,4))),k=key(e),artist=e.artist||null;
         const yt=annual.get(y)||{year:y,ms:0,plays:0,tracks:new Set(),artists:new Set(),days:new Set()};
@@ -306,13 +307,13 @@ function checkPeriod({year="all",since="",until=""}={}){
 function inPeriod(day,{year="all",since="",until=""}){
     return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
 }
-export function listeningInsights(events,params={}){
+export function listeningInsights(events,params={}){return consumeResearch(insightsReducer(params),chronologicalPositive(events));}
+export function* insightsReducer(params={}){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
-    const sorted=chronologicalPositive(events);
     const platforms=new Map();
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
-    for(const e of sorted){
+    for(let e=yield;e!==null;e=yield)if(e.ms>0){
         const day=dayOf(e.ts),artist=e.artist||"Unknown artist",id=e.uri||JSON.stringify([artist,e.title]),time=Date.parse(e.ts);
         const prior=seen.get(id);seen.set(id,time);
         if(!inPeriod(day,params))continue;
@@ -328,8 +329,9 @@ export function listeningInsights(events,params={}){
     }
     const artistTimes=[...artists.values()].sort((a,b)=>b-a),share=n=>ms?artistTimes.slice(0,n).reduce((a,b)=>a+b,0)/ms:null;
     const concentration=ms?artistTimes.reduce((a,b)=>a+(b/ms)**2,0):0;
-    const thresholds=[1,10,50,100].map(h=>({hours:h,tracks:[...tracks.values()].filter(t=>t.ms>=h*3600000).length}));
-    const top=(map)=>[...map].sort((a,b)=>b[1]-a[1]||orderedText(a[0],b[0]))[0];
+    const thresholds=[1,10,50,100].map(hours=>({hours,tracks:0}));
+    for(const t of tracks.values())for(const threshold of thresholds)if(t.ms>=threshold.hours*3600000)threshold.tracks++;
+    const top=map=>{let best;for(const entry of map)if(!best||entry[1]>best[1]||entry[1]===best[1]&&orderedText(entry[0],best[0])<0)best=entry;return best;};
     return {ms,plays,distinct_artists:artists.size,distinct_tracks:tracks.size,top1:share(1),top5:share(5),top10:share(10),effective_artists:concentration?1/concentration:null,
         repeat_events:repeat,mean_repeat_gap_ms:gaps?gapSum/gaps:null,consecutive_repeats:consecutive,
         shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,platforms:[...platforms.values()].sort((a,b)=>b.ms-a.ms||orderedText(a.platform,b.platform)),
@@ -374,6 +376,7 @@ export function analysis(playlists,events,params={},notes={}){
         case "musical-profile":return musicalProfile(events,params);
         case "musical-chaos":return musicalChaos(playlists,events,params);
         case "classifications":return classify(playlists,events,params,notes);
+        case "lifecycle":return listeningLifecycle(events,params);
         default:throw Error("Unknown analysis");
     }
 }

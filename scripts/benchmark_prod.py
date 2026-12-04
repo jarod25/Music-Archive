@@ -64,9 +64,10 @@ def run(count):
             last = start + timedelta(minutes=(count-1)*10)
             months = (last.year-start.year)*12+last.month-start.month+1
             profile = timed("/api/analysis?kind=musical-profile&mode=eras&type=transitions", "observed_months", months)
+            lifecycle = timed("/api/analysis?kind=lifecycle&mode=tracks", "events", count)
         print("Production benchmark " + json.dumps(dict(
             events=count, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle,
             python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
             child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
 

@@ -718,21 +718,22 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"]];
+const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
     "track-candidates":[["all","All candidates"],["isrc","Shared ISRC"],["metadata","Matching metadata"],["family","Possible version family"],["local","Local / Spotify candidates"]],
     archaeology:[["rediscovered","Observed rediscoveries"],["inactive","Long absence"]],
     "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]],
-    classifications:[["listening","Observed listening order"],["playlist","Playlist order"]]
+    classifications:[["listening","Observed listening order"],["playlist","Playlist order"]],
+    lifecycle:[["tracks","Tracks"],["artists","Artists"]]
 };
 const showMaybe=x=>x==null?"—":esc(x);
 const reviewLabels={"same-recording":"Owner: same recording","different-recording":"Owner: different recording","related-version":"Owner: related version","uncertain":"Owner: uncertain"};
 let researchNotesBusy=false;
 const researchMeter=(label,value)=>'<div class="research-meter"><span>'+tr(label)+'</span><meter min="0" max="1" value="'+value+'" aria-label="'+tr(label)+'"></meter><strong>'+percent(value)+'</strong></div>';
 async function researchView(ticket){
-    const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos",classification=tab==="classifications",orderedView=chaos||classification;
+    const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos",classification=tab==="classifications",lifecycle=tab==="lifecycle",orderedView=chaos||classification||lifecycle;
     const modes=researchModes[tab]||[];
     if(modes.length&&!modes.some(([v])=>v===researchMode))researchMode=modes[0][0];
     const scoped=["collection-listening","genealogy","track-candidates"].includes(tab)||orderedView&&researchMode==="playlist";
@@ -747,11 +748,13 @@ async function researchView(ticket){
     if(!researchDay)researchDay=new Date().toISOString().slice(0,10);
     const dimensionOptions=[["genre","Genre"],["subgenre","Subgenre"],["language","Language"]];
     if(classification&&!dimensionOptions.some(([v])=>v===researchProfileType))researchProfileType="genre";
+    const lifecycleTypes=[["years","Annual profiles"],["cohorts","Return cohorts"]];
+    if(lifecycle&&!lifecycleTypes.some(([v])=>v===researchProfileType))researchProfileType="years";
     const controls=(orderedView?choice("mode","View",modes,researchMode):"")+selectScope+(!orderedView&&modes.length?choice("mode","View",modes,researchMode)+'<label>'+tr("Search")+' <input name="q" maxlength="500" value="'+esc(researchQuery)+'"></label>':"")+
-        (profile?choice("profile_type","View",profileTypes,researchProfileType):"")+(classification?choice("profile_type","Classification dimension",dimensionOptions,researchProfileType):"")+
+        (profile?choice("profile_type","View",profileTypes,researchProfileType):"")+(classification?choice("profile_type","Classification dimension",dimensionOptions,researchProfileType):"")+(lifecycle?choice("profile_type","View",lifecycleTypes,researchProfileType):"")+
         (tab==="archaeology"?choice("type","Ranking category",[["tracks","Tracks"],["artists","Artists"]],researchType)+choice("limit","Absence threshold",["90","180","365","730"].map(n=>[n,n+" "+t("Days")]),researchDays):"")+
         (tab==="time-machine"?'<label>'+tr("Calendar date")+' <input type="date" name="start_a" required value="'+esc(researchDay)+'"></label>':"")+
-        (["quality","time-machine"].includes(tab)||profile||classification?'<label>'+tr("Time zone")+' <input name="tz" maxlength="100" required value="'+esc(researchZone)+'"></label>':"");
+        (["quality","time-machine"].includes(tab)||profile||classification||lifecycle?'<label>'+tr("Time zone")+' <input name="tz" maxlength="100" required value="'+esc(researchZone)+'"></label>':"");
     root.innerHTML=toggle("research-tabs",researchTabs,tab)+panel(researchTabs.find(x=>x[0]===tab)[1],"All imported observations; global listening filters do not apply.",
         '<form id="research-form" class="movement-controls">'+controls+'<button class="primary">'+tr("Apply")+'</button></form>')+'<div id="research-results" aria-live="polite">'+empty("Loading…")+'</div>';
     bindToggle("research-tabs",v=>{researchTab=v;researchId="";researchMode="";researchQuery="";researchProfileType="";researchOffset=0;refresh();});
@@ -762,8 +765,8 @@ async function researchView(ticket){
     if(profile){params.mode=tab==="musical-eras"?"eras":"dna";params.type=researchProfileType;}
     if(tab==="archaeology"){params.limit=researchDays;params.type=researchType;}
     if(tab==="time-machine")params.start_a=researchDay;
-    if(classification)params.type=researchProfileType;
-    if(["quality","time-machine"].includes(tab)||profile||classification)params.tz=researchZone;
+    if(classification||lifecycle)params.type=researchProfileType;
+    if(["quality","time-machine"].includes(tab)||profile||classification||lifecycle)params.tz=researchZone;
     const a=await analysisRequest(profile?"musical-profile":tab,params);if(ticket!==run)return;
     const annotated=tab==="musical-eras"||tab==="track-candidates"||classification;
     let notes=annotated?await api("research-notes"):null;if(ticket!==run)return;
@@ -811,6 +814,14 @@ async function researchView(ticket){
             else if(researchProfileType==="movement")html+=panel("Recent share changes","Only the latest two adjacent qualified years are compared. Share changes are percentage points.",(a.movement_from?'<p>'+esc(a.movement_from)+' → '+esc(a.movement_to)+'</p>':empty("Insufficient evidence"))+table(["Artist","Previous share","Current share","Change (pp)"],a.rows.map(r=>[esc(r.name),pct(r.before),pct(r.after),esc((r.change>0?"+":"")+fmt(r.change*100,1))])));
             else html+=panel("Annual profiles","Redistribution is available only between adjacent qualified years.",table(["Year","Listening time","Known artist share","Effective artists","Qualified","Share redistribution","Top artists by known listening time"],a.rows.map(r=>[esc(r.year),hours(r.ms),pct(r.known_share),number(r.effective_artists),tr(r.qualified?"Yes":"No"),pct(r.previous_distance),top(r)])));
         }
+    }else if(lifecycle){
+        const pct=v=>v==null?"—":percent(v),rate=(r,n)=>[fmt(r.days),fmt(r.eligible),fmt(r.returned),fmt(r.censored),pct(r.rate)];
+        const bucketLabels={"same-day":"Under 24 hours","1-7":"1–7 days","8-30":"Over 7–30 days","31-90":"Over 30–90 days","91-365":"Over 90–365 days","over-365":"Over 365 days"};
+        html=panel("Listening lifecycle","First observed listening is not necessarily discovery. Only a later positive observation counts as a return.",stats([["Distinct observed identities",fmt(a.identities)],["Observed later return",fmt(a.observed_return)],["No later return observed",fmt(a.no_observed_return)],["Unknown artist events",fmt(a.unknown)],["Mean delay to second observation",a.mean_second_delay_ms==null?"—":hours(a.mean_second_delay_ms)],["Last observed day",a.last||"—"]]))+
+        panel("Return horizons","Only identities with a full follow-up window before the last observed play are eligible. Missing history can hide returns.",table(["Days","Eligible identities","Observed return within window","Insufficient follow-up","Observed return rate"],a.horizons.map(rate)))+
+        panel("Time to second observation","Elapsed UTC duration between first and second distinct playback-end timestamps.",bars(a.delay_buckets.map(r=>({name:t(bucketLabels[r.label]),value:r.count,label:fmt(r.count)}))));
+        if(researchProfileType==="cohorts")html+=panel("Return cohorts","Cohorts are grouped by first observed local calendar year, not release year or actual discovery.",a.rows.map(r=>'<section class="version-group"><h3>'+esc(r.year)+' · '+fmt(r.identities)+'</h3>'+table(["Days","Eligible identities","Observed return within window","Insufficient follow-up","Observed return rate"],r.horizons.map(rate))+'</section>').join("")||empty());
+        else html+=panel("Annual profiles","First-year listening refers to the first observed calendar year of an identity; older identities are returning identities.",table(["Year","Distinct observed identities","Newly observed identities","Returning identities","Listening time","First-year listening share"],a.rows.map(r=>[esc(r.year),fmt(r.active),fmt(r.new_identities),fmt(r.returning_identities),hours(r.ms),pct(r.first_year_share)])));
     }else if(classification){
         const pct=v=>v==null?"—":percent(v),weight=v=>a.mode==="playlist"?fmt(v):hours(v);
         const tagRows=notes.classifications.filter(r=>r.dimension===researchProfileType);

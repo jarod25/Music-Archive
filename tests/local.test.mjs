@@ -728,3 +728,17 @@ test("classification updates invalidate cached views and cannot mix with demo da
         await assert.rejects(()=>memoryApi("demo",{method:"POST"}));
     }finally{clearMemory();}
 });
+
+
+import {listeningLifecycle} from "../app/static/lifecycle.js";
+test("lifecycle follows observed timestamps and excludes censored horizons",()=>{
+    const e=(id,day,ms=1000)=>({uri:"spotify:track:"+id,title:id,artist:id,ts:day+"T00:00:00.000Z",ms});
+    const rows=[e("A","2024-01-01"),e("A","2024-01-01"),e("A","2024-01-08"),e("B","2024-01-02"),e("B","2024-02-10"),e("C","2024-12-30"),e("D","2025-01-01"),e("Z","2026-01-01",0)];
+    const x=listeningLifecycle(rows.reverse(),{mode:"tracks"});
+    assert.equal(x.identities,4);assert.equal(x.events,7);assert.equal(x.observed_return,2);assert.equal(x.no_observed_return,2);
+    assert.equal(x.horizons[0].eligible,2);assert.equal(x.horizons[0].returned,1);assert.equal(x.horizons[0].rate,.5);assert.equal(x.horizons[0].censored,2);
+    assert.equal(x.horizons[2].returned,2);assert.equal(x.last,"2025-01-01");
+    assert.equal(x.rows[0].new_identities,3);assert.equal(x.rows[1].new_identities,1);
+    const c=listeningLifecycle(rows,{type:"cohorts"});assert.equal(c.rows[0].identities,3);
+    assert.equal(listeningLifecycle([]).horizons[0].rate,null);
+});
