@@ -23,6 +23,8 @@ export function zipEntries(bytes){
         if(flags&1)throw Error("Encrypted ZIP unsupported");
         if(![0,8].includes(method))throw Error("Unsupported ZIP compression");
         if([compressed,length,offset].includes(0xffffffff))throw Error("ZIP64 unsupported");
+        if(length>MAX_BYTES)throw Error("ZIP member exceeds 150 MiB; extract and split the file");
+        if(method===0&&compressed!==length)throw Error("ZIP stored length mismatch");
         total+=length;
         if(total>MAX_BYTES*4||out.length>=1000)throw Error("Archive exceeds extraction limits");
         if(offset+30>start||u32(offset)!==0x04034b50)throw Error("Invalid ZIP local header");
@@ -41,6 +43,7 @@ export function zipEntries(bytes){
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
 export function crc32(bytes){let crc=0xffffffff;for(const b of bytes)crc=crcTable[(crc^b)&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
 export async function extractEntry(entry){
+    if(!Number.isSafeInteger(entry.length)||entry.length<0||entry.length>MAX_BYTES)throw Error("ZIP member exceeds extraction limits");
     let result;
     if(entry.method===0)result=entry.bytes;
     else{

@@ -51,7 +51,9 @@ async function importFile(filename,body,report){
     return result;
 }
 function cached(path,fn){
-    if(cache.has(path))return cache.get(path);
+    if(cache.has(path)){
+        const value=cache.get(path);cache.delete(path);cache.set(path,value);return value;
+    }
     const value=fn();cache.set(path,value);while(cache.size>6)cache.delete(cache.keys().next().value);return value;
 }
 export async function memoryApi(path,options={},report=()=>{}){
@@ -102,8 +104,12 @@ export async function memoryApi(path,options={},report=()=>{}){
         if(!playlist)throw Error("Playlist not found");
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
-    if(route==="stats")return cached(path,()=>stats([...events.values()],[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
-    if(route==="analysis")return cached(path,()=>analysis([...playlists.values()],["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(p.get("kind"))?[...events.values()]:[],Object.fromEntries(p)));
+    if(route==="stats")return cached(path,()=>stats(events.values(),[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
+    if(route==="analysis")return cached(path,()=>{
+        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades"].includes(kind);
+        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists"].includes(kind);
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?[...events.values()]:[],Object.fromEntries(p));
+    });
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){

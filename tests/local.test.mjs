@@ -485,3 +485,30 @@ test("backup accepts full Unicode source names and rejects invalid encoding and 
     assert.equal((await memoryApi("playlists"))[0].name,name);
     clearMemory();
 });
+
+
+test("ZIP member size is bounded before allocation",async()=>{
+    const zip=makeZip("Track Name\nSong\n",8);
+    const end=zip.length-22,central=zip.readUInt32LE(end+16);
+    const [entry]=zipEntries(zip);
+    zip.writeUInt32LE(150*1024*1024+1,central+24);
+    assert.throws(()=>zipEntries(zip),/ZIP member exceeds/);
+    await assert.rejects(()=>extractEntry({...entry,length:150*1024*1024+1}),/extraction limits/);
+    const stored=makeZip("Track Name\nSong\n",0);
+    const c=stored.readUInt32LE(stored.length-22+16);
+    stored.writeUInt32LE(stored.readUInt32LE(c+24)+1,c+24);
+    assert.throws(()=>zipEntries(stored),/stored length mismatch/);
+});
+
+test("memory cache retains recently accessed stats and invalidates on import",async()=>{
+    clearMemory();
+    try{
+        const first=await memoryApi("stats?year=2020");
+        for(let y=2021;y<=2025;y++)await memoryApi("stats?year="+y);
+        assert.strictEqual(await memoryApi("stats?year=2020"),first);
+        await memoryApi("stats?year=2026");
+        assert.strictEqual(await memoryApi("stats?year=2020"),first);
+        await memoryApi("import?filename=one.csv",{method:"POST",body:new Blob(["Track Name\nSong\n"])});
+        assert.notStrictEqual(await memoryApi("stats?year=2020"),first);
+    }finally{clearMemory();}
+});
