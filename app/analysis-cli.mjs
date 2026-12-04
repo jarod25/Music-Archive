@@ -1,26 +1,42 @@
 import {createInterface} from "node:readline";
 import {snapshotView} from "./static/snapshots.js";
 import {analysis} from "./static/analytics.js";
+import {qualityReducer,collectionReducer,archaeologyReducer,timeMachineReducer} from "./static/research.js";
+import {profileReducer,chaosReducer} from "./static/musical-profile.js";
 
-async function readInput(){
+function reducerFor(h){
+    const p=h.params,c=h.playlists;
+    switch(p.kind){
+        case "quality":return qualityReducer(c,p);
+        case "collection-listening":return collectionReducer(c,p);
+        case "time-machine":return timeMachineReducer(p);
+        case "musical-profile":return profileReducer(p);
+        case "archaeology":return h.ordered?archaeologyReducer(p):null;
+        case "musical-chaos":return p.mode==="listening"&&h.ordered?chaosReducer(c,p):null;
+        default:return null;
+    }
+}
+async function calculate(){
     if(process.argv.includes("--ndjson")){
-        let header=null;
+        let header=null,reducer=null,previous=null;
         const lines=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});
         for await(const line of lines){
-            if(header===null){header=JSON.parse(line);header.events=[];}
-            else header.events.push(JSON.parse(line));
+            const data=JSON.parse(line);
+            if(header===null){header=data;reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];}
+            else{
+                if(!data||typeof data!=="object")throw Error("Invalid history row");
+                if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
+                if(reducer)reducer.next(data);else header.events.push(data);
+            }
         }
         if(header===null)throw Error("Missing analysis header");
-        return header;
+        if(reducer)return reducer.next(null).value;
+        return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params):analysis(header.playlists,header.events,header.params);
     }
     let input="";
     for await(const chunk of process.stdin)input+=chunk;
-    return JSON.parse(input);
+    const {playlists,events,params,snapshots}=JSON.parse(input);
+    return params.kind==="snapshots"?snapshotView(snapshots,params):analysis(playlists,events,params);
 }
-try{
-    const {playlists,events,params,snapshots}=await readInput();
-    process.stdout.write(JSON.stringify(params.kind==="snapshots"?snapshotView(snapshots,params):analysis(playlists,events,params)));
-}catch{
-    // Do not echo archive records, parameters, or private paths to logs.
-    process.exitCode=2;
-}
+try{process.stdout.write(JSON.stringify(await calculate()));}
+catch{process.exitCode=2;}

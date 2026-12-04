@@ -621,3 +621,23 @@ def test_entity_sql_scope_matches_full_shared_engine(client):
         response=client.get("/api/analysis",params=params)
         assert response.status_code==200
         assert response.json()==expected
+
+
+def test_streaming_research_matches_legacy_json_engine():
+    import subprocess
+    from app.engine import run_analysis
+    events=[
+        dict(ts="2024-01-01T00:00:00.000Z",title="A",artist="X",uri="spotify:track:a",ms=1000,shuffle=False),
+        dict(ts="2024-01-02T00:00:00.000Z",title="B",artist="Y",uri="spotify:track:b",ms=2000),
+        dict(ts="2024-01-02T00:00:00.000Z",title="A",artist="X",uri="spotify:track:a",ms=1000),
+        dict(ts="2025-01-01T00:00:00.000Z",title="A",artist="X",uri="spotify:track:a",ms=1000),
+    ]
+    playlists=[dict(id=1,name="Example",tracks=[dict(uri="spotify:track:a",title="A",artist="X",release_date="1999")])]
+    script=main.ROOT/"analysis-cli.mjs"
+    for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1")]:
+        legacy=json.loads(subprocess.run(["node",str(script)],input=json.dumps(dict(playlists=playlists,events=events,params=params)),capture_output=True,text=True,check=True,timeout=15).stdout)
+        assert run_analysis(script,params,playlists,iter(events),ordered=True)==legacy
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        run_analysis(script,dict(kind="archaeology"),[],reversed(events),ordered=True)
+    assert exc.value.status_code==400

@@ -58,9 +58,15 @@ def run(count):
             entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
+            collection = timed("/api/analysis?kind=collection-listening&mode=outside", "history_events", count)
+            archaeology = timed("/api/analysis?kind=archaeology", "identities", min(count,3000))
+            chaos = timed("/api/analysis?kind=musical-chaos&mode=listening", "entries", count)
+            last = start + timedelta(minutes=(count-1)*10)
+            months = (last.year-start.year)*12+last.month-start.month+1
+            profile = timed("/api/analysis?kind=musical-profile&mode=eras&type=transitions", "observed_months", months)
         print("Production benchmark " + json.dumps(dict(
             events=count, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile,
             python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
             child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
 
