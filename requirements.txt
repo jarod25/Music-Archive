@@ -1,3 +1,4 @@
-fastapi==0.128.2
+fastapi==0.163.2
+starlette==1.10.0
 uvicorn==0.48.0
 tzdata
