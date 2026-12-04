@@ -77,7 +77,7 @@ test("session, discovery, streak, year comparisons and entity details",()=>{
 test("portable backup roundtrip and invalid backup rejection",async()=>{
     const raw=JSON.stringify([{ts:"2036-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Example",spotify_track_uri:"spotify:track:one"}]);
     const events=await fingerprint(parseHistory(raw).events),s={events,playlists:[],wrapped:[{year:2036,minutes:12}],albums:[]};
-    assert.deepEqual(await validateBackup(makeBackup(s)),s);
+    assert.deepEqual(await validateBackup(makeBackup(s)),{...s,snapshots:[]});
     await assert.rejects(()=>validateBackup(new Blob(["{}"])));
     await assert.rejects(()=>validateBackup(makeBackup({...s,events:[...events,...events]})));
 });
@@ -318,4 +318,48 @@ test("fictional demo is explicit, isolated and disposable",async()=>{
     clearMemory();assert.equal((await memoryApi("stats")).events,0);
     await memoryApi("import?filename=one.csv",{method:"POST",body:new Blob(["Track Name\nReal"])});
     await assert.rejects(()=>memoryApi("demo",{method:"POST"}));clearMemory();
+});
+
+import {captureSnapshot,compareSnapshots,snapshotView} from "../app/static/snapshots.js";
+test("snapshot occurrence changes distinguish insertion, removal, reorder and rollback",()=>{
+    const t=(id,title=id)=>({uri:"spotify:track:"+id,title,artist:"Artist"});
+    const A=t("a"),B=t("b"),C=t("c"),D=t("d"),history=[];
+    assert.equal(captureSnapshot(history,[A,A,B,C],"2024-01-01T00:00:00.000Z"),true);
+    assert.equal(captureSnapshot(history,[t("a","New title"),A,B,C]),false);
+    captureSnapshot(history,[D,A,B,C],"2024-02-01T00:00:00.000Z");
+    const d=compareSnapshots(history[0],history[1]);
+    assert.deepEqual([d.added,d.removed,d.shared,d.reordered],[1,1,3,0]);
+    assert.equal(compareSnapshots(history[0],history[1],{mode:"removed"}).rows[0].position_a,2);
+    captureSnapshot(history,[D,C,B,A],"2024-03-01T00:00:00.000Z");
+    assert.equal(compareSnapshots(history[1],history[2]).reordered,2);
+    captureSnapshot(history,[A,A,B,C],"2024-04-01T00:00:00.000Z");
+    assert.equal(history.length,4);assert.equal(snapshotView(history,{a:1,b:4}).comparison.added,0);
+    assert.equal(snapshotView(history,{a:1,b:4}).comparison.reordered,0);
+    assert.throws(()=>snapshotView(history,{a:99,b:1}));
+    const noUri=[{uri:null,title:"Song",artist:"A"},{uri:null,title:"Song",artist:"B"}];
+    assert.equal(compareSnapshots({version:1,tracks:noUri},{version:2,tracks:[noUri[1]]}).removed,1);
+});
+test("snapshot import, labels, legacy backup and restore",async()=>{
+    clearMemory();
+    const load=async ids=>memoryApi("import?filename=one.csv",{method:"POST",body:new Blob(["Track URI,Track Name,Artist Name(s)\n"+ids.map(id=>"spotify:track:"+id+","+id+",Artist").join("\n")+"\n"])});
+    await load(["a","a","b"]);await load(["a","a","b"]);
+    assert.equal((await memoryApi("playlists/1/snapshots")).versions.length,1);
+    await memoryApi("playlists/1/label",{method:"POST",body:JSON.stringify({label:"My playlist"})});
+    await load(["c","a","b"]);
+    let h=await memoryApi("playlists/1/snapshots");
+    assert.deepEqual([h.comparison.added,h.comparison.removed,h.comparison.reordered],[1,1,0]);
+    assert.equal((await memoryApi("playlists"))[0].display_name,"My playlist");
+    const blob=await memoryApi("backup");
+    clearMemory();await memoryApi("restore",{method:"POST",body:blob});
+    assert.deepEqual(await memoryApi("playlists/1/snapshots"),h);
+    const old=JSON.parse(await blob.text());delete old.snapshots;old.version=1;
+    await memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(old)])});
+    assert.equal((await memoryApi("playlists/1/snapshots")).versions.length,0);
+    await load(["b","a"]);
+    h=await memoryApi("playlists/1/snapshots");
+    assert.equal(h.versions[0].observed_at,null);assert.equal(h.versions.length,2);
+    const invalid=JSON.parse(await (await memoryApi("backup")).text());invalid.snapshots[0].playlist_id=99;
+    await assert.rejects(()=>memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(invalid)])}));
+    assert.equal((await memoryApi("playlists/1/snapshots")).versions.length,2);
+    clearMemory();
 });

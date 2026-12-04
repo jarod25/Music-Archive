@@ -270,3 +270,39 @@ def test_public_journal_blocked_and_date_range(client, monkeypatch):
     assert client.get("/api/stats?since=2024-03-01&until=2024-02-01").status_code==400
     assert client.get("/api/analysis?kind=journal").status_code==400
     assert client.get("/api/analysis?kind=insights&since=2024-02-01").json()["shuffle"]=={"on":1,"off":0,"unknown":0}
+
+def test_playlist_history_import_and_read_only(client, monkeypatch):
+    def csv(ids):
+        return "Track URI,Track Name,Artist Name(s)\n"+"\n".join(f"spotify:track:{i},{i},Artist" for i in ids)+"\n"
+    assert upload(client,"one.csv",csv(["a","a","b"])).status_code==200
+    assert upload(client,"one.csv",csv(["a","a","b"])).status_code==200
+    main.set_playlist_labels({"one":"My label"})
+    assert upload(client,"one.csv",csv(["c","a","b"])).status_code==200
+    assert upload(client,"one.csv",csv(["c","b","a"])).status_code==200
+    h=client.get("/api/playlists/1/snapshots?a=1&b=2").json()
+    assert len(h["versions"])==3
+    assert h["comparison"]["added"]==1 and h["comparison"]["removed"]==1 and h["comparison"]["reordered"]==0
+    assert client.get("/api/playlists/1/snapshots?a=2&b=3&mode=reordered").json()["comparison"]["reordered"]==2
+    assert client.get("/api/playlists/1").json()["playlist"]["display_name"]=="My label"
+    assert client.get("/api/playlists/1/snapshots?a=99").status_code==400
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/playlists/1/snapshots?a=1&b=2").json()==h
+    assert client.post("/api/playlists/1/snapshots",json={}).status_code==405
+    assert client.get("/api/playlists/99/snapshots").status_code==404
+
+def test_legacy_playlist_baseline_has_unknown_date(client, monkeypatch):
+    import sqlite3
+    assert upload(client,"legacy.csv","Track Name\nOld\n").status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("DROP TABLE playlist_snapshots")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    assert client.get("/api/playlists/1/snapshots").json()=={"versions":[],"comparison":None}
+    monkeypatch.setattr(main,"MODE","admin")
+    assert upload(client,"legacy.csv","Track Name\nNew\n").status_code==200
+    h=client.get("/api/playlists/1/snapshots").json()
+    assert h["versions"][0]["observed_at"] is None
+    assert h["comparison"]["removed"]==1 and h["comparison"]["added"]==1
