@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — v0.4 foundations
+
+- Shared Midnight Blue design tokens with Mint and Copper accent variants.
+- Instant theme switch across both editions, persisted in local browser preferences.
+- Chart, heatmap and navigation colors use the shared accent token.
+
 ## 0.3.0 — browser-local edition
 
 - Static site build with no server-side import or shared data store.
