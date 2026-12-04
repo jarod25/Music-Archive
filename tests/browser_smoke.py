@@ -201,6 +201,12 @@ def main():
             page.goto(base + "/#overview")
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Mobile horizontal overflow"
+            page.goto(base + "/#research")
+            expect(page.get_by_role("heading",name="Music research",exact=True)).to_be_visible()
+            expect(page.get_by_role("heading",name="Collection metadata",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Collection vs listening",exact=True).click()
+            expect(page.get_by_role("heading",name="Track results",exact=True)).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Research mobile overflow"
             page.goto(base + "/#artists")
             table = page.locator(".tablewrap").first
             expect(table).to_be_visible()
