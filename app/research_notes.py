@@ -8,7 +8,7 @@ STATUSES = ("same-recording", "different-recording", "related-version", "uncerta
 
 
 def empty_notes():
-    return dict(format=FORMAT, version=1, eras=[], reviews=[])
+    return dict(format=FORMAT, version=1, eras=[], reviews=[], classifications=[])
 
 
 def _text(value, size):
@@ -26,6 +26,9 @@ def validate_notes(value):
         fail()
     eras, reviews = value.get("eras"), value.get("reviews")
     if not isinstance(eras, list) or not isinstance(reviews, list) or len(eras) + len(reviews) > 2000:
+        fail()
+    classifications = value.get("classifications", [])
+    if not isinstance(classifications, list) or len(eras) + len(reviews) + len(classifications) > 2000:
         fail()
     result, era_keys, pair_keys = empty_notes(), set(), set()
     for row in eras:
@@ -50,6 +53,18 @@ def validate_notes(value):
             fail()
         pair_keys.add((a,b))
         result["reviews"].append(dict(a=a,b=b,status=status))
+    tag_keys = set()
+    for row in classifications:
+        if not isinstance(row, dict):
+            fail()
+        identity, dimension, label, source = (row.get(k) for k in ("identity", "dimension", "label", "source"))
+        if not _text(identity, 2048) or dimension not in ("genre", "subgenre", "language") or not _text(label, 120) or not label.strip() or not _text(source, 500) or not source.strip():
+            fail()
+        key = (identity, dimension)
+        if key in tag_keys:
+            fail()
+        tag_keys.add(key)
+        result["classifications"].append(dict(identity=identity,dimension=dimension,label=label,source=source))
     if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > NOTE_BYTES:
         fail()
     return result

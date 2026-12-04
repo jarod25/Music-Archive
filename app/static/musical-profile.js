@@ -3,6 +3,7 @@
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
 import {releaseDecade,chronological,consumeResearch} from "./research.js";
+import {observedOrder} from "./observed-order.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -143,25 +144,9 @@ export function* chaosReducer(playlists,params={}){
             if(!music(t)){prev=null;continue;}observe(t);if(prev)pair(prev,t);prev=t;
         }
     }else{
-        let prev=null,current=null;
-        function finish(g){
-            if(!g)return;
-            ambiguous+=g.count-1;
-            if(prev){
-                if(prev.count!==1||g.count!==1)ambiguous++;
-                else{
-                    const start=Date.parse(g.event.ts)-g.event.ms,end=Date.parse(prev.event.ts);
-                    if(start<end)overlap++;else if(start-end>30*60000)sessionBreaks++;else pair(prev.event,g.event);
-                }
-            }
-            prev=g;
-        }
-        for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
-            observe(e);
-            if(current&&current.event.ts===e.ts)current.count++;
-            else{finish(current);current={event:e,count:1};}
-        }
-        finish(current);
+        const order=observedOrder(pair);
+        for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){observe(e);order.add(e);}
+        const exclusions=order.finish();ambiguous=exclusions.ambiguous;overlap=exclusions.overlap;sessionBreaks=exclusions.session_breaks;
     }
     if(mode==="playlist")yield; // match the common reducer lifecycle, no event input required
     let sum=0,top=0;for(const w of artists.values()){const share=w/knownWeight;sum+=share*share;top=Math.max(top,share);}

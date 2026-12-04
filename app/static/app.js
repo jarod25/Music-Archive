@@ -5,7 +5,7 @@ import {displayName,playlistLabel} from "./playlist-name.js";
 import {csvText,safeArtwork} from "./extras.js";
 import {drawRecap} from "./recap-card.js";
 import {t, setLanguage, locale, translateError} from "./i18n.js";
-import {validateNotes,replaceEra,replaceReview,eraKey,pairKey,NOTE_BYTES} from "./research-notes.js";
+import {validateNotes,replaceEra,replaceReview,replaceClassification,eraKey,pairKey,NOTE_BYTES} from "./research-notes.js";
 
 const $ = s => document.querySelector(s);
 const root = $("#content"), mode = document.documentElement.dataset.mode || "prod";
@@ -718,50 +718,54 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"]];
+const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
     "track-candidates":[["all","All candidates"],["isrc","Shared ISRC"],["metadata","Matching metadata"],["family","Possible version family"],["local","Local / Spotify candidates"]],
     archaeology:[["rediscovered","Observed rediscoveries"],["inactive","Long absence"]],
-    "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]]
+    "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]],
+    classifications:[["listening","Observed listening order"],["playlist","Playlist order"]]
 };
 const showMaybe=x=>x==null?"—":esc(x);
 const reviewLabels={"same-recording":"Owner: same recording","different-recording":"Owner: different recording","related-version":"Owner: related version","uncertain":"Owner: uncertain"};
 let researchNotesBusy=false;
 const researchMeter=(label,value)=>'<div class="research-meter"><span>'+tr(label)+'</span><meter min="0" max="1" value="'+value+'" aria-label="'+tr(label)+'"></meter><strong>'+percent(value)+'</strong></div>';
 async function researchView(ticket){
-    const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos";
+    const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos",classification=tab==="classifications",orderedView=chaos||classification;
     const modes=researchModes[tab]||[];
     if(modes.length&&!modes.some(([v])=>v===researchMode))researchMode=modes[0][0];
-    const scoped=["collection-listening","genealogy","track-candidates"].includes(tab)||chaos&&researchMode==="playlist";
+    const scoped=["collection-listening","genealogy","track-candidates"].includes(tab)||orderedView&&researchMode==="playlist";
     const collections=scoped?await api("playlists"):[];
     if(ticket!==run)return;
     if(scoped&&researchId&&!collections.some(x=>String(x.id)===researchId))researchId="";
-    const single=tab==="genealogy"||chaos;
+    const single=tab==="genealogy"||orderedView;
     if(single&&!researchId&&collections.length)researchId=String(collections[0].id);
     const selectScope=scoped?choice("id","Collection",[...(single?[]:[["","All collections"]]),...collections.map(x=>[String(x.id),playlistLabel(x)])],researchId):"";
     const profileTypes=tab==="musical-eras"?[["eras","Detected eras"],["transitions","Monthly transitions"],["drift","Gradual drift signals"]]:[["years","Annual profiles"],["persistent","Recurring artists"],["movement","Recent share changes"]];
     if(profile&&!profileTypes.some(([v])=>v===researchProfileType))researchProfileType=profileTypes[0][0];
     if(!researchDay)researchDay=new Date().toISOString().slice(0,10);
-    const controls=(chaos?choice("mode","View",modes,researchMode):"")+selectScope+(!chaos&&modes.length?choice("mode","View",modes,researchMode)+'<label>'+tr("Search")+' <input name="q" maxlength="500" value="'+esc(researchQuery)+'"></label>':"")+
-        (profile?choice("profile_type","View",profileTypes,researchProfileType):"")+
+    const dimensionOptions=[["genre","Genre"],["subgenre","Subgenre"],["language","Language"]];
+    if(classification&&!dimensionOptions.some(([v])=>v===researchProfileType))researchProfileType="genre";
+    const controls=(orderedView?choice("mode","View",modes,researchMode):"")+selectScope+(!orderedView&&modes.length?choice("mode","View",modes,researchMode)+'<label>'+tr("Search")+' <input name="q" maxlength="500" value="'+esc(researchQuery)+'"></label>':"")+
+        (profile?choice("profile_type","View",profileTypes,researchProfileType):"")+(classification?choice("profile_type","Classification dimension",dimensionOptions,researchProfileType):"")+
         (tab==="archaeology"?choice("type","Ranking category",[["tracks","Tracks"],["artists","Artists"]],researchType)+choice("limit","Absence threshold",["90","180","365","730"].map(n=>[n,n+" "+t("Days")]),researchDays):"")+
         (tab==="time-machine"?'<label>'+tr("Calendar date")+' <input type="date" name="start_a" required value="'+esc(researchDay)+'"></label>':"")+
-        (["quality","time-machine"].includes(tab)||profile?'<label>'+tr("Time zone")+' <input name="tz" maxlength="100" required value="'+esc(researchZone)+'"></label>':"");
+        (["quality","time-machine"].includes(tab)||profile||classification?'<label>'+tr("Time zone")+' <input name="tz" maxlength="100" required value="'+esc(researchZone)+'"></label>':"");
     root.innerHTML=toggle("research-tabs",researchTabs,tab)+panel(researchTabs.find(x=>x[0]===tab)[1],"All imported observations; global listening filters do not apply.",
         '<form id="research-form" class="movement-controls">'+controls+'<button class="primary">'+tr("Apply")+'</button></form>')+'<div id="research-results" aria-live="polite">'+empty("Loading…")+'</div>';
     bindToggle("research-tabs",v=>{researchTab=v;researchId="";researchMode="";researchQuery="";researchProfileType="";researchOffset=0;refresh();});
     $("#research-form").onsubmit=e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));researchId=f.id??researchId;researchMode=f.mode??researchMode;researchQuery=f.q??researchQuery;researchDays=f.limit??researchDays;researchType=f.type??researchType;researchDay=f.start_a??researchDay;researchZone=f.tz??researchZone;researchProfileType=f.profile_type??researchProfileType;researchOffset=0;refresh();};
     const params={offset:researchOffset};
     if(scoped)params.id=researchId;
-    if(modes.length){params.mode=researchMode;if(!chaos)params.q=researchQuery;}
+    if(modes.length){params.mode=researchMode;if(!orderedView)params.q=researchQuery;}
     if(profile){params.mode=tab==="musical-eras"?"eras":"dna";params.type=researchProfileType;}
     if(tab==="archaeology"){params.limit=researchDays;params.type=researchType;}
     if(tab==="time-machine")params.start_a=researchDay;
-    if(["quality","time-machine"].includes(tab)||profile)params.tz=researchZone;
+    if(classification)params.type=researchProfileType;
+    if(["quality","time-machine"].includes(tab)||profile||classification)params.tz=researchZone;
     const a=await analysisRequest(profile?"musical-profile":tab,params);if(ticket!==run)return;
-    const annotated=tab==="musical-eras"||tab==="track-candidates";
+    const annotated=tab==="musical-eras"||tab==="track-candidates"||classification;
     let notes=annotated?await api("research-notes"):null;if(ticket!==run)return;
     const editable=annotated&&localMode&&!demoActive;
     const labelsByEra=new Map((notes?.eras||[]).map(r=>[eraKey(r),r.label]));
@@ -807,6 +811,13 @@ async function researchView(ticket){
             else if(researchProfileType==="movement")html+=panel("Recent share changes","Only the latest two adjacent qualified years are compared. Share changes are percentage points.",(a.movement_from?'<p>'+esc(a.movement_from)+' → '+esc(a.movement_to)+'</p>':empty("Insufficient evidence"))+table(["Artist","Previous share","Current share","Change (pp)"],a.rows.map(r=>[esc(r.name),pct(r.before),pct(r.after),esc((r.change>0?"+":"")+fmt(r.change*100,1))])));
             else html+=panel("Annual profiles","Redistribution is available only between adjacent qualified years.",table(["Year","Listening time","Known artist share","Effective artists","Qualified","Share redistribution","Top artists by known listening time"],a.rows.map(r=>[esc(r.year),hours(r.ms),pct(r.known_share),number(r.effective_artists),tr(r.qualified?"Yes":"No"),pct(r.previous_distance),top(r)])));
         }
+    }else if(classification){
+        const pct=v=>v==null?"—":percent(v),weight=v=>a.mode==="playlist"?fmt(v):hours(v);
+        const tagRows=notes.classifications.filter(r=>r.dimension===researchProfileType);
+        html=panel("Music classifications","Only explicitly supplied exact-identity labels are counted. Unknown metadata is never inferred.",stats([["Annotated identities",fmt(a.annotated_identities)],["Matched annotated identities",fmt(a.matched_identities)],["Metadata coverage",pct(a.coverage)],["Known classified weight",weight(a.known_weight)],["Known transition pairs",fmt(a.known_pairs)],["Classification change rate",pct(a.change_rate)]])+
+        table(["Classification label","Entries","Distinct identities","Known share","Share of all weight"],a.rows.map(r=>[esc(r.label),fmt(r.entries),fmt(r.identities),pct(r.share_known),pct(r.share_all)])))+
+        (a.mode==="listening"?panel("Annual classification profile","Only observed annual labels are shown; coverage is calculated separately.",table(["Year","Metadata coverage","Top known labels"],a.years.map(y=>[esc(y.year),pct(y.coverage),y.top.map(r=>esc(r.label)+" ("+pct(r.share_known)+")").join(" · ")||"—"]))):"")+
+        panel("Classification provenance","Each exact identity and dimension has one owner-supplied label and source. Sources are not automatically verified.",(editable?'<form id="classification-edit" class="movement-controls"><label>'+tr("Exact track identity")+'<input name="identity" required maxlength="2048"></label><label>'+tr("Classification label")+'<input name="label" maxlength="120"></label><label>'+tr("Source or provenance")+'<input name="source" maxlength="500"></label><button>'+tr("Save")+'</button></form><p>'+tr("Leave the label empty to remove an existing classification.")+'</p>':"")+table(["Exact track identity","Classification label","Source or provenance"],tagRows.slice(0,100).map(r=>[esc(r.identity),esc(r.label),esc(r.source)]))+(tagRows.length>100?'<p>'+tr("Showing the first 100 annotations; export the complete file for all records.")+'</p>':""));
     }else if(chaos){
         const pct=v=>v==null?"—":percent(v),number=v=>v==null?"—":fmt(v,1);
         html=panel("Musical chaos",a.mode==="playlist"?"Playlist adjacency counts entries in stored order, including repeated entries.":"Observed playback-end order is not a reconstruction of actual queue order.",stats([[a.mode==="playlist"?"Music entries":"Positive-duration events",fmt(a.entries)],["Distinct artists",fmt(a.distinct_artists)],["Effective artists",number(a.effective_artists)],["Top artist share",pct(a.top_artist_share)],["Known artist share",pct(a.weight?a.known_weight/a.weight:null)],["Known album decade",fmt(a.known_decade_entries)],["Eligible transitions",fmt(a.transitions)],["Artist change rate",pct(a.artist_change_rate)],["Track identity change rate",pct(a.track_change_rate)],["Album decade change rate",pct(a.decade_change_rate)],["Transitions with known artists",fmt(a.artist_pairs)],["Transitions with known decades",fmt(a.decade_pairs)]]))+
@@ -817,12 +828,13 @@ async function researchView(ticket){
         html=panel("Time machine","Only years with records on this calendar day are listed. Missing years remain unknown.",stat("Observed years",fmt(a.observed_years))+(a.rows.length?a.rows.map(r=>'<section class="version-group"><h3>'+esc(r.day)+'</h3>'+stats([["Listening time",hours(r.ms)],["Positive-duration events",fmt(r.positive)]])+table(["Track","Listening time"],r.tracks.map(m=>[name(m),hours(m.ms)]))+table(["Artist","Listening time"],r.artists.map(m=>[name(m),hours(m.ms)]))+'</section>').join(""):empty()));
     }
     if(a.page_size&&a.total>0)html+='<div class="toolbar"><button id="research-prev" '+(a.offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.offset+1)+'–'+fmt(Math.min(a.offset+a.page_size,a.total))+' / '+fmt(a.total)+'</span><button id="research-next" '+(a.offset+a.page_size<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>';
-    if(annotated)html=panel("Research annotations","Owner annotations are separate from calculated statistics. Era names apply only to the exact timezone and month boundaries.",stat("Named eras",fmt(notes.eras.length))+stat("Reviewed identity pairs",fmt(notes.reviews.length))+(editable?'<div class="toolbar"><button id="notes-export">'+tr("Export annotations")+'</button><label>'+tr("Replace annotations from file")+' <input id="notes-import" type="file" accept=".json,application/json"></label></div>':""))+html;
+    if(annotated)html=panel("Research annotations","Owner annotations are separate from calculated statistics. Era names apply only to the exact timezone and month boundaries.",stat("Named eras",fmt(notes.eras.length))+stat("Reviewed identity pairs",fmt(notes.reviews.length))+stat("Classification annotations",fmt(notes.classifications.length))+(editable?'<div class="toolbar"><button id="notes-export">'+tr("Export annotations")+'</button><label>'+tr("Replace annotations from file")+' <input id="notes-import" type="file" accept=".json,application/json"></label></div>':""))+html;
     $("#research-results").innerHTML=html;
     if(editable){
         $("#notes-export").onclick=()=>downloadBlob(new Blob([JSON.stringify(notes)],{type:"application/json"}),"music-archive-research-notes.json");
         $("#notes-import").onchange=async e=>{const file=e.target.files[0];if(!file||researchNotesBusy)return;try{if(file.size>NOTE_BYTES)throw Error("Invalid research annotations.");const next=validateNotes(JSON.parse(await file.text()));if(confirm(t("Replace all research annotations?")))await saveNotes(next);}catch(err){$("#status").textContent=translateError(err);}finally{e.target.value="";}};
         document.querySelectorAll(".research-era-label").forEach(form=>form.onsubmit=e=>{e.preventDefault();try{const r=a.rows[Number(form.dataset.index)],label=new FormData(form).get("label").trim();saveNotes(replaceEra(notes,{tz:researchZone,start:r.start,end:r.end,label}));}catch(err){$("#status").textContent=translateError(err);}});
+        if($("#classification-edit"))$("#classification-edit").onsubmit=e=>{e.preventDefault();try{const r=Object.fromEntries(new FormData(e.target));saveNotes(replaceClassification(notes,{identity:r.identity,dimension:researchProfileType,label:r.label.trim(),source:r.source.trim()}));}catch(err){$("#status").textContent=translateError(err);}};
         document.querySelectorAll(".research-review").forEach(form=>form.onsubmit=e=>{e.preventDefault();try{saveNotes(replaceReview(notes,Object.fromEntries(new FormData(form))));}catch(err){$("#status").textContent=translateError(err);}});
     }
     if($("#research-prev"))$("#research-prev").onclick=()=>{researchOffset=Math.max(0,a.offset-a.page_size);refresh();};
