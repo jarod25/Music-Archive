@@ -71,3 +71,7 @@ Track or artist identity is observed from positive-duration events. A return req
 ## High-cardinality tests (0.7.28)
 
 A single reusable DEV order index avoids repeated full reference arrays across chronology-based research. Journal keeps its descending timestamp/ascending ID rule; switching ordering drops the previous index. Chronological reducers still ignore zero-duration observations where specified. Scale workflow verifies 5M synthetic events with 100k track and 10k artist identities, while regular CI retains its 2M baseline. Collection benchmark imports 240k CSV memberships and tests actual genealogy, identity candidates, adjacency and snapshot retention. These are controlled fixtures, not user data or device-specific capacity guarantees.
+
+## Packed subprocess transport (0.7.29)
+
+The trusted Python bridge sends up to 256 normalized eight-column tuples per line, with an explicit rows-v1 header. The shared Node engine validates row shape and chronological monotonicity before feeding the existing reducers. No new public endpoint or schema migration; legacy object NDJSON remains available for tests and compatibility. This targets serialization and pipe overhead, not a change to statistical definitions.

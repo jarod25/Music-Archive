@@ -25,15 +25,26 @@ function reducerFor(h){
 async function calculate(){
     if(process.argv.includes("--ndjson")){
         let header=null,reducer=null,previous=null;
+        function accept(data){
+            if(!data||typeof data!=="object"||Array.isArray(data)||typeof data.ts!=="string")throw Error("Invalid history row");
+            if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
+            if(reducer)reducer.next(data);else header.events.push(data);
+        }
         const lines=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});
         for await(const line of lines){
             const data=JSON.parse(line);
-            if(header===null){header=data;reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];}
-            else{
-                if(!data||typeof data!=="object")throw Error("Invalid history row");
-                if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
-                if(reducer)reducer.next(data);else header.events.push(data);
-            }
+            if(header===null){
+                header=data;
+                if(header.event_encoding!==undefined&&header.event_encoding!=="rows-v1")throw Error("Unknown event encoding");
+                reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];
+            }else if(header.event_encoding==="rows-v1"){
+                if(!Array.isArray(data)||data.length>256)throw Error("Invalid event batch");
+                for(const r of data){
+                    if(!Array.isArray(r)||r.length!==8)throw Error("Invalid packed history row");
+                    const [ts,uri,title,artist,album,ms,shuffle,platform]=r;
+                    accept({ts,uri,title,artist,album,ms,shuffle,platform});
+                }
+            }else accept(data);
         }
         if(header===null)throw Error("Missing analysis header");
         if(reducer)return reducer.next(null).value;

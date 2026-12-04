@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.28 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.29 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -294,3 +294,7 @@ New listening lifecycle view: first observed year, later observations, annual ne
 ## High-cardinality scale and shared chronological order (0.7.28)
 
 DEV keeps at most one sorted event-reference index, switching between stable chronological order and descending journal order with its existing tie rule. New imports and session resets invalidate it. Multiple chronological analyses reuse the same references. The normal CI still verifies 2M events and now imports 24 collections of 10k rows each for genealogy/candidate/retention tests. A dedicated High-cardinality scale workflow exercises 5M events with 100k distinct tracks and 10k distinct artists (DEV and PROD), triggered by deliberate changes to scale harnesses or manual dispatch. Results must be read from the workflow; this is not a guarantee for all devices or real archives.
+
+## Packed internal analysis transport (0.7.29)
+
+SQLite analysis rows travel to the Node subprocess as fixed-width JSON arrays in batches of at most 256 records, eliminating repeated property names and millions of per-row writes. The child validates batch shape and chronological order and reconstructs the same normalized records. Legacy object NDJSON and JSON inputs remain supported; this is internal transport, not a change to public APIs, backup formats, or SQLite data. CI compares both encodings and exercises batch boundaries and malformed input. Performance improvements must be assessed from benchmark logs rather than assumed.

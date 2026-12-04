@@ -637,6 +637,11 @@ def test_streaming_research_matches_legacy_json_engine():
     for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1"),dict(kind="history",since="2024-01-02"),dict(kind="insights",tz="Asia/Tokyo"),dict(kind="lifecycle",type="cohorts")]:
         legacy=json.loads(subprocess.run(["node",str(script)],input=json.dumps(dict(playlists=playlists,events=events,params=params)),capture_output=True,text=True,check=True,timeout=15).stdout)
         assert run_analysis(script,params,playlists,iter(events),ordered=True)==legacy
+        columns=("ts","uri","title","artist","album","ms","shuffle","platform")
+        packed=(tuple(e.get(k) for k in columns) for e in events)
+        # Existing object path can omit optional values; compare against its normalized equivalent.
+        normalized=[{k:e.get(k) for k in columns} for e in events]
+        assert run_analysis(script,params,playlists,packed,ordered=True,packed=True)==run_analysis(script,params,playlists,normalized,ordered=True)
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as exc:
         run_analysis(script,dict(kind="archaeology"),[],reversed(events),ordered=True)
@@ -686,3 +691,18 @@ def test_sourced_classification_prod_endpoint_and_validation(client, monkeypatch
     assert r.json()["coverage"]==1
     assert r.json()["rows"][0]["label"]=="Rock"
     assert client.get("/api/analysis?kind=classifications&type=language").json()["coverage"]==0
+
+
+def test_packed_transport_batch_boundaries_and_bad_rows():
+    from app.engine import run_analysis
+    from fastapi import HTTPException
+    script=main.ROOT/"analysis-cli.mjs"
+    row=("2024-01-01T00:00:00.000Z","spotify:track:a","音楽\nquoted \"title\"","Artist",None,1000,False,None)
+    params=dict(kind="quality",tz="UTC")
+    assert run_analysis(script,params,[],(row for _ in range(513)),ordered=True,packed=True)["history"]["events"]==513
+    with pytest.raises(HTTPException) as exc:
+        run_analysis(script,params,[],[row[:-1]],ordered=True,packed=True)
+    assert exc.value.status_code==400
+    with pytest.raises(HTTPException) as exc:
+        run_analysis(script,params,[],[row,("2023-01-01T00:00:00.000Z",*row[1:])],ordered=True,packed=True)
+    assert exc.value.status_code==400
