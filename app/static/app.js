@@ -1,8 +1,12 @@
-import {localApi, clearLocalData, serverAnalysis} from "./worker-client.js";
+import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
+import {displayName} from "./playlist-name.js";
 import {t, setLanguage, locale, translateError} from "./i18n.js";
 
 const $ = s => document.querySelector(s);
-const root = $("#content"), localMode = document.documentElement.dataset.mode === "local";
+const root = $("#content"), mode = document.documentElement.dataset.mode || "prod";
+const localMode=mode==="dev", production=mode==="prod";
+if(production)document.querySelectorAll("[data-import-only]").forEach(el=>el.remove());
+if(localMode){window.addEventListener("pagehide",discardSession);window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});}
 const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const tr = (key, values) => esc(t(key, values));
 const fmt = (n,d=0) => Number(n||0).toLocaleString(locale(),{maximumFractionDigits:d});
@@ -21,12 +25,13 @@ function applyLanguage(value){
     document.documentElement.lang=language;$("#language").value=language;writePref("music-archive-language",language);
     document.querySelectorAll("[data-i18n]").forEach(el=>el.textContent=t(el.dataset.i18n));
     for(const [id,key] of [["language","Language"],["theme","Accent theme"],["year","Period"],["tz","IANA time zone"],["filterbar","Listening filters"],["nav","Explore"]])$("#"+id).setAttribute("aria-label",t(key));
-    $("#workspace-mode").textContent=t(localMode?"Browser-local workspace":"Single-user preview");
-    $("#privacy-footer").textContent=t(localMode?"Your data stays in this browser":"Keep this preview private");
+    $("#workspace-mode").textContent=t(localMode?"Temporary demo":production?"Public archive · read only":"Private administration");
+    $("#privacy-footer").textContent=t(localMode?"Imported data is discarded when you leave or reload.":production?"Public listening statistics · read only":"Keep this preview private");
 }
 applyLanguage(readPref("music-archive-language","en"));
 const api=async(path,options)=>{
     if(localMode)return localApi(path,options);
+    if(production&&options?.method&&options.method!=="GET")throw Error("Read-only archive.");
     if(path.startsWith("analysis?"))return serverAnalysis(path);
     const response=await fetch("api/"+path,options),data=await response.json();
     if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"Request failed");
@@ -44,7 +49,7 @@ const routes={
 const rankNames={artists:"Artists",tracks:"Tracks",albums:"Albums"};
 let data,metric="ms",run=0,activePlaylist=null,offset=0,query="",rankQuery="",playlistQuery="",collectionFilter="all",activityTab="activity",timelineMode=null,importing=false;
 let libraryTab="collections",scopeId="",compareA="",compareB="",compareMode="shared",compareOffset=0,compareQuery="",listeningPlaylist="";
-const displayName=s=>String(s??"").replace(/_/g," ");
+
 const empty=(message="No data for this selection.")=>'<div class="empty">'+tr(message)+'</div>';
 const panel=(title,description,body,actions="",rawTitle=false)=>'<article class="panel"><div class="panel-head"><div><h2>'+(rawTitle?esc(title):tr(title))+'</h2>'+(description?'<p>'+tr(description)+'</p>':"")+'</div>'+actions+'</div>'+body+'</article>';
 const link=(href,label)=>'<a class="text-button" href="'+href+'">'+tr(label)+' →</a>';
@@ -53,7 +58,7 @@ const unknown=(value,key)=>value===key?t(key):value;
 const missing=()=>{
     if(data.events)return "";
     const hasHistory=!!data.history_start;
-    return '<div class="notice"><h3>'+tr(hasHistory?"No listening events in this period":"Import your listening history")+'</h3><p>'+tr(hasHistory?"Try another period or reset the filters.":"Import Extended Streaming History to unlock listening time, rankings and records.")+'</p>'+(hasHistory?"":link("#imports","Import files"))+'</div>';
+    return '<div class="notice"><h3>'+tr(hasHistory?"No listening events in this period":production?"No listening history published":"Import your listening history")+'</h3><p>'+tr(hasHistory?"Try another period or reset the filters.":production?"Listening statistics will appear when the archive owner publishes an update.":"Import Extended Streaming History to unlock listening time, rankings and records.")+'</p>'+(hasHistory||production?"":link("#imports","Import files"))+'</div>';
 };
 const toggle=(id,options,current,style="tabs")=>'<div class="'+style+'" id="'+id+'">'+options.map(([key,label])=>'<button type="button" data-choice="'+key+'" class="'+(current===key?"selected":"")+'" aria-pressed="'+(current===key)+'">'+tr(label)+'</button>').join("")+'</div>';
 function bindToggle(id,handler){$("#"+id).querySelectorAll("[data-choice]").forEach(b=>b.onclick=()=>handler(b.dataset.choice));}
@@ -100,7 +105,7 @@ function overview(){
         panel("Top tracks by time","",rankedBars(data.tracks),link("#tracks","View rankings"))+'</div>'+
         '<div class="split">'+panel("Imported library","Playlist snapshots, independent of listening filters.",
             stat("Imported playlists",fmt(data.playlists))+stat("Unique Spotify tracks in library",fmt(data.library_tracks))+stat("Playlist entries",fmt(data.library_entries),"Includes repeated tracks across collections.")+stat("Local music files",fmt(data.local_tracks))+stat("Saved albums",fmt(data.saved_albums)),link("#playlists","Browse playlists"))+
-        panel("Wrapped archive","Official minutes entered manually, separate from actual history.",data.wrapped.length?bars(wrappedSeries()):empty("No Wrapped totals entered."),link("#imports","Add Wrapped totals"))+'</div>';
+        panel("Wrapped archive","Official minutes entered manually, separate from actual history.",data.wrapped.length?bars(wrappedSeries()):empty("No Wrapped totals entered."),production?"":link("#imports","Add Wrapped totals"))+'</div>';
     bindToggle("timeline",v=>{timelineMode=v;overview();});
 }
 function rank(page){
@@ -236,7 +241,7 @@ async function playlists(ticket){
     function draw(){
         const filtered=rows.filter(x=>(x.name+" "+displayName(x.name)).toLocaleLowerCase(locale()).includes(playlistQuery.toLocaleLowerCase(locale()))&&(collectionFilter==="all"||(collectionFilter==="matching"&&x.same_content.length)||(collectionFilter==="liked"&&x.kind==="liked")));
         $("#collectioncount").textContent=t("{n} collections",{n:fmt(filtered.length)});
-        $("#playlistgrid").innerHTML=filtered.map(x=>'<button data-pid="'+Number(x.id)+'"><strong title="'+esc(x.name)+'">'+esc(displayName(x.name))+'</strong><small>'+tr("{n} entries",{n:fmt(x.tracks)})+' · '+esc(hours(x.duration))+'</small>'+(x.kind==="liked"?'<small>'+tr("Liked tracks")+'</small>':"")+(x.same_content.length?'<small class="duplicate">'+tr("Identical track set")+': '+esc(x.same_content.join(", "))+'</small>':"")+'</button>').join("")||empty();
+        $("#playlistgrid").innerHTML=filtered.map(x=>'<button data-pid="'+Number(x.id)+'"><strong title="'+esc(x.name)+'">'+esc(displayName(x.name))+'</strong><small>'+tr("{n} entries",{n:fmt(x.tracks)})+' · '+esc(hours(x.duration))+'</small>'+(x.kind==="liked"?'<small>'+tr("Liked tracks")+'</small>':"")+(x.same_content.length?'<small class="duplicate">'+tr("Identical track set")+': '+esc(x.same_content.map(displayName).join(", "))+'</small>':"")+'</button>').join("")||empty();
         document.querySelectorAll("[data-pid]").forEach(b=>b.onclick=()=>{activePlaylist=Number(b.dataset.pid);offset=0;query="";refresh();});
     }
     bindLibraryNav();
@@ -260,7 +265,7 @@ function imports(){
     root.innerHTML=panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
         panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Playlists with the same filename replace their previous snapshot.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
         panel("Wrapped archive","Optional official minutes",'<form id="wrapped" class="toolbar"><input name="year" type="number" min="1000" max="9999" placeholder="'+tr("Year")+'" aria-label="'+tr("Year")+'" required><input name="minutes" type="number" min="0" max="600000" placeholder="'+tr("Minutes")+'" aria-label="'+tr("Minutes")+'" required><button>'+tr("Save")+'</button></form>'+bars(wrappedSeries()))+
-        panel("Privacy",localMode?"Browser-local workspace":"Single-user preview",'<p>'+tr(localMode?"Imports stay in IndexedDB on this device and browser profile. Clearing site data removes your archive. Keep your original exports. Use a dedicated website origin.":"Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Portable backup of the normalized local archive. The file contains personal listening data.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json" hidden></div><p>'+tr("Restoring a backup replaces all existing local data. Keep your original exports as well.")+'</p>'):"");
+        panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
     if(localMode){
         $("#backup").onclick=async()=>{if(importing)return;try{$("#status").textContent=t("Preparing backup…");const blob=await api("backup");const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="music-archive-backup-"+new Date().toISOString().slice(0,10)+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);$("#status").textContent=t("Backup prepared.");}catch(err){$("#status").textContent=translateError(err);}};
         $("#restore-trigger").onclick=()=>{if(!importing)$("#restore-file").click();};
@@ -283,7 +288,8 @@ function imports(){
     $("#wrapped").onsubmit=async e=>{e.preventDefault();if(importing)return;const f=new FormData(e.target);try{await api("wrapped",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[f.get("year")]:Number(f.get("minutes"))})});await refresh();$("#status").textContent=t("Wrapped saved.");}catch(err){$("#status").textContent=translateError(err);}};
 }
 async function refresh(){
-    const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)?hash:"overview";
+    const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)&&!(production&&hash==="imports")?hash:"overview";
+    if(production&&hash==="imports")history.replaceState(null,"","#overview");
     const [heading,description]=routes[page];
     $("#heading").textContent=t(heading);$("#description").textContent=t(description);
     $("#filterbar").hidden=["playlists","imports"].includes(page);

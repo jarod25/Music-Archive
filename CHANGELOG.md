@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1 — deployment modes and playlist display
+
+- Dev: ephemeral worker memory, no persistent imported music data; optional manual backup download.
+- Prod: read-only SQLite connection and mount, no visitor imports, no raw history endpoint, server-side aggregate analysis.
+- Offline owner import CLI and Unicode-aware playlist display cleanup without altering identities.
+
 ## 0.7.0 — background processing and backup
 
 - Dedicated Web Worker for local parsing, imports, aggregation and backup operations; bounded revision-aware query caching.

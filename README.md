@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7 development preview.** Two editions share the same dashboard: a browser-local static site for public distribution and the original single-user Python server for local use. No real user data is included.
+**Status: v0.7.1 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -27,39 +27,36 @@ Explore your own music history, from your first stream to your latest playlist. 
 
 Both editions share a Midnight Blue foundation and two interchangeable accents: Mint (`#42D9A0`) and Copper (`#E9A064`). The Accent selector applies the chosen theme to navigation, buttons and charts and remembers it locally. The theme tokens live in `app/static/style.css`; use `var(--accent)` for theme-aware components. Mint is the provisional default; Copper can be selected for comparison. The interface is English by default, with authored French translations and localized number formatting. Both choices are saved locally. Translation strings live in `app/static/i18n.js` (no translation service or network calls). Imported titles, artist names and playlist names are preserved as supplied. Some low-level parser diagnostics may remain in English.
 
-## Quick start
+## Deployment modes
 
-### Browser-local edition (recommended for public hosting)
+| | dev | prod |
+| --- | --- | --- |
+| Hosting | Static HTML/CSS/JS, dedicated dev origin | FastAPI + SQLite, dedicated production subdomain |
+| Data | Temporary worker memory, per page | Owner's prepared read-only SQLite archive |
+| Imports | Visitors can import their own files | No import, reset or backup controls |
+| Persistence | Lost on reload, closing or leaving the page | Owner database persists |
+| Network | No uploaded contents, no database | Read-only statistics API |
 
-Requires Python 3.10+ to build; no Python server or account is needed on the deployed website. Use a recent browser with IndexedDB and Web Crypto. For ZIP imports, raw DEFLATE support is required; otherwise extract ZIPs first.
+Only language and accent preferences are saved in browser localStorage in dev. Imported content is not written to cookies, IndexedDB, localStorage or a server. Manual backup downloads remain optional, explicitly initiated by the visitor.
+
+### Dev: static demo
 
     python scripts/build_static.py
     python -m http.server 8080 --bind 127.0.0.1 --directory dist
 
-Open http://127.0.0.1:8080. The build writes a static `dist/` directory that can be served under a dedicated HTTPS origin or a subpath. No Spotify credentials, backend or external runtime libraries are needed. Data stays in browser storage, not in the hosting server. Use the Import data page to erase the local archive. Keep original exports for backups and cross-device use; browser storage can be cleared or evicted.
+Serve the generated `dist/` directory on the development domain (HTTPS recommended). Open http://127.0.0.1:8080 locally. Navigation within the SPA retains the current session; a reload or leaving the page clears it. No backend required.
 
-### Docker (single-user local server)
+### Prod: owner archive
 
-Requires Docker with the Compose plugin.
-
-    git clone https://github.com/jarod25/music-archive.git
-    cd music-archive
-    docker compose up --build
-
-Open http://127.0.0.1:8000. The database persists in ./data. Stop with docker compose down.
-
-### Python
-
-Requires Python 3.12 or 3.13.
-
-    python -m venv .venv
-
-Activate the environment (Windows PowerShell: .venv\Scripts\Activate.ps1; Linux/macOS: source .venv/bin/activate).
+Requires Python 3.12+ and Node.js (the Docker image includes both). Prepare the database privately, with the public service stopped:
 
     python -m pip install -r requirements.txt
-    python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+    python -m app.admin --db data/archive.sqlite3 /private/path/playlists.zip /private/path/history.zip
+    docker compose up --build -d
 
-Open http://127.0.0.1:8000. Swagger API documentation is at /docs. Set MUSIC_ARCHIVE_DB to override the default database path (data/archive.sqlite3).
+For manually entered Wrapped totals, add `--wrapped 2026=12345` (example only). The CLI migrates existing databases and closes the WAL for read-only access. Re-run it offline when updating the archive. Keep a backup of the database before updates. Compose binds to loopback and mounts the data directory read-only; configure a reverse proxy with HTTPS and request rate limits on the production subdomain.
+
+The public API serves calculated statistics, playlist contents and filtered rankings. Raw listening history and HTTP writes are blocked, and the database connection is read-only. **Read-only does not mean private:** listening dates, countries, playlist names and tracks, and detailed aggregates can reveal personal information. Review the database and visible data before publishing. Do not mount private exports or credentials into the web root. No public deployment is performed by CI.
 
 ## Get your data
 
@@ -89,7 +86,7 @@ The **Playlists** page now has Collections, Library statistics, Compare playlist
 
 **Listening** includes session/discovery, annual comparison and playlist matching tabs. A session starts when the estimated gap between positive playback intervals exceeds 30 minutes. Intervals are inferred from event end timestamps minus playback duration; sessions can be affected by overlapping devices and filtering. The longest session uses summed listening duration, not wall-clock time. Streaks count consecutive local calendar days with positive listening time. A discovery is the first positive event in the imported archive; incomplete history cannot prove a first-ever listen. Repeat share counts events after the first occurrence of the same track within the selected period. Annual comparison uses all years through the selected cutoff, not the year selector. Click a ranking entry for its monthly timeline and first/last known listening dates. Playlist matching uses current membership and exact Spotify track URIs only.
 
-In the browser edition, **Import data → Backup & restore** exports a versioned JSON file containing normalized local data. Restore validates the format and atomically replaces the local stores after confirmation. Backups may contain sensitive listening details; keep them private. The current backup limit is 600 MiB. The Python edition uses its SQLite database as the backup source; stop the application before copying the database directory.
+In dev, **Import data → Backup & restore** optionally downloads a versioned JSON file containing normalized temporary session data. Restore validates the format before replacing the in-memory session. Backups may contain sensitive listening details; keep them private. The current backup limit is 600 MiB. The Python edition uses its SQLite database as the backup source; stop the application before copying the database directory.
 
 ## How statistics work
 
@@ -109,11 +106,11 @@ Zero-duration events are counted in total events but not rankings. Podcasts and 
 
 ## Privacy and deployment
 
-The **browser-local edition** parses files in JavaScript and stores normalized data in IndexedDB. No imported contents are transmitted to the host. Storage is per browser profile and origin, not an authenticated account; other scripts on that origin may access the same storage. Prefer a dedicated subdomain, use HTTPS, and avoid third-party scripts or analytics. The browser edition is intended for static hosting. It supports UTF-8 ZIP filenames, stored and DEFLATE entries, but not encrypted, multi-disk or ZIP64 archives. Imports and analysis run in a dedicated Web Worker; repeated read-only calculations are cached in a bounded, revision-aware cache. Large imports or histories can still be memory-intensive because normalized history is aggregated in memory; use individual files if needed. The CI includes a deterministic 100,000-event core calculation smoke test (not a browser memory benchmark). The browser edition processes archive members individually, so a partly successful ZIP is possible.
+The development demo has no persistent music storage or upload backend. Its dedicated worker performs imports and calculations in memory. An explicit manual backup contains personal data and is saved only by the visitor. Browser language and accent preferences are not music data.
 
-The **Python edition** is a local single-user server. Docker binds to loopback by default. The browser sends imports to the local server and the normalized data stays in SQLite. IP addresses, account identifiers and user agents are not persisted; country and listening timestamps are retained. There is no telemetry or external runtime API dependency. Do not commit exports, databases or credentials. Back up the data directory locally.
+Production is an owner-managed, public read-only archive. SQLite is opened with `mode=ro` and `PRAGMA query_only=ON`; the HTTP middleware rejects all writes and blocks raw data and administration routes. Advanced analysis executes on the server and returns computed results instead of sending the raw event collection to the browser. The production database and source exports must never be committed. A reverse proxy should enforce rate limits and HTTPS. Only publish data you intend visitors to see.
 
-There is **no authentication or multi-user isolation yet**. Do not expose the server publicly or reverse-proxy it without independently protecting every route. For public deployment, use the browser-local static edition instead. Use only synthetic data for demonstrations of the Python preview.
+Playlist display names normalize Unicode, spacing, underscores and common acronyms while preserving emoji grapheme clusters. Original filename stems remain the import identities. Exportify cannot reliably recover the original Spotify title capitalization or omitted characters; the formatting is best effort.
 
 ## Development
 
@@ -145,9 +142,9 @@ The small test suite covers imports, deduplication, date filters, duplicate play
 - [ ] Validate compatibility with real extended-history exports and more schema variants.
 - [x] Cross-reference track membership and listening time; add sessions, streaks and discovery.
 - [x] Playlist comparisons, library breakdowns and ISRC recording groups.
-- [x] Background processing, bounded cache and portable browser backups.
+- [x] Background processing, bounded cache and optional manual backups.
 - [ ] Validate performance with a real large extended history and refine memory consumption if needed.
-- [x] Browser-local storage/imports and optional self-hosted mode.
+- [x] Temporary browser demo and read-only owner archive.
 - [x] Redesigned interface, English/French language switch and responsive layout.
 - [ ] Final visual review and accessibility audit.
 - [ ] Public deployment and stable v1.0.

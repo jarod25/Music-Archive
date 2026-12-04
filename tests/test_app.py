@@ -8,6 +8,7 @@ from app import main
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "MODE", "admin")
     monkeypatch.setattr(main, "DB", tmp_path / "test.sqlite3")
     with TestClient(main.app) as c:
         yield c
@@ -79,3 +80,26 @@ def test_normalized_analytics_source_and_metadata(client):
     assert result["playlists"][0]["tracks"][0]["album_uri"] == "spotify:album:one"
     assert result["events"] == []
     assert client.get("/api/wrapped").status_code == 200
+
+def test_public_mode_is_read_only_and_has_no_raw_history(client, monkeypatch):
+    raw = json.dumps([event("2036-01-01T00:00:00Z", 120000, "Demo song")])
+    assert upload(client, "history.json", raw).status_code == 200
+    with main.connect() as c:
+        assert c.execute("SELECT count(*) FROM plays").fetchone()[0] == 1
+    # Close WAL before simulating the production mount.
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    assert 'data-mode="prod"' in client.get("/").text
+    assert client.get("/api/stats").json()["total_ms"] == 120000
+    assert client.get("/api/analysis?kind=history").json()["plays"] == 1
+    assert client.get("/api/analytics-source?history=true").status_code == 404
+    assert client.get("/docs").status_code == 404
+    assert upload(client, "history.json", raw).status_code == 405
+    assert client.post("/api/wrapped", json={"2036":100}).status_code == 405
+    assert client.get("/api/backup").status_code == 404
+    with main.connect() as c:
+        with pytest.raises(sqlite3.OperationalError):
+            c.execute("DELETE FROM plays")
+    assert client.get("/api/stats").json()["total_ms"] == 120000

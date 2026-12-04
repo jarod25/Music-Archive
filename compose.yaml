@@ -1,7 +1,11 @@
 services:
   music-archive:
     build: .
+    environment:
+      MUSIC_ARCHIVE_MODE: prod
+      MUSIC_ARCHIVE_DB: /data/archive.sqlite3
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
-      - ./data:/data
+      - ./data:/data:ro
+    restart: unless-stopped

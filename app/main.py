@@ -7,6 +7,9 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+import re
+from threading import BoundedSemaphore
 import zipfile
 from collections import Counter
 from contextlib import contextmanager
@@ -22,16 +25,40 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
 MAX_BYTES = 150 * 1024 * 1024
-app = FastAPI(title="Music Archive", version="0.7.0")
+MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
+if MODE not in ("prod", "admin"):
+    raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
+app = FastAPI(title="Music Archive", version="0.7.1", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 @app.middleware("http")
 async def reject_cross_site(request: Request, call_next):
+    if MODE == "prod":
+        if request.method not in ("GET", "HEAD"):
+            return JSONResponse({"detail": "Read-only archive."}, status_code=405)
+        path = request.url.path
+        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/analysis") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+", path):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
     if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
         return JSONResponse({"detail": "Cross-site writes are not allowed"}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if MODE == "prod" and request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 @contextmanager
 def connect():
+    if MODE == "prod":
+        if not DB.is_file():
+            raise HTTPException(503, "Archive database is not initialized.")
+        c = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+        c.row_factory = sqlite3.Row
+        try:
+            c.execute("PRAGMA query_only=ON")
+            yield c
+        finally:
+            c.close()
+        return
     DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(DB, timeout=30)
     c.row_factory = sqlite3.Row
@@ -61,7 +88,9 @@ def connect():
 
 @app.get("/")
 def home():
-    return FileResponse(ROOT / "static/index.html")
+    from fastapi.responses import HTMLResponse
+    html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace('<html lang="en">', f'<html lang="en" data-mode="{MODE}">'), headers={"Cache-Control": "no-store"})
 
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")
 
@@ -228,8 +257,7 @@ def get_wrapped():
     with connect() as c:
         return [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
 
-@app.get("/api/analytics-source")
-def analytics_source(history: bool = False):
+def _analytics_source(history: bool = False):
     """Normalized local-only records for the shared analytics worker."""
     with connect() as c:
         collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT id,name FROM playlists")}
@@ -238,6 +266,32 @@ def analytics_source(history: bool = False):
             collections[row.pop("playlist_id")]["tracks"].append(row)
         events = [dict(r) for r in c.execute("SELECT ts,uri,title,artist,album,ms FROM plays ORDER BY ts")] if history else []
         return {"playlists": list(collections.values()), "events": events}
+
+@app.get("/api/analytics-source")
+def analytics_source(history: bool = False):
+    if MODE == "prod":
+        raise HTTPException(404, "Not found")
+    return _analytics_source(history)
+
+@app.get("/api/analysis")
+def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", id: str = "", a: str = "", b: str = "", mode: str = "shared", q: str = "", offset: int = 0, type: str = "", entity: str = ""):
+    if kind not in ("library", "compare", "similar", "history", "entity") or len(q)>500 or len(entity)>2000 or len(tz)>100:
+        raise HTTPException(400, "Invalid analysis request")
+    if not ANALYSIS_SLOTS.acquire(blocking=False):
+        raise HTTPException(503, "Archive is busy. Try again.")
+    try:
+        params = dict(kind=kind, year=year, tz=tz, until=until, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity)
+        payload = dict(_analytics_source(kind in ("history", "entity")), params=params)
+        result = subprocess.run(["node", str(ROOT / "analysis-cli.mjs")], input=json.dumps(payload, ensure_ascii=False), capture_output=True, text=True, encoding="utf-8", timeout=45)
+        if result.returncode:
+            raise HTTPException(400, "Unable to calculate analysis.")
+        return json.loads(result.stdout)
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(503, "Analysis timed out.") from exc
+    except OSError as exc:
+        raise HTTPException(503, "Analysis engine unavailable.") from exc
+    finally:
+        ANALYSIS_SLOTS.release()
 
 @app.get("/api/playlists")
 def playlists():

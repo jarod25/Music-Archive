@@ -1,0 +1,38 @@
+"""Offline owner-only ingestion; no HTTP administration endpoint is needed."""
+import argparse
+import json
+import sqlite3
+from pathlib import Path
+from . import main
+
+def run():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("files", nargs="*", type=Path, help="Spotify JSON/ZIP or Exportify CSV/ZIP")
+    parser.add_argument("--db", type=Path, default=main.DB)
+    parser.add_argument("--wrapped", action="append", default=[], metavar="YEAR=MINUTES")
+    args = parser.parse_args()
+    main.MODE = "admin"
+    main.DB = args.db
+    with main.connect():
+        pass
+    for path in args.files:
+        if path.stat().st_size > main.MAX_BYTES:
+            parser.error(f"{path.name}: file exceeds 150 MiB; extract the ZIP first")
+        print(json.dumps({"file": path.name, **main.import_archive(path.read_bytes(),path.name)},ensure_ascii=False))
+    if args.wrapped:
+        totals = {}
+        for pair in args.wrapped:
+            try:
+                year, minutes = pair.split("=", 1)
+                totals[year] = int(minutes)
+            except ValueError:
+                parser.error("Use --wrapped YEAR=MINUTES")
+        main.save_wrapped(totals)
+    # A clean SQLite file is mountable read-only, without WAL sidecars.
+    with sqlite3.connect(main.DB) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("PRAGMA journal_mode=DELETE")
+    print("Archive ready:", main.DB)
+
+if __name__ == "__main__":
+    run()
