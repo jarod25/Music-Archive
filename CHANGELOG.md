@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.23 — research refinements and worker isolation
+
+- Representative era tracks and three-month gradual-drift signals.
+- Accessible directional overlap and monthly change meters.
+- Distinct-identity retention, disappearance and return in observed playlist snapshots.
+- Ignore stale worker events after session replacement; expand tests.
+
 ## 0.7.22 — artist-based eras, DNA and musical chaos
 
 - Add monthly share-distance segmentation with explicit evidence thresholds and gaps, annual profiles and recurring artists.

@@ -270,6 +270,8 @@ def main():
             page.locator("#playlistgrid [data-pid]").filter(has_text="Demo collection").click()
             page.get_by_role("button", name="Playlist history").click()
             expect(page.locator("#snapshot-form")).to_be_visible()
+            page.get_by_role("button",name="Snapshot retention",exact=True).click()
+            expect(page.locator("#retention-content")).to_contain_text("Present in every snapshot")
             expect(page.locator("#snapshot-content")).to_contain_text("Added occurrences")
             page.locator("#snapshot-form [name=a]").select_option("2")
             page.locator("#snapshot-form [name=b]").select_option("1")

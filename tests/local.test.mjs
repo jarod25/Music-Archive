@@ -647,3 +647,32 @@ test("musical chaos separates playlist adjacency, observed sessions and unknown 
     assert.equal(musicalChaos(conflicting,[e(a,0),e(b,1)],{mode:"listening"}).decade_pairs,0);
     assert.equal(quality([{id:1,name:"Invalid",tracks:[c]}],[]).collection.release,0);
 });
+
+
+import {snapshotRetention} from "../app/static/snapshots.js";
+test("snapshot retention uses distinct identities, detects observed returns without claiming continuity",()=>{
+    const t=n=>({uri:"spotify:track:"+n,title:n,artist:"A"});
+    const versions=[{version:1,tracks:[t("A"),t("A"),t("B")]},{version:2,tracks:[t("A"),t("C")]},{version:3,tracks:[t("A"),t("B")]}];
+    const r=snapshotRetention(versions);assert.equal(r.distinct,3);assert.equal(r.retained,1);assert.equal(r.removed,1);assert.equal(r.returned,1);assert.equal(r.rows[0].observations,3);
+    assert.equal(snapshotRetention(versions,{mode:"returned"}).rows[0].title,"B");
+    assert.equal(snapshotRetention(versions,{mode:"absent"}).rows[0].title,"C");
+    assert.equal(snapshotRetention([]).retained,0);
+});
+test("era representative tracks and gradual drift use observed duration and consecutive qualified months",()=>{
+    const rows=[];
+    for(let m=0;m<3;m++)for(let i=0;i<100;i++){const artist=i<100-40*m?"A":"B";rows.push({ts:new Date(Date.UTC(2024,m,1+i%3,0,i)).toISOString(),title:artist,artist,uri:"spotify:track:"+artist,ms:1000});}
+    const a=musicalProfile(rows,{mode:"eras"});assert.equal(a.era_count,1);assert.equal(a.rows[0].tracks[0].title,"A");assert.equal(a.rows[0].tracks[0].ms,180000);
+    const d=musicalProfile(rows,{mode:"eras",type:"drift"});assert.equal(d.total,1);assert.ok(Math.abs(d.rows[0].net-.8)<1e-12);
+    assert.equal(musicalProfile(rows.filter(r=>!r.ts.startsWith("2024-02")),{mode:"eras",type:"drift"}).total,0);
+});
+test("stale worker errors cannot destroy a new session",async()=>{
+    const previous=globalThis.Worker,instances=[];
+    class FakeWorker{constructor(){instances.push(this);}postMessage(m){this.message=m;}terminate(){this.terminated=true;}}
+    globalThis.Worker=FakeWorker;
+    const client=await import("../app/static/worker-client.js");
+    try{
+        const first=client.localApi("stats");client.discardSession();await assert.rejects(first,/Session ended/);
+        const next=client.localApi("stats");instances[0].onerror();assert.ok(!instances[1].terminated);
+        instances[1].onmessage({data:{id:instances[1].message.id,result:{events:1}}});assert.deepEqual(await next,{events:1});
+    }finally{client.discardSession();globalThis.Worker=previous;}
+});

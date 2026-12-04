@@ -531,6 +531,8 @@ async function showSnapshots(ticket){
         const change=v=>v===null?"—":fmt(v);
         target.innerHTML=panel("Playlist history","Versions are observed when importing changed track sequences. Import time is not the date a track was added.",
             versions.length?table(["Version","Observed at (UTC)","Tracks","Added occurrences","Removed occurrences","Reordered shared occurrences"],versions.map(v=>[fmt(v.version),esc(v.observed_at?v.observed_at.replace("T"," ").slice(0,19):t("Unknown observation date")),fmt(v.tracks),change(v.added),change(v.removed),change(v.reordered)])):empty("No recorded playlist versions. Import this playlist again to begin recording history."));
+        target.innerHTML+='<button id="retention-open" type="button">'+tr("Snapshot retention")+'</button><div id="retention-content"></div>';
+        $("#retention-open").onclick=()=>showRetention(ticket,pid,"retained",0);
         if(versions.length<2)return;
         s.a=String(c.a);s.b=String(c.b);
         const choose=(key,title)=>'<label>'+tr(title)+'<select name="'+key+'">'+versions.map(v=>'<option value="'+v.version+'" '+(String(v.version)===s[key]?"selected":"")+'>'+esc(label(v))+'</option>').join("")+'</select></label>';
@@ -540,12 +542,25 @@ async function showSnapshots(ticket){
             '<div class="movement-summary"><div>'+stat("Added occurrences",fmt(c.added))+stat("Removed occurrences",fmt(c.removed))+'</div><div>'+stat("Shared occurrences",fmt(c.shared))+stat("Reordered shared occurrences",fmt(c.reordered))+'</div></div>'+
             table(["Track","Reference position","Compared position"],c.rows.map(x=>[esc(x.title)+'<small>'+esc(x.artist)+'</small>',change(x.position_a),change(x.position_b)]))+
             '<div class="toolbar evolution-pagination"><button id="snapshot-prev" '+(c.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(c.total?c.offset+1:0)+'–'+fmt(Math.min(c.total,c.offset+c.rows.length))+' / '+fmt(c.total)+'</small><button id="snapshot-next" '+(c.offset+c.rows.length>=c.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
+        $("#retention-open").onclick=()=>showRetention(ticket,pid,"retained",0);
         $("#snapshot-form").onsubmit=e=>{e.preventDefault();Object.assign(s,Object.fromEntries(new FormData(e.target)),{offset:0});showSnapshots(ticket);};
         $("#snapshot-prev").onclick=()=>{s.offset=Math.max(0,c.offset-100);showSnapshots(ticket);};
         $("#snapshot-next").onclick=()=>{s.offset=c.offset+100;showSnapshots(ticket);};
     }catch(err){if(ticket===run&&s.seq===seq&&target.isConnected)target.textContent=translateError(err);}
 }
 
+async function showRetention(ticket,pid,mode,offset){
+    const target=$("#retention-content");if(!target)return;target.textContent=t("Loading…");
+    const seq=(target.dataset.seq?Number(target.dataset.seq):0)+1;target.dataset.seq=String(seq);
+    try{
+        const a=await api("playlists/"+pid+"/snapshots?"+new URLSearchParams({mode,offset}));
+        if(ticket!==run||!target.isConnected||target.dataset.seq!==String(seq))return;
+        const modes=[["retained","Present in every snapshot"],["absent","Absent from latest snapshot"],["returned","Returned in snapshots"]];
+        target.innerHTML=panel("Snapshot retention","Presence in snapshots is not proof of uninterrupted retention between observations.",stat("Recorded snapshots",fmt(a.versions))+stat("Distinct observed identities",fmt(a.distinct))+stat("Present in every snapshot",fmt(a.retained))+stat("Absent from latest snapshot",fmt(a.removed))+stat("Returned in snapshots",fmt(a.returned))+toggle("retention-tabs",modes,mode)+table(["Track","First snapshot","Last snapshot","Snapshots present","Observed returns"],a.rows.map(r=>[esc(r.title)+'<small>'+esc(r.artist)+'</small>',fmt(r.first),fmt(r.last),fmt(r.observations),fmt(r.returns)]))+'<div class="toolbar"><button id="retention-prev" '+(offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.total?offset+1:0)+'–'+fmt(Math.min(offset+50,a.total))+' / '+fmt(a.total)+'</span><button id="retention-next" '+(offset+50<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>');
+        bindToggle("retention-tabs",v=>showRetention(ticket,pid,v,0));
+        $("#retention-prev").onclick=()=>showRetention(ticket,pid,mode,Math.max(0,offset-50));$("#retention-next").onclick=()=>showRetention(ticket,pid,mode,offset+50);
+    }catch(e){if(ticket===run&&target.isConnected&&target.dataset.seq===String(seq))target.textContent=translateError(e);}
+}
 async function detail(ticket){
     const d=await api("playlists/"+activePlaylist+"?q="+encodeURIComponent(query)+"&offset="+offset+"&limit=100");if(ticket!==run)return;
     let cumulative=0;
@@ -711,6 +726,7 @@ const researchModes={
     "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]]
 };
 const showMaybe=x=>x==null?"—":esc(x);
+const researchMeter=(label,value)=>'<div class="research-meter"><span>'+tr(label)+'</span><meter min="0" max="1" value="'+value+'" aria-label="'+tr(label)+'"></meter><strong>'+percent(value)+'</strong></div>';
 async function researchView(ticket){
     const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos";
     const modes=researchModes[tab]||[];
@@ -722,7 +738,7 @@ async function researchView(ticket){
     const single=tab==="genealogy"||chaos;
     if(single&&!researchId&&collections.length)researchId=String(collections[0].id);
     const selectScope=scoped?choice("id","Collection",[...(single?[]:[["","All collections"]]),...collections.map(x=>[String(x.id),playlistLabel(x)])],researchId):"";
-    const profileTypes=tab==="musical-eras"?[["eras","Detected eras"],["transitions","Monthly transitions"]]:[["years","Annual profiles"],["persistent","Recurring artists"],["movement","Recent share changes"]];
+    const profileTypes=tab==="musical-eras"?[["eras","Detected eras"],["transitions","Monthly transitions"],["drift","Gradual drift signals"]]:[["years","Annual profiles"],["persistent","Recurring artists"],["movement","Recent share changes"]];
     if(profile&&!profileTypes.some(([v])=>v===researchProfileType))researchProfileType=profileTypes[0][0];
     if(!researchDay)researchDay=new Date().toISOString().slice(0,10);
     const controls=(chaos?choice("mode","View",modes,researchMode):"")+selectScope+(!chaos&&modes.length?choice("mode","View",modes,researchMode)+'<label>'+tr("Search")+' <input name="q" maxlength="500" value="'+esc(researchQuery)+'"></label>':"")+
@@ -757,6 +773,7 @@ async function researchView(ticket){
         panel("Track results","Dates are UTC days. Negative delays mean an addition precedes the first observed playback.",table(["Track","First observed play","Playlist addition date","Signed delay (days)","Listening time"],a.rows.map(r=>[name(r),showMaybe(r.first),showMaybe(r.added),showMaybe(r.delay_days),hours(r.ms)])));
     }else if(tab==="genealogy"){
         html=panel("Playlist genealogy","Shared identities indicate overlap, not confirmed ancestry.",stats([["Collection identities",fmt(a.unique)],["Exclusive tracks",fmt(a.exclusive)],["Shared tracks",fmt(a.shared)]])+table(["Collection","Shared tracks","Selected collection covered","Other collection covered","Jaccard overlap"],a.relations.map(r=>[esc(r.name),fmt(r.shared),percent(r.selected_coverage),percent(r.other_coverage),percent(r.jaccard)])))+
+        panel("Directional overlap","The two bars use different denominators. Overlap does not imply historical origin.",a.relations.slice(0,12).map(r=>'<section class="research-overlap"><h3>'+esc(r.name)+'</h3>'+researchMeter("Selected collection covered",r.selected_coverage)+researchMeter("Other collection covered",r.other_coverage)+'</section>').join("")||empty())+
         panel("Track results","Collection counts include the selected collection.",table(["Track","Collections"],a.rows.map(r=>[name(r),fmt(r.collections)])));
     }else if(tab==="track-candidates"){
         const reasons={isrc:"Shared ISRC",metadata:"Matching metadata",family:"Possible version family"};
@@ -772,8 +789,9 @@ async function researchView(ticket){
         if(tab==="musical-eras"){
             const labels={first:"First qualified month",gap:"After unobserved months",sparse:"After insufficient evidence",abrupt:"Abrupt observed shift",stable:"Small observed shift",moderate:"Moderate observed shift",unavailable:"Insufficient evidence"};
             html=panel("Musical eras","Heuristic segments of observed artist listening shares; not semantic genres or confirmed life periods.",stats([["Detected eras",fmt(a.era_count)],["Qualified months",fmt(a.qualified_months)],["Insufficiently sampled months",fmt(a.sparse_months)],["Unobserved interior months",fmt(a.unobserved_months)]])+'<p>'+thresholds+'</p>');
-            if(researchProfileType==="transitions")html+=panel("Monthly transitions","Total variation is the fraction of artist listening share redistributed between two adjacent qualified months.",table(["From","To","Share redistribution","Classification","Missing months"],a.rows.map(r=>[esc(r.from),esc(r.to),pct(r.distance),tr(labels[r.change]),fmt(r.missing_months)])));
-            else html+=panel("Detected eras","A new segment begins after a gap, insufficient evidence, or an abrupt observed shift.",table(["From","To","Months","Boundary reason","Listening time","Effective artists","Top artists by known listening time"],a.rows.map(r=>[esc(r.start),esc(r.end),fmt(r.months),tr(labels[r.reason]),hours(r.ms),number(r.effective_artists),top(r)])));
+            if(researchProfileType==="transitions")html+=panel("Monthly transitions","Total variation is the fraction of artist listening share redistributed between two adjacent qualified months.",table(["From","To","Share redistribution","Classification","Missing months"],a.rows.map(r=>[esc(r.from),esc(r.to),pct(r.distance),tr(labels[r.change]),fmt(r.missing_months)]))+a.rows.filter(r=>r.distance!==null).map(r=>'<div class="research-overlap"><h3>'+esc(r.from+" → "+r.to)+'</h3>'+researchMeter("Share redistribution",r.distance)+'</div>').join(""));
+            else if(researchProfileType==="drift")html+=panel("Gradual drift signals","Two moderate monthly shifts and a net shift of at least 60% across three consecutive qualified months.",table(["From","Through","To","First shift","Second shift","Net shift"],a.rows.map(r=>[esc(r.from),esc(r.through),esc(r.to),pct(r.first),pct(r.second),pct(r.net)])));
+            else html+=panel("Detected eras","A new segment begins after a gap, insufficient evidence, or an abrupt observed shift.",table(["From","To","Months","Boundary reason","Listening time","Effective artists","Top artists by known listening time","Representative tracks"],a.rows.map(r=>[esc(r.start),esc(r.end),fmt(r.months),tr(labels[r.reason]),hours(r.ms),number(r.effective_artists),top(r),r.tracks.map(x=>esc(x.title)+(x.artist?" — "+esc(x.artist):"")+" ("+hours(x.ms)+")").join("<br>")||"—"])));
         }else{
             html=panel("Musical DNA","Profiles use positive listening time for known artist credits. Missing years and unknown artists are not inferred.",stats([["Observed years",fmt(a.observed_years)],["Qualified years",fmt(a.qualified_years)],["Artists in every qualified year",a.persistent_count==null?"—":fmt(a.persistent_count)]])+'<p>'+thresholds+'</p>');
             if(researchProfileType==="persistent")html+=panel("Recurring artists","Presence in a qualified year is an observation, not continuous listening.",table(["Artist","Qualified years heard","Years in top five","First observed qualified year","Last observed qualified year","Listening time"],a.rows.map(r=>[esc(r.name),fmt(r.years),fmt(r.top_years),esc(r.first),esc(r.last),hours(r.ms)])));

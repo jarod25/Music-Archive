@@ -243,6 +243,8 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
     add("archaeology",limit=90,mode="rediscovered")
     add("time-machine",start_a="2025-01-01",tz="Asia/Tokyo")
     add("musical-profile",mode="eras",type="transitions",tz="Asia/Tokyo")
+    add("musical-profile",mode="eras",type="drift",tz="UTC")
+    add("musical-profile",mode="eras",type="eras",tz="UTC")
     add("musical-profile",mode="dna",type="years",tz="UTC")
     add("musical-chaos",id="1",mode="playlist")
     add("musical-chaos",mode="listening")

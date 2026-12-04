@@ -33,7 +33,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.22", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.23", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_SLOTS = BoundedSemaphore(2)
 
 def security_headers(response, path):
@@ -490,7 +490,7 @@ def get_wrapped_details():
 
 @app.get("/api/playlists/{pid}/snapshots")
 def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", q: str = "", offset: int = 0):
-    if not 1<=pid<=2**63-1 or offset>2**63-1 or len(q)>500 or len(a)>12 or len(b)>12 or mode not in ("added","removed","reordered","shared"):
+    if not 1<=pid<=2**63-1 or offset>2**63-1 or len(q)>500 or len(a)>12 or len(b)>12 or mode not in ("added","removed","reordered","shared","retained","absent","returned"):
         raise HTTPException(400, "Invalid snapshot comparison mode")
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.", headers={"Retry-After": "1"})
