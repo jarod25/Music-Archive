@@ -5,13 +5,13 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.14 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.15 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
 - Import Exportify playlist CSV files, including ZIP archives with multiple CSVs.
 - Import Spotify Extended Streaming History JSON files or ZIP archives.
-- Merge overlapping history exports by event fingerprint; replace playlist snapshots by filename.
+- Merge overlapping history exports by event fingerprint; retain changed playlist sequences by source filename.
 - Browse top tracks, artists and albums by actual time or positive-duration event count.
 - Explore annual/monthly listening, daily/weekly/monthly/yearly records, skip rate and weekly heatmaps.
 - Browse playlist tracks, search, reconstruct growth from surviving entries and detect identical track sets.
@@ -234,3 +234,11 @@ Music recap → Download complete report exports a standalone printable HTML doc
 Listening → Monthly calendar shows a Monday-first month grid, keyboard navigation, daily recorded duration and monthly totals, discoveries and leading artist/track. The calendar intersects the global year/date filters with the first and last observed event in the selected time zone. Days outside those bounds are unavailable; inside the bounds, zero positive recorded listening cannot distinguish silence from missing source data. The existing annual heatmap remains available. Time-series charts position observations according to their real month/year distances and break lines across missing observations; no missing data is interpolated, including reconstructed playlist growth.
 
 The obsolete, unused IndexedDB adapter has been removed. The active DEV worker remains entirely memory-backed. CI now runs the actual million-event chunked JSON import benchmark (not merely aggregation) in addition to the existing shared DEV/PROD fixtures and Chromium checks. Synthetic data has limited artist/track cardinality, and the Node RSS measurement includes fixture generation; it does not establish real-browser or mobile memory limits. The next milestone is validation with real extended-history exports, followed by visual review and the stable release.
+
+## Pre-data hardening (0.7.15)
+
+The public service bounds concurrent expensive computations to two per process (cache hits can be served without occupying slots). Oversized query strings and invalid playlist parameters are rejected. The admin HTTP preview rejects foreign Origin headers; it still has no authentication and must never be exposed publicly. Production container uses UID/GID 10001, read-only root and data mounts, no Linux capabilities, no-new-privileges and a bounded temporary filesystem. Ensure the prepared database and its directory are readable/traversable by UID 10001 without making private exports world-readable. Run owner ingestion on the host while the service is stopped. An anonymous temporary file stages the compact JSON input to Node for advanced server analytics; it is automatically closed, and no raw data is returned by that endpoint. The 512 MiB container tmpfs is a deliberate limit; exceptionally large server analysis inputs may need a larger private temporary filesystem. Set reverse-proxy rate, connection and request-body limits before public use. Aggregate queries and playlist history can still reveal detailed personal activity; the public mode is not anonymization.
+
+DEV interns common metadata strings in a bounded pool and uses flat SHA-256 hex identifiers, without changing fingerprints. PROD inserts history in 2,048-record batches; both still parse individual JSON members in memory. The existing CI runs PyPA pip-audit against resolved Python runtime requirements and checks dependency consistency. It checks known Python package advisories, not container OS/Node CVEs or unknown vulnerabilities. No separate scheduled audit or automatic dependency update is enabled. CI includes a non-root read-only Docker smoke and actual offline admin CLI test. This is a defensive code review and synthetic validation, not an external penetration test or a guarantee of production capacity.
+
+The dependency scan found known Starlette advisories with the old FastAPI dependency range. The runtime now pins FastAPI 0.163.2 (GHSA-f56c-v883-vx8r fix) and Starlette 1.10.0; the CI rechecks the resolved dependency set and runtime behavior.

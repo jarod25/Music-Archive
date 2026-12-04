@@ -13,7 +13,7 @@ export function zipEntries(bytes){
     const count=u16(end+10),size=u32(end+12),start=u32(end+16);
     if(count===65535||size===0xffffffff||start===0xffffffff)throw Error("ZIP64 unsupported; extract the archive first");
     if(start+size>end||count>10000)throw Error("Invalid or oversized central directory");
-    const out=[];let total=0,p=start;
+    const out=[],ranges=[];let total=0,p=start;
     for(let j=0;j<count;j++){
         if(p+46>start+size||u32(p)!==0x02014b50)throw Error("Invalid ZIP entry");
         const flags=u16(p+8),method=u16(p+10),crc=u32(p+16),compressed=u32(p+20),length=u32(p+24),nl=u16(p+28),el=u16(p+30),cl=u16(p+32),offset=u32(p+42);
@@ -26,11 +26,16 @@ export function zipEntries(bytes){
         total+=length;
         if(total>MAX_BYTES*4||out.length>=1000)throw Error("Archive exceeds extraction limits");
         if(offset+30>start||u32(offset)!==0x04034b50)throw Error("Invalid ZIP local header");
-        if(u16(offset+8)!==method)throw Error("ZIP compression mismatch");
+        if(u16(offset+8)!==method||u16(offset+6)!==flags)throw Error("ZIP compression mismatch");
         const from=offset+30+u16(offset+26)+u16(offset+28);
-        if(from+compressed>start)throw Error("Truncated ZIP payload");
+        if(from>start||from+compressed>start)throw Error("Truncated ZIP payload");
+        if(decode.decode(bytes.subarray(offset+30,offset+30+u16(offset+26)))!==name)throw Error("ZIP local filename mismatch");
+        ranges.push([offset,from+compressed]);
         out.push({name,method,crc,length,bytes:bytes.subarray(from,from+compressed)});
     }
+    if(p!==start+size)throw Error("Invalid ZIP central directory length");
+    ranges.sort((a,b)=>a[0]-b[0]);
+    for(let i=1;i<ranges.length;i++)if(ranges[i][0]<ranges[i-1][1])throw Error("Overlapping ZIP entries");
     return out;
 }
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});

@@ -460,3 +460,28 @@ test("timeline preserves chronological distance and breaks unobserved periods",(
     assert.equal(timelineLayout([{name:"2024",value:1}]).points[0].fraction,.5);
     assert.deepEqual(timelineLayout([]),{points:[],segments:[]});
 });
+
+test("ZIP parser rejects mismatched local name, flags and central-directory length",()=>{
+    const a=makeZip("Track Name\nSong\n",0);
+    const badName=Buffer.from(a);badName[30]=65;
+    assert.throws(()=>zipEntries(badName),/filename mismatch/);
+    const badFlags=Buffer.from(a);badFlags.writeUInt16LE(1,6);
+    assert.throws(()=>zipEntries(badFlags),/compression mismatch/);
+    const badSize=Buffer.from(a);const end=badSize.length-22;
+    badSize.writeUInt32LE(badSize.readUInt32LE(end+12)-1,end+12);
+    assert.throws(()=>zipEntries(badSize));
+});
+test("backup accepts full Unicode source names and rejects invalid encoding and exhausted IDs",async()=>{
+    clearMemory();
+    const name="🎵".repeat(150),file=new Blob(["Track Name\nSong\n"]);
+    await memoryApi("import?filename="+encodeURIComponent(name+".csv"),{method:"POST",body:file});
+    const blob=await memoryApi("backup");
+    const s=JSON.parse(await blob.text());
+    assert.equal((await validateBackup(blob)).playlists[0].name,name);
+    s.playlists[0].id=Number.MAX_SAFE_INTEGER;
+    await assert.rejects(()=>validateBackup(new Blob([JSON.stringify(s)])));
+    await assert.rejects(()=>validateBackup(new Blob([new Uint8Array([0xff])])));
+    await assert.rejects(()=>memoryApi("wrapped",{method:"POST",body:"[]"}));
+    assert.equal((await memoryApi("playlists"))[0].name,name);
+    clearMemory();
+});

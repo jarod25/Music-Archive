@@ -4,7 +4,8 @@ function instance(){
     if(worker)return worker;
     worker=new Worker(new URL("./data-worker.js",import.meta.url),{type:"module"});
     worker.onmessage=({data:m})=>{const p=pending.get(m.id);if(!p)return;if(m.progress){p.onProgress?.(m.progress);return;}pending.delete(m.id);if(m.error)p.reject(Error(m.error));else p.resolve(m.result);};
-    worker.onerror=()=>{for(const p of pending.values())p.reject(Error("Background worker failed."));pending.clear();worker?.terminate();worker=null;};
+    const failed=()=>{for(const p of pending.values())p.reject(Error("Background worker failed."));pending.clear();worker?.terminate();worker=null;};
+    worker.onerror=failed;worker.onmessageerror=failed;
     return worker;
 }
 function call(operation,path,options,onProgress){

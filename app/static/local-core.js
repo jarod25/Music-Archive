@@ -5,6 +5,8 @@ import {safeArtwork} from "./extras.js";
 const MAX_MS = Number.MAX_SAFE_INTEGER;
 const text = v => typeof v === "string" && v ? v : null;
 export const number = v => {
+    if(typeof v!=="string"&&typeof v!=="number"&&typeof v!=="boolean")return 0;
+    if(typeof v==="string"&&v.trim()&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v.trim()))return 0;
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, Math.min(MAX_MS, Math.trunc(n))) : 0;
 };
@@ -14,7 +16,8 @@ export function timestamp(v) {
     if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
     const candidate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(v) ? v : v + (v.length === 10 ? "T00:00:00Z" : "Z");
     const date = new Date(candidate);
-    return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+    if(!Number.isFinite(date.getTime()))return null;
+    const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
 }
 const addedAt = v => { const t = timestamp(v); return t && !t.startsWith("1970") ? t : null; };
 export function parseCsv(input) {
@@ -75,7 +78,19 @@ function historyArray(input){
     if(!Array.isArray(data)|| (data.length && !data.some(r=>r && typeof r==="object" && "ts" in r && "ms_played" in r))) throw Error("Expected an Extended Streaming History JSON array");
     return data;
 }
-function historyEvent(r){
+// Intern repeated metadata, never timestamps, fingerprints or raw device identifiers.
+// Bound the pool so unusually diverse archives do not create an unbounded second index.
+export function metadataPool(){
+    const strings=new Map();
+    const intern=v=>{
+        if(typeof v!=="string")return v;
+        const old=strings.get(v);if(old!==undefined)return old;
+        if(strings.size<200000&&v.length<=2048)strings.set(v,v);
+        return v;
+    };
+    return {intern,clear:()=>strings.clear()};
+}
+function historyEvent(r,intern=v=>v){
     if(!r||typeof r!=="object")return null;
     const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
     if(!ts||!title)return null;
@@ -83,7 +98,7 @@ function historyEvent(r){
     const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
     // Keep the existing identity format for compatibility with earlier backups.
     const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
-    return {identity,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform:classifyPlatform(r.platform)};
+    return {identity,ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform)};
 }
 export function parseHistory(input){
     const data=historyArray(input),events=[];let excluded=0;
@@ -94,7 +109,7 @@ const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
 async function hashBatch(batch,enc){
     return Promise.all(batch.map(async ({identity,...e})=>{
         const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
-        let id="";for(const b of bytes)id+=hex[b];
+        const id=typeof bytes.toHex==="function"?bytes.toHex():Array.from(bytes,b=>hex[b]).join("");
         return {...e,id};
     }));
 }
@@ -105,14 +120,14 @@ export async function fingerprint(events){
 }
 // Parse one JSON member at a time; normalize/hash bounded batches and release raw records.
 // Stage only new IDs until this member has finished, preserving file-level atomicity.
-export async function collectHistory(input,existing,report=()=>{}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern){
     const data=historyArray(input),total=data.length,staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     let excluded=0,duplicates=0;
     report({stage:"history",done:0,total});
     for(let i=0;i<total;i+=512){
         const batch=[],end=Math.min(i+512,total);
         for(let j=i;j<end;j++){
-            const e=historyEvent(data[j]);data[j]=null;
+            const e=historyEvent(data[j],intern);data[j]=null;
             if(e)batch.push(e);else excluded++;
         }
         for(const e of await hashBatch(batch,enc)){
