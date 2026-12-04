@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.25 — explicit owner research annotations
+
+- Name exact detected eras and review candidate identity pairs without merging or altering statistics.
+- DEV memory-only annotations with explicit JSON transfer and optional backup extension.
+- PROD offline owner import and read-only published annotations; bounded validation and backward-compatible additive SQLite table.
+
 ## 0.7.24 — streamed research and smaller runtime
 
 - Share synchronous/streaming reducers for six history research analyses; check trusted chronological input.

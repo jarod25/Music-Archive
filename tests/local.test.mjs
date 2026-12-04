@@ -676,3 +676,24 @@ test("stale worker errors cannot destroy a new session",async()=>{
         instances[1].onmessage({data:{id:instances[1].message.id,result:{events:1}}});assert.deepEqual(await next,{events:1});
     }finally{client.discardSession();globalThis.Worker=previous;}
 });
+
+
+import {emptyNotes,validateNotes,replaceEra,replaceReview} from "../app/static/research-notes.js";
+test("owner annotations are separate, bounded, canonical and survive explicit backup",async()=>{
+    clearMemory();
+    try{
+        const n=replaceEra(emptyNotes(),{tz:"UTC",start:"2024-01",end:"2024-03",label:"My era"});
+        const reviewed=replaceReview(n,{a:"spotify:track:b",b:"spotify:local:a",status:"related-version"});
+        assert.equal(reviewed.reviews[0].a,"spotify:local:a");
+        assert.throws(()=>validateNotes({...reviewed,reviews:[...reviewed.reviews,{a:"spotify:track:b",b:"spotify:local:a",status:"uncertain"}]}));
+        assert.throws(()=>replaceEra(n,{tz:"UTC",start:"2024-13",end:"2025-01",label:"Bad"}));
+        assert.throws(()=>replaceReview(n,{a:"x",b:"x",status:"uncertain"}));
+        await memoryApi("research-notes",{method:"POST",body:JSON.stringify(reviewed)});
+        assert.deepEqual(await memoryApi("research-notes"),reviewed);
+        const backup=await memoryApi("backup");clearMemory();assert.deepEqual(await memoryApi("research-notes"),emptyNotes());
+        await memoryApi("restore",{method:"POST",body:backup});assert.deepEqual(await memoryApi("research-notes"),reviewed);
+        assert.equal((await memoryApi("stats")).events,0);
+        await assert.rejects(()=>memoryApi("research-notes",{method:"POST",body:JSON.stringify({...reviewed,version:9})}));
+        assert.deepEqual(await memoryApi("research-notes"),reviewed);
+    }finally{clearMemory();}
+});

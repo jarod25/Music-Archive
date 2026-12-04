@@ -1,4 +1,5 @@
 import {validateWrappedDetails} from "./wrapped.js";
+import {emptyNotes,validateNotes,NOTE_BYTES} from "./research-notes.js";
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
@@ -7,11 +8,11 @@ import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
-let demoActive=false,journalIndex=null;
+let demoActive=false,journalIndex=null,notes=emptyNotes();
 const versions=new Map(),wrappedDetails=new Map();
 const cache=new Map();let pool=metadataPool();
-const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
+export function clearMemory(){notes=emptyNotes();journalIndex=null;pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -83,6 +84,12 @@ export async function memoryApi(path,options={},report=()=>{}){
         cache.clear();return {ok:true};
     }
     if(route==="wrapped")return [...wrapped.values()];
+    if(route==="research-notes"&&options.method==="POST"){
+        if(demoActive)throw Error("Clear the demo session before importing personal data.");
+        if(typeof options.body!=="string"||new TextEncoder().encode(options.body).length>NOTE_BYTES)throw Error("Invalid research annotations.");
+        notes=validateNotes(JSON.parse(options.body));return {ok:true};
+    }
+    if(route==="research-notes")return notes;
     if(route==="wrapped-details"&&options.method==="POST"){
         if(demoActive)throw Error("Clear the demo session before importing personal data.");
         const v=validateWrappedDetails(JSON.parse(options.body));wrappedDetails.set(v.year,v);cache.clear();return {ok:true};
@@ -119,7 +126,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="backup")return makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
         const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern});
-        clearMemory();pool=restoredPool;events=s.events;
+        clearMemory();pool=restoredPool;events=s.events;notes=s.research_notes||emptyNotes();
         for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
         for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
         return {ok:true};

@@ -5,6 +5,7 @@ import {displayName,playlistLabel} from "./playlist-name.js";
 import {csvText,safeArtwork} from "./extras.js";
 import {drawRecap} from "./recap-card.js";
 import {t, setLanguage, locale, translateError} from "./i18n.js";
+import {validateNotes,replaceEra,replaceReview,eraKey,pairKey,NOTE_BYTES} from "./research-notes.js";
 
 const $ = s => document.querySelector(s);
 const root = $("#content"), mode = document.documentElement.dataset.mode || "prod";
@@ -726,6 +727,8 @@ const researchModes={
     "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]]
 };
 const showMaybe=x=>x==null?"—":esc(x);
+const reviewLabels={"same-recording":"Owner: same recording","different-recording":"Owner: different recording","related-version":"Owner: related version","uncertain":"Owner: uncertain"};
+let researchNotesBusy=false;
 const researchMeter=(label,value)=>'<div class="research-meter"><span>'+tr(label)+'</span><meter min="0" max="1" value="'+value+'" aria-label="'+tr(label)+'"></meter><strong>'+percent(value)+'</strong></div>';
 async function researchView(ticket){
     const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos";
@@ -758,6 +761,12 @@ async function researchView(ticket){
     if(tab==="time-machine")params.start_a=researchDay;
     if(["quality","time-machine"].includes(tab)||profile)params.tz=researchZone;
     const a=await analysisRequest(profile?"musical-profile":tab,params);if(ticket!==run)return;
+    const annotated=tab==="musical-eras"||tab==="track-candidates";
+    let notes=annotated?await api("research-notes"):null;if(ticket!==run)return;
+    const editable=annotated&&localMode&&!demoActive;
+    const labelsByEra=new Map((notes?.eras||[]).map(r=>[eraKey(r),r.label]));
+    const reviewsByIdentity=new Map();for(const r of notes?.reviews||[]){if(!reviewsByIdentity.has(r.a))reviewsByIdentity.set(r.a,[]);reviewsByIdentity.get(r.a).push(r);}
+    async function saveNotes(next){if(researchNotesBusy)return;researchNotesBusy=true;try{await api("research-notes",{method:"POST",body:JSON.stringify(next)});if(ticket===run)await refresh();}catch(e){if(ticket===run)$("#status").textContent=translateError(e);}finally{researchNotesBusy=false;}}
     const name=r=>esc(r.title)+(r.artist?' <small>'+esc(r.artist)+'</small>':"");
     const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
     let html="";
@@ -778,7 +787,7 @@ async function researchView(ticket){
     }else if(tab==="track-candidates"){
         const reasons={isrc:"Shared ISRC",metadata:"Matching metadata",family:"Possible version family"};
         html=panel("Track identities","Candidates are evidence for review, not confirmed equivalence. No identities are merged.",stats([["Collection identities",fmt(a.identities)],["Repeated identities",fmt(a.repeated_identities)],["Shared ISRC",fmt(a.isrc_groups)],["Matching metadata",fmt(a.metadata_groups)],["Possible version family",fmt(a.family_groups)],["Local / Spotify candidates",fmt(a.local_groups)]]))+
-        panel("Candidate groups","Groups may overlap. At most 20 members per group are displayed.",a.rows.length?a.rows.map(r=>'<details class="version-group"><summary>'+esc(r.title)+' · '+tr(reasons[r.reason])+' · '+fmt(r.identities)+'</summary>'+table(["Track","URI","ISRC"],r.members.map(m=>[name(m),showMaybe(m.uri),showMaybe(m.isrc)]))+'</details>').join(""):empty());
+        panel("Candidate groups","Groups may overlap. At most 20 members per group are displayed.",a.rows.length?a.rows.map((r,i)=>{const ids=new Set(r.members.map(m=>m.id));const reviews=r.members.flatMap(m=>(reviewsByIdentity.get(m.id)||[]).filter(v=>ids.has(v.b)));const option=r.members.map(m=>'<option value="'+esc(m.id)+'">'+esc(m.title+" · "+(m.uri||m.artist||""))+'</option>').join("");return '<details class="version-group"><summary>'+esc(r.title)+' · '+tr(reasons[r.reason])+' · '+fmt(r.identities)+'</summary>'+table(["Track","URI","ISRC"],r.members.map(m=>[name(m),showMaybe(m.uri),showMaybe(m.isrc)]))+(reviews.length?table(["First identity","Second identity","Owner review"],reviews.map(v=>[esc(v.a),esc(v.b),tr(reviewLabels[v.status])])):"")+(editable?'<form class="research-review movement-controls"><label>'+tr("First identity")+'<select name="a">'+option+'</select></label><label>'+tr("Second identity")+'<select name="b">'+option+'</select></label>'+choice("status","Owner review",[["","Remove review"],...Object.entries(reviewLabels)],"uncertain")+'<button>'+tr("Save")+'</button></form>':"")+'</details>';}).join(""):empty());
     }else if(tab==="archaeology"){
         html=panel("Musical archaeology","Gaps are between positive-duration observed plays. Absence is measured at the archive's last positive play, not today.",stats([["First observed day",a.first||"—"],["Last observed day",a.last||"—"],["Observed rediscoveries",fmt(a.rediscovered)],["Long absence",fmt(a.inactive)]]))+
         panel("Track results","UTC dates; incomplete history may create apparent gaps.",table(["Name","First observed play","Last observed play","Longest qualifying gap (days)","Return date","Absence (days)","Returns"],a.rows.map(r=>[name(r),showMaybe(r.first),showMaybe(r.last),fmt(r.gap_days),showMaybe(r.gap_end),fmt(r.inactive_days),fmt(r.returns)])));
@@ -791,7 +800,7 @@ async function researchView(ticket){
             html=panel("Musical eras","Heuristic segments of observed artist listening shares; not semantic genres or confirmed life periods.",stats([["Detected eras",fmt(a.era_count)],["Qualified months",fmt(a.qualified_months)],["Insufficiently sampled months",fmt(a.sparse_months)],["Unobserved interior months",fmt(a.unobserved_months)]])+'<p>'+thresholds+'</p>');
             if(researchProfileType==="transitions")html+=panel("Monthly transitions","Total variation is the fraction of artist listening share redistributed between two adjacent qualified months.",table(["From","To","Share redistribution","Classification","Missing months"],a.rows.map(r=>[esc(r.from),esc(r.to),pct(r.distance),tr(labels[r.change]),fmt(r.missing_months)]))+a.rows.filter(r=>r.distance!==null).map(r=>'<div class="research-overlap"><h3>'+esc(r.from+" → "+r.to)+'</h3>'+researchMeter("Share redistribution",r.distance)+'</div>').join(""));
             else if(researchProfileType==="drift")html+=panel("Gradual drift signals","Two moderate monthly shifts and a net shift of at least 60% across three consecutive qualified months.",table(["From","Through","To","First shift","Second shift","Net shift"],a.rows.map(r=>[esc(r.from),esc(r.through),esc(r.to),pct(r.first),pct(r.second),pct(r.net)])));
-            else html+=panel("Detected eras","A new segment begins after a gap, insufficient evidence, or an abrupt observed shift.",table(["From","To","Months","Boundary reason","Listening time","Effective artists","Top artists by known listening time","Representative tracks"],a.rows.map(r=>[esc(r.start),esc(r.end),fmt(r.months),tr(labels[r.reason]),hours(r.ms),number(r.effective_artists),top(r),r.tracks.map(x=>esc(x.title)+(x.artist?" — "+esc(x.artist):"")+" ("+hours(x.ms)+")").join("<br>")||"—"])));
+            else html+=panel("Detected eras","A new segment begins after a gap, insufficient evidence, or an abrupt observed shift.",table(["From","To","Months","Boundary reason","Listening time","Effective artists","Top artists by known listening time","Representative tracks","Owner era name"],a.rows.map((r,i)=>[esc(r.start),esc(r.end),fmt(r.months),tr(labels[r.reason]),hours(r.ms),number(r.effective_artists),top(r),r.tracks.map(x=>esc(x.title)+(x.artist?" — "+esc(x.artist):"")+" ("+hours(x.ms)+")").join("<br>")||"—",editable?'<form class="research-era-label" data-index="'+i+'"><input name="label" maxlength="120" aria-label="'+tr("Owner era name")+'" value="'+esc(labelsByEra.get(eraKey({tz:researchZone,start:r.start,end:r.end}))||"")+'"><button>'+tr("Save")+'</button></form>':esc(labelsByEra.get(eraKey({tz:researchZone,start:r.start,end:r.end}))||"—")])));
         }else{
             html=panel("Musical DNA","Profiles use positive listening time for known artist credits. Missing years and unknown artists are not inferred.",stats([["Observed years",fmt(a.observed_years)],["Qualified years",fmt(a.qualified_years)],["Artists in every qualified year",a.persistent_count==null?"—":fmt(a.persistent_count)]])+'<p>'+thresholds+'</p>');
             if(researchProfileType==="persistent")html+=panel("Recurring artists","Presence in a qualified year is an observation, not continuous listening.",table(["Artist","Qualified years heard","Years in top five","First observed qualified year","Last observed qualified year","Listening time"],a.rows.map(r=>[esc(r.name),fmt(r.years),fmt(r.top_years),esc(r.first),esc(r.last),hours(r.ms)])));
@@ -808,7 +817,14 @@ async function researchView(ticket){
         html=panel("Time machine","Only years with records on this calendar day are listed. Missing years remain unknown.",stat("Observed years",fmt(a.observed_years))+(a.rows.length?a.rows.map(r=>'<section class="version-group"><h3>'+esc(r.day)+'</h3>'+stats([["Listening time",hours(r.ms)],["Positive-duration events",fmt(r.positive)]])+table(["Track","Listening time"],r.tracks.map(m=>[name(m),hours(m.ms)]))+table(["Artist","Listening time"],r.artists.map(m=>[name(m),hours(m.ms)]))+'</section>').join(""):empty()));
     }
     if(a.page_size&&a.total>0)html+='<div class="toolbar"><button id="research-prev" '+(a.offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.offset+1)+'–'+fmt(Math.min(a.offset+a.page_size,a.total))+' / '+fmt(a.total)+'</span><button id="research-next" '+(a.offset+a.page_size<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>';
+    if(annotated)html=panel("Research annotations","Owner annotations are separate from calculated statistics. Era names apply only to the exact timezone and month boundaries.",stat("Named eras",fmt(notes.eras.length))+stat("Reviewed identity pairs",fmt(notes.reviews.length))+(editable?'<div class="toolbar"><button id="notes-export">'+tr("Export annotations")+'</button><label>'+tr("Replace annotations from file")+' <input id="notes-import" type="file" accept=".json,application/json"></label></div>':""))+html;
     $("#research-results").innerHTML=html;
+    if(editable){
+        $("#notes-export").onclick=()=>downloadBlob(new Blob([JSON.stringify(notes)],{type:"application/json"}),"music-archive-research-notes.json");
+        $("#notes-import").onchange=async e=>{const file=e.target.files[0];if(!file||researchNotesBusy)return;try{if(file.size>NOTE_BYTES)throw Error("Invalid research annotations.");const next=validateNotes(JSON.parse(await file.text()));if(confirm(t("Replace all research annotations?")))await saveNotes(next);}catch(err){$("#status").textContent=translateError(err);}finally{e.target.value="";}};
+        document.querySelectorAll(".research-era-label").forEach(form=>form.onsubmit=e=>{e.preventDefault();try{const r=a.rows[Number(form.dataset.index)],label=new FormData(form).get("label").trim();saveNotes(replaceEra(notes,{tz:researchZone,start:r.start,end:r.end,label}));}catch(err){$("#status").textContent=translateError(err);}});
+        document.querySelectorAll(".research-review").forEach(form=>form.onsubmit=e=>{e.preventDefault();try{saveNotes(replaceReview(notes,Object.fromEntries(new FormData(form))));}catch(err){$("#status").textContent=translateError(err);}});
+    }
     if($("#research-prev"))$("#research-prev").onclick=()=>{researchOffset=Math.max(0,a.offset-a.page_size);refresh();};
     if($("#research-next"))$("#research-next").onclick=()=>{researchOffset=a.offset+a.page_size;refresh();};
 }
