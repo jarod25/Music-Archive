@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — recap rendering synchronization
+
+- Clear the previous recap preview and download controls immediately when generating a new recap.
+- Browser tests wait for actual canvas dimensions and verify square and landscape PNG headers, avoiding a stale-render race.
+
 ## 0.7.6 — additional verification and refinements
 
 - Synthetic 500k-event search/recap checks, extended mobile/browser flows, literal French dictionary coverage check, CSV safety and explicit coverage warnings.
