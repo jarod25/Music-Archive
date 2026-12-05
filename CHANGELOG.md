@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.55 — joined digest batches
+
+- Join Web Crypto promises once per owned import batch rather than wrapping each digest in another async function.
+- Preserve full SHA-256, event order, exact deduplication and compact serialization.
+- Add mixed-length Unicode/scanner parity tests and alternating digest timing trials.
+
 ## 0.7.54 — compact staging
 
 - Construct final compact history rows during normalization and transfer ownership after complete member validation.
