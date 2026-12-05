@@ -1128,3 +1128,40 @@ test("DEV chronological fast path and unordered reimport have identical results"
         assert.deepEqual(await Promise.all(paths.map(p=>memoryApi(p))),first);
     }finally{clearMemory();}
 });
+
+
+test("worker coalesces only identical concurrent reads within the same mutation epoch",async()=>{
+    const previous=globalThis.Worker,instances=[];
+    class FakeWorker{
+        constructor(){this.messages=[];instances.push(this);}
+        postMessage(m){this.messages.push(m);}
+        terminate(){}
+        result(m,value){this.onmessage({data:{id:m.id,result:value}});}
+    }
+    globalThis.Worker=FakeWorker;
+    const c=await import("../app/static/worker-client.js");
+    try{
+        const a=c.localApi("stats?year=2024&tz=UTC"),b=c.localApi("stats?tz=UTC&year=2024");
+        assert.strictEqual(a,b);const w=instances[0];assert.equal(w.messages.length,1);
+        const write=c.localApi("import?filename=x.json",{method:"POST",body:new Blob(["[]"])});
+        const next=c.localApi("stats?year=2024&tz=UTC");
+        assert.notStrictEqual(a,next);assert.equal(w.messages.length,3);
+        w.result(w.messages[0],{events:0});await a;
+        assert.strictEqual(c.localApi("stats?year=2024&tz=UTC"),next);
+        w.result(w.messages[1],{ok:true});await write;
+        w.result(w.messages[2],{events:1});assert.equal((await next).events,1);
+        const clear=c.clearLocalData(),fresh=c.localApi("stats?year=2024&tz=UTC");
+        assert.notStrictEqual(fresh,next);
+        w.result(w.messages[3],{});await clear;w.result(w.messages[4],{events:0});await fresh;
+        const x=c.localApi("backup"),y=c.localApi("backup");assert.notStrictEqual(x,y);
+        w.result(w.messages[5],null);w.result(w.messages[6],null);await Promise.all([x,y]);
+        const error=c.localApi("analysis?kind=quality");
+        w.onmessage({data:{id:w.messages[7].id,error:"fixture"}});
+        await assert.rejects(error,/fixture/);
+        const retry=c.localApi("analysis?kind=quality");assert.notStrictEqual(error,retry);
+        w.result(w.messages[8],{});await retry;
+        const pending=c.localApi("stats");c.discardSession();await assert.rejects(pending,/Session ended/);
+        const after=c.localApi("stats");assert.notStrictEqual(after,pending);
+        instances[1].result(instances[1].messages[0],{});await after;
+    }finally{c.discardSession();globalThis.Worker=previous;}
+});

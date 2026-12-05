@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.44 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.45 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -358,3 +358,7 @@ The private DEV store packs each SHA-256 identity into 32 Latin-1 code units rat
 ## Chronological streaming and journal access (0.7.44)
 
 DEV tracks whether imported insertion order is nondecreasing by normalized UTC timestamp. Ordered archives stream directly through chronological reducers without allocating or rescanning a full reference array. Unordered archives retain a stable sorted index; reset/import/restore semantics preserve the order guarantee. The unfiltered journal reads only the requested 50-row slice from its descending index after validating filters/time zone; filtered queries retain the full exact scan. Tokyo's established 1970–2026 fixed-offset path reuses calendar-day validation and next-day conversion, with Intl fallback for other inputs. CI checks ordered/unordered parity, restore, journal paging and large-scale timings. The first journal view can still require a sort; no universal instant result is implied.
+
+## DEV foreground read coalescing (0.7.45)
+
+Concurrent identical default-options statistics, analyses and selected metadata reads share one worker request, with canonical query order. Imports, writes and session clears are strict ordering barriers; pending reads from before the barrier cannot satisfy later reads. Backups and explicit options/progress calls never share. Worker failure, session discard and request completion release shared promises. This avoids redundant computations and structured-clone transfers when views request the same data simultaneously, without persisting user data. Already executing distinct foreground computations are not preempted.

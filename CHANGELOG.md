@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.45 — DEV worker read coalescing
+
+- Share identical concurrent default read requests and avoid redundant worker computations/transfers.
+- Preserve synchronous request order and strict import/write/clear barriers; exclude backups and progress-bearing calls.
+- Test mutation epochs, failure, retry and session isolation.
+
 ## 0.7.44 — chronological DEV streaming and journal paging
 
 - Avoid full chronological reference arrays for ordered imports; reuse verified sorted order otherwise.
