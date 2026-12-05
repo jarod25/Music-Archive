@@ -30,3 +30,24 @@ async function readerTrial(fastRows){
 const asyncRows=[],localRows=[];
 for(const modes of [[false,true],[true,false]])for(const fastRows of modes)(fastRows?localRows:asyncRows).push(await readerTrial(fastRows));
 console.log("Backup row reader benchmark "+JSON.stringify({events:25000,stream_ms:asyncRows,local_ms:localRows}));
+
+
+// Same-run comparison of the two packed restore insertion paths.
+import {CompactEventStore,packDigest} from "../app/static/event-store.js";
+import {createHash} from "node:crypto";
+const restoreSample=Array.from({length:50000},(_,i)=>({id:createHash("sha256").update(String(i)).digest("hex"),ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),uri:null,title:"Track",artist:null,album:null,ms:1000,skipped:null,shuffle:null,country:null,platform:null}));
+function insertionTrial(direct){
+    const store=new CompactEventStore(),t=performance.now();
+    for(const r of restoreSample){
+        if(direct)store.appendRestored(packDigest(r.id),r.ts,r.uri,r.title,r.artist,r.album,r.ms,r.skipped,r.shuffle,r.country,r.platform);
+        else{assert.equal(store.has(r.id),false);store.set(r.id,r);}
+    }
+    const ms=performance.now()-t;
+    assert.equal(store.size,restoreSample.length);
+    assert.deepEqual([...store.values()].map(r=>r.id),restoreSample.map(r=>r.id));
+    return ms;
+}
+insertionTrial(false);insertionTrial(true);
+const doublePack=[],singlePack=[];
+for(const modes of [[false,true],[true,false]])for(const direct of modes)(direct?singlePack:doublePack).push(insertionTrial(direct));
+console.log("Restore packed insertion benchmark "+JSON.stringify({events:restoreSample.length,double_pack_ms:doublePack,single_pack_ms:singlePack}));
