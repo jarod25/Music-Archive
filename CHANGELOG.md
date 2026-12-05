@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.49 — reusable UTF-8 fingerprint buffer
+
+- Reuse a bounded 4 KiB encoding buffer during SHA-256 history import; preserve oversized input and browser compatibility fallbacks.
+- Verify concurrent mixed-length input parity with Node SHA-256 and real Chromium; record alternating same-run timings.
+
 ## 0.7.48 — import clock and owned history rows
 
 - Show live elapsed time during import and restore, actual progress where known, dashboard refresh phase and final elapsed duration.
