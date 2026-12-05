@@ -105,6 +105,11 @@ function analysisKey(p){
     p.sort();
     return {key:"analysis?"+p.toString(),plan,params:Object.fromEntries(p)};
 }
+// Share the exact cache key, including internal block pagination, with promotion.
+export function warmKey(path){
+    if(typeof path!=="string"||path.length>1000||!path.startsWith("analysis?"))return null;
+    return analysisKey(new URLSearchParams(path.slice(9))).key;
+}
 // Warm only a small, explicit allowlist. No second event store, no speculative
 // sorting, no mutation or persistence. More expensive maps are capped at 250k
 // events; quality is lightweight and can warm up through 5M events.
