@@ -910,3 +910,43 @@ test("playlist diversity counts repeated entries, excludes unknown credits and v
     assert.equal(x.rows[1].evenness,null);assert.equal(playlistDiversity(playlists,{q:"MIXED"}).collections,1);
     assert.equal(playlistDiversity(playlists,{mode:"evenness"}).rows[0].id,1);
 });
+
+
+test("Tokyo fast clock agrees with Intl across historical, modern and fallback dates",()=>{
+    for(const withHour of [false,true]){
+        const clock=localClock("Asia/Tokyo",withHour);
+        const intl=new Intl.DateTimeFormat("sv-SE-u-ca-gregory-nu-latn",{timeZone:"Asia/Tokyo",year:"numeric",month:"2-digit",day:"2-digit",...(withHour?{hour:"2-digit",hourCycle:"h23"}:{})});
+        const times=["1950-06-01T14:00:00.000Z","1969-12-31T23:59:59.999Z","1970-01-01T00:00:00.000Z","2026-12-31T23:59:59.999Z","2027-01-01T00:00:00.000Z","2036-06-01T15:00:00.000Z"];
+        for(let y=1970;y<=2026;y++)for(let m=0;m<12;m++)for(const h of [0,14,15,23])times.push(new Date(Date.UTC(y,m,1,h,59,59,999)).toISOString());
+        for(const ts of times)assert.equal(clock(ts),intl.format(new Date(ts)));
+    }
+});
+test("bounded top rankings match full reference sort for both metrics and ties",()=>{
+    const rows=[];
+    for(let i=0;i<357;i++)for(let n=0;n<1+i%7;n++)rows.push({ts:"2024-01-01T00:00:00.000Z",uri:"spotify:track:"+i,title:"Song "+i%19,artist:"Artist "+i,album:"Album "+i,ms:1+i%13,skipped:null});
+    const cmp=(a,b)=>a<b?-1:a>b?1:0;
+    for(const metric of ["ms","plays"]){
+        const expected=[...new Map(rows.map(r=>[r.uri,r])).values()].map(r=>({key:r.uri,name:r.title,artist:r.artist,ms:0,plays:0}));
+        const by=new Map(expected.map(r=>[r.key,r]));
+        for(const r of rows){const x=by.get(r.uri);x.ms+=r.ms;x.plays++;}
+        expected.sort((a,b)=>b[metric]-a[metric]||cmp(a.name,b.name)||cmp(a.key,b.key));
+        assert.deepEqual(stats(rows,[],[],[],{metric}).tracks,expected.slice(0,100));
+        assert.deepEqual(stats([...rows].reverse(),[],[],[],{metric}).tracks,expected.slice(0,100));
+    }
+});
+test("DEV reuses metric-independent aggregates, normalizes filter order and invalidates on import",async()=>{
+    clearMemory();
+    try{
+        const rows=[{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a"},{ts:"2024-01-01T00:01:00Z",ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a"},{ts:"2024-01-01T00:02:00Z",ms_played:9000,master_metadata_track_name:"B",spotify_track_uri:"spotify:track:b"}];
+        const put=r=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(r)])});
+        await put(rows);
+        const a=await memoryApi("stats?tz=Asia%2FTokyo&metric=ms"),b=await memoryApi("stats?metric=plays&tz=Asia%2FTokyo");
+        assert.equal(a.tracks[0].name,"B");assert.equal(b.tracks[0].name,"A");
+        assert.strictEqual(a.days,b.days);
+        assert.strictEqual(await memoryApi("stats?metric=ms&tz=Asia%2FTokyo&year=all"),a);
+        await assert.rejects(()=>memoryApi("stats?metric=invalid"),/Invalid metric/);
+        await put([{...rows[2],ts:"2024-01-01T00:03:00Z"}]);
+        const next=await memoryApi("stats?tz=Asia%2FTokyo&metric=plays");
+        assert.equal(next.events,4);assert.notStrictEqual(next.days,b.days);
+    }finally{clearMemory();}
+});

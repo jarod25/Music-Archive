@@ -228,6 +228,33 @@ export function playlistDetail(p,q="",limit=100,offset=0){
         growth:[...growth].sort(([a],[b])=>codeSort(a,b)).map(([month,count])=>({month,count}))};
 }
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
+}
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true);
+}
+// Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
+function bestRows(values,compare,k=100){
+    const heap=[];
+    for(const value of values){
+        if(heap.length<k){
+            let i=heap.length;heap.push(value);
+            while(i>0){const parent=(i-1)>>1;if(compare(heap[parent],value)>=0)break;heap[i]=heap[parent];i=parent;}
+            heap[i]=value;
+        }else if(compare(value,heap[0])<0){
+            let i=0;
+            while(i*2+1<heap.length){
+                let child=i*2+1;
+                if(child+1<heap.length&&compare(heap[child+1],heap[child])>0)child++;
+                if(compare(value,heap[child])>=0)break;
+                heap[i]=heap[child];i=child;
+            }
+            heap[i]=value;
+        }
+    }
+    return heap.sort(compare);
+}
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -237,37 +264,43 @@ export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
-    const dayCache=new Map();
+    const dayCache=new Map(),yearFilter=year==="all"?null:Number(year);
+    // Reuse composite album keys without retaining a second unbounded identity map.
+    let prevArtist,prevAlbum,prevAlbumKey;
     function add(map,key,name,ms,artist=null){
-        const v=map.get(key)||{key,name,artist,ms:0,plays:0};
-        if(codeSort(name,v.name)<0||(name===v.name&&codeSort(artist||"",v.artist||"")<0)){v.name=name;v.artist=artist;}
-        v.ms+=ms;v.plays++;map.set(key,v);
+        let v=map.get(key);
+        if(!v){v={key,name,artist,ms:0,plays:0};map.set(key,v);}
+        else if(codeSort(name,v.name)<0||(name===v.name&&codeSort(artist||"",v.artist||"")<0)){v.name=name;v.artist=artist;}
+        v.ms+=ms;v.plays++;
     }
     for(const r of events){
         if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
         const local=clockOf(r.ts),day=local.slice(0,10),hour=Number(local.slice(11,13)),y=String(Number(day.slice(0,4)));
         allYears.add(y);
-        if((year!=="all"&&Number(year)!==Number(y))||(until&&day>until)||(since&&day<since))continue;
+        if((yearFilter!==null&&yearFilter!==Number(y))||(until&&day>until)||(since&&day<since))continue;
         count++;total+=r.ms;
         if(r.skipped!==null&&r.skipped!==undefined){known++;if(r.skipped)skips++;}
         if(r.ms<=0)continue;
         positive++;
         const artist=r.artist||"Unknown artist",album=r.album||"Unknown album";
-        add(artists,artist,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,JSON.stringify([artist,album]),album,r.ms,artist);
-        if(!dayCache.has(day))dayCache.set(day,{week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7});
-        const clock=dayCache.get(day);
-        addCount(days,day,r.ms);addCount(months,day.slice(0,7),r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
+        if(artist!==prevArtist||album!==prevAlbum){prevArtist=artist;prevAlbum=album;prevAlbumKey=JSON.stringify([artist,album]);}
+        add(artists,artist,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,prevAlbumKey,album,r.ms,artist);
+        let clock=dayCache.get(day);
+        if(!clock){clock={week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7,month:day.slice(0,7)};dayCache.set(day,clock);}
+        addCount(days,day,r.ms);addCount(months,clock.month,r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
         heat[clock.weekday][hour]+=r.ms;
     }
-    const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||codeSort(a.name,b.name)||codeSort(a.key,b.key)).slice(0,100);
+    const top=(m,rank)=>bestRows(m.values(),(a,b)=>b[rank]-a[rank]||codeSort(a.name,b.name)||codeSort(a.key,b.key));
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
     const uris=new Set();let entries=0;
     for(const p of playlists)for(const t of p.tracks){entries++;if(t.uri)uris.add(t.uri);}
-    return {wrapped:[...wrapped].sort((a,b)=>a.year-b.year),available_years:[...allYears].sort((a,b)=>Number(a)-Number(b)),
+    const common={wrapped:[...wrapped].sort((a,b)=>a.year-b.year),available_years:[...allYears].sort((a,b)=>Number(a)-Number(b)),
         events:count,positive_events:positive,total_ms:total,unique_tracks:tracks.size,unique_artists:artists.size,
         playlists:playlists.filter(p=>p.name.toLowerCase()!=="liked").length,library_tracks:[...uris].filter(x=>x.startsWith("spotify:track:")).length,
         local_tracks:[...uris].filter(x=>x.startsWith("spotify:local:")).length,library_entries:entries,saved_albums:savedAlbums.length,
-        history_start:start,history_end:end,until,since,artists:top(artists),tracks:top(tracks),albums:top(albums),days:sortedSeries(days),
+        history_start:start,history_end:end,until,since,days:sortedSeries(days),
         months:sortedSeries(months),years:sortedSeries(years),countries:sortedSeries(countries),records:{day:record(days),week:record(weeks),month:record(months),year:record(years)},
         skip_rate:known?skips/known:null,heat,tz};
+    const ranked=rank=>({...common,artists:top(artists,rank),tracks:top(tracks,rank),albums:top(albums,rank)});
+    return both?{ms:ranked("ms"),plays:ranked("plays")}:ranked(metric);
 }
