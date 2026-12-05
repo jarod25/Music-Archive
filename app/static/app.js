@@ -726,7 +726,7 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"]];
+const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
@@ -735,7 +735,8 @@ const researchModes={
     "musical-chaos":[["playlist","Playlist order"],["listening","Observed listening order"]],
     classifications:[["listening","Observed listening order"],["playlist","Playlist order"]],
     lifecycle:[["tracks","Tracks"],["artists","Artists"]],
-    concentration:[["tracks","Tracks"],["artists","Artists"]]
+    concentration:[["tracks","Tracks"],["artists","Artists"]],
+    "playlist-diversity":[["entries","Entries"],["unique","Distinct observed identities"],["artists","Artist credits"],["effective","Effective identities"],["evenness","Normalized entropy"],["duplicates","Duplicate entry share"],["local","Local URI"]]
 };
 const showMaybe=x=>x==null?"—":esc(x);
 const reviewLabels={"same-recording":"Owner: same recording","different-recording":"Owner: different recording","related-version":"Owner: related version","uncertain":"Owner: uncertain"};
@@ -827,6 +828,10 @@ async function researchView(ticket){
             else if(researchProfileType==="movement")html+=panel("Recent share changes","Only the latest two adjacent qualified years are compared. Share changes are percentage points.",(a.movement_from?'<p>'+esc(a.movement_from)+' → '+esc(a.movement_to)+'</p>':empty("Insufficient evidence"))+table(["Artist","Previous share","Current share","Change (pp)"],a.rows.map(r=>[esc(r.name),pct(r.before),pct(r.after),esc((r.change>0?"+":"")+fmt(r.change*100,1))])));
             else html+=panel("Annual profiles","Redistribution is available only between adjacent qualified years.",table(["Year","Listening time","Known artist share","Effective artists","Qualified","Share redistribution","Top artists by known listening time"],a.rows.map(r=>[esc(r.year),hours(r.ms),pct(r.known_share),number(r.effective_artists),tr(r.qualified?"Yes":"No"),pct(r.previous_distance),top(r)])));
         }
+    }else if(tab==="playlist-diversity"){
+        const pct=v=>v==null?"—":percent(v),num=v=>v==null?"—":fmt(v,2);
+        html=panel("Playlist diversity","Compare current music entries, including repeated entries. Artist credits are kept as exported; missing credits do not become a single artist.",stats([["Collections",fmt(a.collections)],["Entries",fmt(a.entries)],["Repeated entries",fmt(a.duplicates)],["Local URI",fmt(a.local)]]))+
+        panel("Playlist composition","Effective artist credits use the distribution of known-credit entries. Release decades describe album metadata, not original recording dates.",table(["Collection","Entries","Distinct observed identities","Duplicate entry share","Artist credits","Artist coverage","Effective identities","Normalized entropy","Top artist credit","Observed release decades","Release date coverage","Local URI"],a.rows.map(r=>[esc(r.name),fmt(r.entries),fmt(r.unique),pct(r.duplicate_share),fmt(r.artist_credits),pct(r.artist_coverage),num(r.effective_artists),num(r.evenness),r.top_artist?esc(r.top_artist.name)+" ("+pct(r.top_artist.share)+")":"—",fmt(r.decades),pct(r.release_coverage),fmt(r.local)])));
     }else if(concentration){
         const pct=v=>v==null?"—":percent(v),num=v=>v==null?"—":fmt(v,2),count=v=>v==null?"—":fmt(v);
         const topShare=(r,p)=>pct(r.top.find(x=>x.percent===p)?.share);

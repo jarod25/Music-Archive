@@ -1,5 +1,16 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+"Playlist diversity":"Diversité des playlists",
+"Duplicate entry share":"Part des entrées répétées",
+"Compare current music entries, including repeated entries. Artist credits are kept as exported; missing credits do not become a single artist.":"Compare les entrées musicales actuelles, répétitions incluses. Les crédits d’artistes sont conservés tels qu’exportés ; les crédits manquants ne deviennent pas un artiste unique.",
+"Playlist composition":"Composition des playlists",
+"Effective artist credits use the distribution of known-credit entries. Release decades describe album metadata, not original recording dates.":"Le nombre effectif de crédits d’artistes utilise la distribution des entrées avec crédits connus. Les décennies de sortie décrivent les métadonnées d’album et non les dates d’enregistrement originales.",
+"Artist coverage":"Couverture des crédits d’artistes",
+"Top artist credit":"Crédit d’artiste dominant",
+"Observed release decades":"Décennies de sortie observées",
+"Release date coverage":"Couverture des dates de sortie",
+"Repeated entries":"Entrées répétées",
+"Artist credits":"Crédits d’artistes",
 "Listening concentration":"Concentration des écoutes",
 "Positive-duration music observations only. Shares use known identities; unknown artists are excluded from artist shares.":"Uniquement les écoutes musicales de durée positive. Les parts utilisent les identités connues ; les artistes inconnus sont exclus des parts par artiste.",
 "Effective identities":"Identités effectives",

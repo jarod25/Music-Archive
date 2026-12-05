@@ -2,6 +2,7 @@ import {localClock} from "./clock.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
 import {listeningConcentration} from "./concentration.js";
+import {playlistDiversity} from "./playlist-diversity.js";
 import {musicalProfile,musicalChaos} from "./musical-profile.js";
 import {classify} from "./classifications.js";
 import {platformCategories} from "./platform.js";
@@ -367,6 +368,7 @@ export function analysis(playlists,events,params={},notes={}){
         case "classifications":return classify(playlists,events,params,notes);
         case "lifecycle":return listeningLifecycle(events,params);
         case "concentration":return listeningConcentration(events,params);
+        case "playlist-diversity":return playlistDiversity(playlists,params);
         default:throw Error("Unknown analysis");
     }
 }

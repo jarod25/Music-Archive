@@ -804,3 +804,17 @@ def test_streamed_legacy_analyses_empty_and_invalid():
     with pytest.raises(HTTPException) as exc:
         run_analysis(script,dict(kind="recap",start_a="bad",end_a="2024-01-01"),[],iter(()),ordered=True,packed=True)
     assert exc.value.status_code==400
+
+
+def test_playlist_diversity_public_endpoint(client, monkeypatch):
+    import sqlite3
+    assert upload(client,"Mixed.csv","Track URI,Track Name,Artist Name(s)\nspotify:track:a,A,X\nspotify:track:a,A,X\nspotify:track:b,B,Y\n").status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/analysis?kind=playlist-diversity")
+    assert r.status_code==200
+    row=r.json()["rows"][0]
+    assert row["entries"]==3 and row["unique"]==2 and row["duplicates"]==1
+    assert row["artist_coverage"]==1 and row["artist_credits"]==2
+    assert r.json()["page_size"]==50

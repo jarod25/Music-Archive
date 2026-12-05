@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.38 — playlist diversity comparison
+
+- Compare current collections by repetition, exact artist-credit diversity, coverage, release decades and local-file entries.
+- Preserve known-only denominators and explicit metadata semantics; sortable/paged bilingual view.
+- Add unit/API coverage and actual large CSV collection benchmark.
+
 ## 0.7.37 — streamed legacy analytics
 
 - Stream entity details, comparison rankings, annual rankings, multi-artist views, search, recaps and decades in PROD.

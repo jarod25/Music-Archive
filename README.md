@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.37 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.38 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -330,3 +330,7 @@ Research measures how observed positive-duration music listening is distributed 
 ## Streamed legacy analytics (0.7.37)
 
 Entity details, ranking comparison/history, multi-artist rankings, search, recap and listening decades now use the same generator reducers in DEV and the PROD NDJSON child. This removes the full parsed event array for these seven analysis routes. Catalog and per-year ranking maps still grow with distinct identities and observed years; this is not a universal constant-memory guarantee. Existing input chronology and public result semantics are preserved. Empty selections, invalid parameters, both internal encodings and production ranking/recap load are covered in CI.
+
+## Playlist diversity comparison (0.7.38)
+
+A sortable, searchable comparison of current playlists reports music entry count, distinct identities, repeated entries within each playlist, known artist-credit coverage, effective artist credits and normalized entropy, dominant artist credit, known album-release decade count/coverage and local URI entries. Artist credits are retained exactly as exported (not split into individuals). Weights are playlist entries, not listening time; missing credits are excluded from distribution denominators. Empty distributions are unknown. All calculations use a single pass per collection plus sorting the collection summaries; no all-pairs track comparison. The page cache and 240k-entry collection benchmark cover this view.

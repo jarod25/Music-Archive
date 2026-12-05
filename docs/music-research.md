@@ -95,3 +95,7 @@ Weights are positive playback milliseconds or counts of positive music observati
 ## Legacy streaming (0.7.37)
 
 All seven legacy history analyses (entity, ranking comparison, ranking history, multi-artists, search, recap, decades) now consume NDJSON via shared synchronous generator reducers. Input ordering and preexisting coverage definitions remain unchanged; no full parsed history array is required. Rank/catalog state remains proportional to observed identity/year memberships, and ranking summary generation can still be expensive for broad year ranges. Production benchmark now includes ranking history and recap at the configured synthetic event count.
+
+## Playlist diversity comparison (0.7.38)
+
+Each collection is evaluated independently using current music entries. Distinct identity uses URI or metadata fallback; duplicate entries are entry count minus distinct identities within the same collection (not across collections). Artist credits remain exact exported strings, weighted by entries including repetitions. Known-credit coverage is known-credit entries / music entries. Effective credits use reciprocal Simpson concentration; evenness uses normalized Shannon entropy (one known credit = 1, none = null). Release decade coverage uses strict valid album-release metadata, not recording origin. No synthetic genres or popularity estimates. Search applies to displayed playlist names; totals cover matching collections. One scan per collection and sort of summary rows, no pairwise collection comparisons.
