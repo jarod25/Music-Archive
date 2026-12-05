@@ -265,7 +265,9 @@ test("bounded history import preserves previous fingerprints and reports exact p
     const messages=[];
     const a=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])},p=>messages.push(p));
     assert.equal(a.plays,1030);assert.equal(a.duplicates,1);assert.equal(a.excluded,1);
-    assert.equal(messages[0].stage,"entry");assert.equal(messages.at(-1).done,1032);
+    assert.equal(messages[0].stage,"entry");
+    assert.deepEqual(messages.filter(p=>p.stage==="history").at(-1),{stage:"history",done:1032,total:1032,entry:1,totalEntries:1,name:"history.json"});
+    assert.deepEqual(messages.at(-1),{stage:"commit",done:1030,total:1030,entry:1,totalEntries:1,name:"history.json"});
     const b=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])});
     assert.equal(b.plays,0);assert.equal(b.duplicates,1031);
     await assert.rejects(()=>memoryApi("import?filename=broken.json",{method:"POST",body:new Blob(["not JSON"])}));
