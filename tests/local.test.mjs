@@ -1495,3 +1495,28 @@ test("indexed UTC journal range matches full scan across ties, years, filters an
     assert.throws(()=>listeningJournal(rows,{year:"0"},true,true),/Invalid year/);
     assert.throws(()=>listeningJournal(rows,{tz:"Invalid/Zone"},true,true));
 });
+
+
+test("filtered journal pages share bounded cached rows and invalidate on import",async()=>{
+    clearMemory();
+    try{
+        const source=Array.from({length:320},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*60000).toISOString(),ms_played:i,master_metadata_track_name:"Song "+i,master_metadata_album_artist_name:"Artist"}));
+        const put=rows=>memoryApi("import?filename=journal.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        await put(source);
+        for(const query of ["q=Song","year=2024&tz=Asia%2FTokyo","q=Artist&year=2024"]){
+            const get=offset=>memoryApi("analysis?kind=journal&"+query+"&offset="+offset);
+            const first=await get(0),overlap=await get(25),second=await get(50),cross=await get(175),late=await get(300);
+            assert.equal(first.total,320);assert.equal(second.page_size,50);assert.equal(second.offset,50);
+            assert.strictEqual(first.rows[25],overlap.rows[0]);
+            assert.strictEqual(overlap.rows[25],second.rows[0]);
+            assert.equal(cross.rows[0].title,"Song 144");assert.equal(late.rows.length,20);
+            assert.equal((await memoryApi("analysis?kind=journal&"+query+"&_page_size=200")).rows.length,50);
+        }
+        const old=await memoryApi("analysis?kind=journal&q=Song");
+        await put([{...source[0],ts:"2024-01-02T00:00:00Z",master_metadata_track_name:"Song new"}]);
+        const updated=await memoryApi("analysis?kind=journal&q=Song");
+        assert.equal(updated.total,321);assert.equal(updated.rows[0].title,"Song new");
+        assert.notStrictEqual(updated.rows[1],old.rows[0]);
+        assert.equal((await memoryApi("analysis?kind=journal&year=2024&tz=UTC")).page_size,50);
+    }finally{clearMemory();}
+});
