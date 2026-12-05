@@ -34,3 +34,17 @@ for(const modes of [[false,true],[true,false]]){
     for(const mode of modes)(mode?newZip:oldZip).push(await zipTrial(mode));
 }
 console.log("ZIP streaming benchmark "+JSON.stringify({bytes:zipRaw.length,compressed_bytes:zipCompressed.length,blob_ms:oldZip,stream_ms:newZip}));
+
+
+import {parsePlaylist} from "../app/static/local-core.js";
+const csvSample=csv(0,100000);
+function projectionTrial(project){
+    const t=performance.now(),p=parsePlaylist("benchmark",csvSample,project);
+    return {ms:Math.round(performance.now()-t),p};
+}
+const objectRows=[],projectedRows=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=projectionTrial(modes[0]),b=projectionTrial(modes[1]);assert.deepEqual(a.p,b.p);
+    (modes[0]?projectedRows:objectRows).push(a.ms);(modes[1]?projectedRows:objectRows).push(b.ms);
+}
+console.log("CSV projection benchmark "+JSON.stringify({entries:100000,object_ms:objectRows,projected_ms:projectedRows}));
