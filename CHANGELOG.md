@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.41 — cooperative DEV prefetch
+
+- Opportunistically warm likely analysis views after rendering, using bounded reducer slices in the existing worker.
+- Cancel speculative work on foreground messages, navigation and hidden pages; no speculative sort or duplicate archive.
+- Cache only completed results without evicting demanded entries, normalize analysis query keys and preserve mutation invalidation.
+- Cap speculative archive sizes and test cancellation, chronology, cache reuse and invalidation.
+
 ## 0.7.40 — DEV-first statistics optimization
 
 - Reuse one statistics scan for both ranking metrics, with normalized cache keys and mutation invalidation.

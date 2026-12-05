@@ -1,6 +1,14 @@
-import {memoryApi,clearMemory} from "./memory-api.js";
-let queue=Promise.resolve();
+import {memoryApi,clearMemory,createWarmTask} from "./memory-api.js";
+import {prefetchQueue} from "./prefetch.js";
+let queue=Promise.resolve(),foreground=0;
+const warm=prefetchQueue(createWarmTask);
 self.onmessage=({data:m})=>{
+    if(m.operation==="cancel-prefetch"){warm.stop();return;}
+    if(m.operation==="prefetch"){
+        if(!foreground&&Array.isArray(m.paths))warm.start(m.paths);
+        return;
+    }
+    warm.stop();foreground++;
     queue=queue.then(async()=>{
         try{
             let result;
@@ -14,5 +22,6 @@ self.onmessage=({data:m})=>{
             }else result=await memoryApi(m.path,m.options,progress=>self.postMessage({id:m.id,progress}));
             self.postMessage({id:m.id,result});
         }catch(e){self.postMessage({id:m.id,error:String(e?.message||e)});}
+        finally{foreground--;}
     });
 };

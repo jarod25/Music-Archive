@@ -15,6 +15,8 @@ function call(operation,path,options,onProgress){
     });
 }
 export const localApi=(path,options,onProgress)=>call("local",path,options,onProgress);
+export function prefetchLocal(paths){if(worker&&!pending.size)worker.postMessage({operation:"prefetch",paths});}
+export function cancelLocalPrefetch(){worker?.postMessage({operation:"cancel-prefetch"});}
 export const clearLocalData=()=>call("clear");
 export const serverAnalysis=path=>call("server-analysis",path);
 

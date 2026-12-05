@@ -1,7 +1,7 @@
 import {coalescer} from "./bounded-cache.js";
 import {calendarBounds,monthDays,monthIndex,monthLabel,timelineLayout} from "./calendar.js";
 import {buildReport} from "./report.js";
-import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
+import {localApi, clearLocalData, serverAnalysis, discardSession, prefetchLocal, cancelLocalPrefetch} from "./worker-client.js";
 import {displayName,playlistLabel} from "./playlist-name.js";
 import {csvText,safeArtwork} from "./extras.js";
 import {drawRecap} from "./recap-card.js";
@@ -887,7 +887,29 @@ async function researchView(ticket){
     if($("#research-next"))$("#research-next").onclick=()=>{researchOffset=a.offset+a.page_size;refresh();};
 }
 
+let warmTimer=null;
+function stopWarmup(){
+    if(warmTimer!==null){clearTimeout(warmTimer);warmTimer=null;}
+    if(localMode)cancelLocalPrefetch();
+}
+function scheduleWarmup(ticket,page){
+    if(!localMode||importing||document.hidden||page==="imports"||page==="wrapped")return;
+    if(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)return;
+    if(navigator.deviceMemory&&navigator.deviceMemory<=2)return;
+    const make=(kind,params)=>"analysis?"+new URLSearchParams({kind,...params});
+    const filters={year:$("#year").value,tz:$("#tz").value,since:$("#since").value,until:$("#until").value};
+    const quality=make("quality",{offset:0,tz:researchZone});
+    const concentration=make("concentration",{offset:0,mode:"tracks",metric:"ms",tz:researchZone});
+    const insights=make("insights",filters),history=make("history",{...filters,id:""});
+    const paths=page==="research"?[concentration,quality,insights]:page==="records"?[insights,history,quality]:[quality,insights,concentration];
+    warmTimer=setTimeout(()=>{
+        warmTimer=null;
+        if(ticket===run&&!importing&&!document.hidden)prefetchLocal(paths);
+    },1000);
+}
+document.addEventListener("visibilitychange",()=>{if(document.hidden)stopWarmup();});
 async function refresh(){
+    stopWarmup();
     const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)&&!(production&&hash==="imports")?hash:"overview";
     root.setAttribute("aria-busy","true");$("#loading-indicator").hidden=false;
     if(production&&hash==="imports")history.replaceState(null,"","#overview");
@@ -896,12 +918,12 @@ async function refresh(){
     $("#filterbar").hidden=["playlists","imports","movements","evolution","search","recap","multi","wrapped","research"].includes(page);
     const active=Object.hasOwn(rankNames,page)||["movements","evolution","multi"].includes(page)?"artists":page;
     document.querySelectorAll("nav a").forEach(a=>{const isActive=a.hash==="#"+active;a.classList.toggle("active",isActive);if(isActive)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");});
-    const year=$("#year").value;
+    const year=$("#year").value;let rendered=false;
     try{
-        if(page==="research"){await researchView(ticket);return;}
+        if(page==="research"){await researchView(ticket);rendered=true;return;}
         if(page==="wrapped"){await wrappedView(ticket);return;}
         if(page==="search"){await searchArchive(ticket);return;}
-        if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));return;}
+        if(page==="playlists"){await(activePlaylist?detail(ticket):playlists(ticket));rendered=true;return;}
         if(page==="imports"){const wrapped=await api("wrapped");if(ticket!==run)return;data={...data,wrapped};imports();return;}
         const params=new URLSearchParams({year:["movements","evolution","recap","multi"].includes(page)?"all":year,tz:$("#tz").value,metric:page==="overview"?"ms":metric,until:["movements","evolution","recap","multi"].includes(page)?"":$("#until").value,since:["movements","evolution","recap","multi"].includes(page)?"":$("#since").value});
         const d=await api("stats?"+params);if(ticket!==run)return;data=d;
@@ -909,8 +931,9 @@ async function refresh(){
         $("#year").value=data.available_years.includes(year)?year:"all";
         if(year!=="all"&&!data.available_years.includes(year)){await refresh();return;}
         if(page==="overview")overview();else if(page==="recap")await recapView(ticket);else if(page==="movements")await movements(ticket);else if(page==="evolution")await evolution(ticket);else if(page==="multi")await multiArtists(ticket);else if(Object.hasOwn(rankNames,page))rank(page);else if(page==="records")await records(ticket);else if(page==="playlists")await(activePlaylist?detail(ticket):playlists(ticket));else imports();
+        rendered=true;
     }catch(err){if(ticket===run)$("#status").textContent=t("Error")+" — "+translateError(err);}
-    finally{if(ticket===run){root.setAttribute("aria-busy","false");$("#loading-indicator").hidden=true;}}
+    finally{if(ticket===run){root.setAttribute("aria-busy","false");$("#loading-indicator").hidden=true;if(rendered)scheduleWarmup(ticket,page);}}
 }
 $("#language").onchange=e=>{applyLanguage(e.target.value);$("#status").textContent="";refresh();};
 $(".skip-link").onclick=e=>{e.preventDefault();root.focus();root.scrollIntoView({block:"start"});};
