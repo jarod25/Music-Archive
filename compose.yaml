@@ -4,6 +4,8 @@ services:
     environment:
       MUSIC_ARCHIVE_MODE: prod
       MUSIC_ARCHIVE_DB: /data/archive.sqlite3
+      # Limit simultaneous full-history computations on a personal host.
+      MUSIC_ARCHIVE_ANALYSIS_SLOTS: "1"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

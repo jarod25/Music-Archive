@@ -12,4 +12,4 @@ RUN groupadd --gid 10001 archive && useradd --uid 10001 --gid 10001 --no-create-
 ENV MUSIC_ARCHIVE_DB=/data/archive.sqlite3 MUSIC_ARCHIVE_MODE=prod PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER 10001:10001
 EXPOSE 8000
-CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000"]
+CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000","--no-access-log","--no-server-header"]

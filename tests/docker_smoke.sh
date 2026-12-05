@@ -16,6 +16,10 @@ for i in $(seq 1 30); do
   sleep 1
 done
 curl -fsS "http://127.0.0.1:$port/api/analysis?kind=library" >/dev/null
+curl -fsS -D "$tmp/headers" -o /dev/null "http://127.0.0.1:$port/"
+if grep -qi '^server:' "$tmp/headers"; then
+  echo "Unexpected server identification header"; exit 1
+fi
 test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/wrapped")" = 405
 test "$(docker exec "$name" id -u)" = 10001
 docker exec "$name" sh -c 'test ! -w /app && test ! -w /data'

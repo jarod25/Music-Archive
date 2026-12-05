@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.31 — container security and resource policy
+
+- Block critical and fixable high container vulnerability findings; fail closed on malformed scanner reports and retain residual inventory.
+- Configure expensive-analysis concurrency and select one slot in the default Compose setup.
+- Disable container HTTP access logs and Server identification header; document reverse-proxy privacy considerations.
+- Add security policy and container regression tests.
+
 ## 0.7.30 — compressed portable backups
 
 - Optional streamed gzip backup export and magic-byte-based streaming restore.

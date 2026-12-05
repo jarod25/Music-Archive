@@ -64,7 +64,7 @@ jobs:
           python tests/browser_smoke.py
       - name: Production container smoke
         run: bash tests/docker_smoke.sh
-      - name: Container OS and package vulnerability inventory
+      - name: Container vulnerability inventory and release gate
         timeout-minutes: 5
         run: |
           set -euo pipefail
@@ -74,7 +74,8 @@ jobs:
           echo "f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538  $tmp/grype.tar.gz" | sha256sum -c -
           tar -xzf "$tmp/grype.tar.gz" -C "$tmp" grype
           docker save -o "$tmp/image.tar" music-archive:ci
-          GRYPE_CHECK_FOR_APP_UPDATE=false "$tmp/grype" "docker-archive:$tmp/image.tar" -o table
+          GRYPE_CHECK_FOR_APP_UPDATE=false "$tmp/grype" "docker-archive:$tmp/image.tar" -o json > "$tmp/report.json"
+          python scripts/check_vulnerabilities.py "$tmp/report.json"
       - name: Runtime dependency audit
         run: |
           python -m pip install pip-audit==2.10.1
