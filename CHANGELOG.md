@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.46 — DEV hybrid history parsing
+
+- Use native JSON parsing for bounded-size history members and release processed raw records; preserve the scanner for larger members.
+- Avoid object-rest allocation during fingerprinting; preserve SHA-256 and public field order.
+- Verify native/scanner parity, invalid input, progress, deduplication and packed IDs; record comparative and full-scale timings.
+
 ## 0.7.45 — DEV worker read coalescing
 
 - Share identical concurrent default read requests and avoid redundant worker computations/transfers.

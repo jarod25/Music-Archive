@@ -132,8 +132,8 @@ export function parseHistory(input){
 }
 const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
 async function hashBatch(batch,enc,packed=false){
-    return Promise.all(batch.map(async ({identity,...e})=>{
-        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
+    return Promise.all(batch.map(async e=>{
+        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(e.identity)));
         let id;
         if(packed)id=String.fromCharCode(...bytes);
         else if(typeof bytes.toHex==="function")id=bytes.toHex();
@@ -142,8 +142,8 @@ async function hashBatch(batch,enc,packed=false){
             for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
             id=parts.join("");
         }
-        // The rest object is freshly allocated; no second spread is needed.
-        e.id=id;return e;
+        // Keep public field order and the full digest, without object-rest enumeration.
+        return {ts:e.ts,uri:e.uri,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle,country:e.country,platform:e.platform,id};
     }));
 }
 export async function fingerprint(events){
@@ -190,16 +190,36 @@ function historyBatches(input,size=512){
     }
     throw Error("Incomplete JSON array");
 }
-// Normalize/hash bounded batches without materializing the entire raw record array.
-// Stage only new IDs until this member has finished, preserving file-level atomicity.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern){
+// Small members can use native JSON.parse directly, avoiding a JS character scan
+// and repeated JSON parsing. The cap bounds transient raw records independently
+// of the size of the whole archive. Large members retain the bounded scanner.
+const NATIVE_HISTORY_CHARS=8*1024*1024;
+function historySource(input,nativeLimit){
+    if(input.length<=nativeLimit){
+        const data=historyArray(input);
+        return {total:data.length,*batches(){
+            for(let i=0;i<data.length;i+=512){
+                const end=Math.min(i+512,data.length),batch=data.slice(i,end);
+                // Release already processed raw records, including ignored private fields.
+                data.fill(null,i,end);
+                yield batch;
+            }
+        }};
+    }
+    const {total,slices}=historyBatches(input);
+    return {total,*batches(){for(const [start,end] of slices)yield JSON.parse("["+input.slice(start,end)+"]");}};
+}
+// Normalize/hash bounded batches; stage only new IDs until this member has
+// finished, preserving file-level atomicity. The final parameter allows parity
+// and same-run reference benchmarks of the large-member path.
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS){
     const packed=typeof existing.getPacked==="function";
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
-    const {total,slices}=historyBatches(input),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
+    const {total,batches}=historySource(input,nativeLimit),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
-    for(const [start,end] of slices){
-        const data=JSON.parse("["+input.slice(start,end)+"]"),batch=[];
+    for(const data of batches()){
+        const batch=[];
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
             const e=historyEvent(r,intern);

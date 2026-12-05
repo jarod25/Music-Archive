@@ -10,6 +10,7 @@ on:
       - 'app/static/backup.js'
       - 'app/static/event-store.js'
       - 'app/static/memory-api.js'
+      - 'app/static/local-core.js'
       - 'tests/benchmark-event-store.mjs'
       - 'app/static/backup-reader.js'
       - 'app/engine.py'
