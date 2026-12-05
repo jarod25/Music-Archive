@@ -1,5 +1,5 @@
 import {validateWrappedDetails} from "./wrapped.js";
-import {emptyNotes,validateNotes,NOTE_BYTES} from "./research-notes.js";
+import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./research-notes.js";
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
@@ -90,6 +90,14 @@ export async function memoryApi(path,options={},report=()=>{}){
         cache.clear();return {ok:true};
     }
     if(route==="wrapped")return [...wrapped.values()];
+    if(route==="research-notes/classifications-csv"&&options.method==="POST"){
+        if(demoActive)throw Error("Clear the demo session before importing personal data.");
+        if(!(options.body instanceof Blob)||options.body.size>NOTE_BYTES)throw Error("Invalid classification CSV. Expected unique identity, dimension, label and source records.");
+        let raw;try{raw=new TextDecoder("utf-8",{fatal:true}).decode(await options.body.arrayBuffer());}
+        catch{throw Error("Invalid classification CSV. Expected unique identity, dimension, label and source records.");}
+        const {notes:next,...summary}=mergeClassificationCsv(notes,raw);
+        notes=next;cache.clear();return summary;
+    }
     if(route==="research-notes"&&options.method==="POST"){
         if(demoActive)throw Error("Clear the demo session before importing personal data.");
         if(typeof options.body!=="string"||new TextEncoder().encode(options.body).length>NOTE_BYTES)throw Error("Invalid research annotations.");

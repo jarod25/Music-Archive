@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.35 — bulk sourced classification import
+
+- Import explicit UTF-8 classification CSV in DEV with exact identities and mandatory provenance.
+- Merge atomically by identity/dimension; preserve unrelated owner annotations and report counts.
+- Add template, FR/EN controls, strict CSV validation and cache invalidation regression tests.
+
 ## 0.7.34 — bounded DEV cache and read reuse
 
 - Bound retained DEV aggregate results by approximate serialized bytes as well as entry count.

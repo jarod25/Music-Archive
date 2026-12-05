@@ -842,3 +842,39 @@ test("concurrent identical read requests coalesce without retaining stale result
     await assert.rejects(bad,/failure/);
     assert.equal(await read("bad",()=>789),789);
 });
+
+
+import {mergeClassificationCsv} from "../app/static/research-notes.js";
+test("bulk classifications preserve unrelated notes, reject duplicate keys and handle quoted identities",()=>{
+    const n=replaceEra(emptyNotes(),{tz:"UTC",start:"2024-01",end:"2024-02",label:"Era"});
+    const initial=mergeClassificationCsv(n,'identity,dimension,label,source\nspotify:track:a,genre,Rock,Fixture\n"[""A"",""B""]",language,Japanese,Owner\n').notes;
+    const result=mergeClassificationCsv(initial,"source,label,dimension,identity\nFixture,Metal,genre,spotify:track:a\nFixture,Rock,genre,spotify:track:b");
+    assert.equal(result.added,1);assert.equal(result.updated,1);assert.equal(result.total,3);
+    assert.deepEqual(result.notes.eras,n.eras);assert.equal(result.notes.classifications[1].identity,'["A","B"]');
+    assert.equal(mergeClassificationCsv(result.notes,"identity,dimension,label,source\nspotify:track:a,genre,Metal,Fixture").unchanged,1);
+    for(const bad of [
+        "identity,dimension,label,source\nx,genre,Rock,Fixture\nx,genre,Metal,Fixture",
+        "identity,dimension,label,source\nx,genre,Rock",
+        "identity,dimension,label,source\nx,genre,Rock,Fixture,extra",
+        "identity,dimension,label,source\nx,genre,Rock,",
+        'identity,dimension,label,source\nx,genre,R"ock,Fixture',
+        "identity,dimension,label,label\nx,genre,Rock,Fixture",
+        "identity,dimension,label,source\nx,mood,Happy,Fixture"
+    ])assert.throws(()=>mergeClassificationCsv(initial,bad),/Invalid classification CSV/);
+});
+test("bulk classification worker import is atomic and invalidates analysis cache",async()=>{
+    clearMemory();
+    try{
+        await memoryApi("import?filename=Sample.csv",{method:"POST",body:new Blob(["Track URI,Track Name\nspotify:track:a,A\n"])});
+        const path="analysis?kind=classifications&mode=playlist&id=1&type=genre";
+        assert.equal((await memoryApi(path)).coverage,0);
+        const apply=raw=>memoryApi("research-notes/classifications-csv",{method:"POST",body:new Blob([raw])});
+        assert.equal((await apply("identity,dimension,label,source\nspotify:track:a,genre,Rock,Fixture")).added,1);
+        assert.equal((await memoryApi(path)).coverage,1);
+        const notes=await memoryApi("research-notes");
+        await assert.rejects(()=>apply("identity,dimension,label,source\nspotify:track:a,genre,Pop,Fixture\nbad,invalid,x,y"));
+        assert.deepEqual(await memoryApi("research-notes"),notes);
+        clearMemory();await memoryApi("demo",{method:"POST"});
+        await assert.rejects(()=>apply("identity,dimension,label,source\nx,genre,Rock,Fixture"),/demo session/);
+    }finally{clearMemory();}
+});

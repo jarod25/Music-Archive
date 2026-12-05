@@ -21,12 +21,20 @@ export function timestamp(v) {
     const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
 }
 const addedAt = v => { const t = timestamp(v); return t && !t.startsWith("1970") ? t : null; };
-export function parseCsv(input) {
+export function parseCsv(input,{strict=false,maxRows=Infinity}={}) {
     const rows = [];
     let row = [], field = "", quoted = false, afterQuote = false;
     input = input.replace(/^\uFEFF/, "");
     const pushField = () => { row.push(field); field = ""; afterQuote = false; };
-    const pushRow = () => { pushField(); if (row.some(Boolean)) rows.push(row); row = []; };
+    const pushRow = () => {
+        pushField();
+        if(row.some(Boolean)){
+            if(strict&&rows.length&&row.length!==rows[0].length)throw Error("Invalid CSV row width");
+            if(rows.length>=maxRows+1)throw Error("Too many CSV records");
+            rows.push(row);
+        }
+        row=[];
+    };
     for (let i = 0; i < input.length; i++) {
         const c = input[i];
         if (quoted) {
@@ -38,12 +46,13 @@ export function parseCsv(input) {
             pushRow();
             if (c === "\r" && input[i+1] === "\n") i++;
         } else if (c === '"' && !field && !afterQuote) quoted = true;
-        else if (afterQuote) throw Error("Unexpected character after closing CSV quote");
+        else if (afterQuote||strict&&c==='"') throw Error("Unexpected character after closing CSV quote");
         else field += c;
     }
     if (quoted) throw Error("Unclosed CSV quote");
     if (row.length || field || afterQuote) pushRow();
     const header = rows.shift() || [];
+    if(strict&&new Set(header).size!==header.length)throw Error("Repeated CSV column");
     return { header, rows: rows.map(r => Object.fromEntries(header.map((k,i)=>[k,r[i] ?? ""]))) };
 }
 const get = (r, ...keys) => keys.map(k=>r[k]).find(Boolean) || null;
