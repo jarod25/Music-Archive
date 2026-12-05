@@ -211,7 +211,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
-            return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true);
+            return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true,true);
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes);
