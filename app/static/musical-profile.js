@@ -4,6 +4,7 @@ import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
 import {releaseDecade,chronological,consumeResearch} from "./research.js";
 import {observedOrder} from "./observed-order.js";
+import {researchPage} from "./research-paging.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -29,10 +30,7 @@ function summary(b){
     let square=0;for(const entry of b.artists){const ms=entry[1];square+=(ms/known)**2;if(ranked.length<5||order(entry,ranked[ranked.length-1])<0){ranked.push(entry);ranked.sort(order);if(ranked.length>5)ranked.pop();}}
     return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
 }
-function paginate(rows,params){
-    const offset=Math.max(0,Math.floor(Number(params.offset)||0));
-    return {rows:rows.slice(offset,offset+50),total:rows.length,offset,page_size:50};
-}
+const paginate=researchPage;
 export function musicalProfile(events,params={}){return consumeResearch(profileReducer(params),events);}
 export function* profileReducer(params={}){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC");

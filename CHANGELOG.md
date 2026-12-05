@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.33 — bounded research page-block caching
+
+- Cache up to four adjacent 50-row research pages per internal aggregate calculation in DEV and PROD.
+- Keep exact public page size and arbitrary-offset semantics, preserve cache invalidation and byte limits.
+- Verify server scan reuse and DEV page parity; exclude nested candidate groups from block expansion.
+
 ## 0.7.32 — large classification catalogs and backup stress
 
 - Separate manual annotation and classification limits, up to 60k classifications within 16 MiB total.

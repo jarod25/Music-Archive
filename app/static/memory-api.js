@@ -6,6 +6,7 @@ import {validatePlaylistLabel} from "./playlist-name.js";
 import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
+import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
@@ -122,7 +123,12 @@ export async function memoryApi(path,options={},report=()=>{}){
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
     if(route==="stats")return cached(path,()=>stats(events.values(),[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
-    if(route==="analysis")return cached(path,()=>{
+    if(route==="analysis"){
+        // Internal size is never accepted from a caller, only set by the cache plan.
+        p.delete("_page_size");
+        const plan=researchBlock(p.get("kind"),p.get("offset"));
+        if(plan){p.set("offset",String(plan.start));p.set("_page_size",String(plan.size));p.sort();}
+        const result=cached("analysis?"+p.toString(),()=>{
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
@@ -130,7 +136,9 @@ export async function memoryApi(path,options={},report=()=>{}){
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],Object.fromEntries(p),notes);
-    });
+        });
+        return plan?projectResearchPage(result,plan):result;
+    }
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return p.get("format")==="gzip"?makeCompressedBackup(snapshot()):makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){

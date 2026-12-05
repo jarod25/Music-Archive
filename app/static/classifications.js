@@ -3,6 +3,7 @@ import {consumeResearch,chronological} from "./research.js";
 import {observedOrder} from "./observed-order.js";
 import {dimensions} from "./research-notes.js";
 import {localClock} from "./clock.js";
+import {researchPage} from "./research-paging.js";
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
@@ -38,6 +39,5 @@ export function* classificationReducer(playlists,params={},notes={}){
     }
     const rows=[...labels.values()].sort((a,b)=>b.weight-a.weight||cmp(a.label,b.label)).map(r=>({label:r.label,entries:r.entries,weight:r.weight,identities:r.identities.size,share_known:knownWeight?r.weight/knownWeight:null,share_all:weight?r.weight/weight:null}));
     const years=[...periods.values()].sort((a,b)=>cmp(a.year,b.year)).map(y=>({year:y.year,weight:y.weight,known:y.known,coverage:y.weight?y.known/y.weight:null,top:[...y.labels].sort((a,b)=>b[1]-a[1]||cmp(a[0],b[0])).slice(0,5).map(([label,w])=>({label,weight:w,share_known:y.known?w/y.known:null}))}));
-    const offset=Math.max(0,Math.floor(Number(params.offset)||0));
-    return {mode,dimension,entries,weight,known_entries:knownEntries,known_weight:knownWeight,coverage:weight?knownWeight/weight:null,annotated_identities:assigned.size,matched_identities:matched.size,transitions:pairs,known_pairs:knownPairs,changes,change_rate:knownPairs?changes/knownPairs:null,...exclusions,rows:rows.slice(offset,offset+50),total:rows.length,offset,page_size:50,years:years.slice(-100),year_count:years.length};
+     return {mode,dimension,entries,weight,known_entries:knownEntries,known_weight:knownWeight,coverage:weight?knownWeight/weight:null,annotated_identities:assigned.size,matched_identities:matched.size,transitions:pairs,known_pairs:knownPairs,changes,change_rate:knownPairs?changes/knownPairs:null,...exclusions,...researchPage(rows,params),years:years.slice(-100),year_count:years.length};
 }

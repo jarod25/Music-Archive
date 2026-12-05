@@ -79,3 +79,7 @@ The trusted Python bridge sends up to 256 normalized eight-column tuples per lin
 ## Large classification catalogs (0.7.32)
 
 The 0.7.26 annotation ceiling is superseded by 2,000 era/review records plus 60,000 classifications, subject to a shared 16 MiB UTF-8 JSON limit. Public read-only section projections return counts and the requested records only, without hiding anything from the full explicitly published annotation endpoint. The server still validates the bounded whole notes document. All labels retain their source and exact identity. The scale workflow now includes compressed backup fresh restore at five million events; atomic replacement of a populated five-million-event session is not implied.
+
+## Research pagination (0.7.33)
+
+Collection listening, archaeology, musical profiles, classifications, lifecycle and time machine use bounded 200-row cached blocks for 50-row public pages. A request that crosses a block boundary uses an exact 50-row calculation. No change in sort order, totals, filter semantics, or published page size. The server cache still enforces its byte budget; very large results may not be cached. DEV retains its bounded entry count and clears cache on mutation. Candidate groups remain fixed at 50 because of nested members.

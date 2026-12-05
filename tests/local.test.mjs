@@ -790,3 +790,30 @@ test("large classification catalog supports all three dimensions for a 10k-track
     assert.throws(()=>validateNotes({...notes,classifications:new Array(60001).fill(classifications[0])}));
     assert.throws(()=>validateNotes({...notes,eras:new Array(2001).fill({tz:"UTC",start:"2024-01",end:"2024-01",label:"X"})}));
 });
+
+
+import {researchPage,researchBlock,projectResearchPage} from "../app/static/research-paging.js";
+test("bounded research cache blocks preserve exact pages and arbitrary offsets",()=>{
+    const rows=Array.from({length:253},(_,i)=>({id:i}));
+    for(const offset of [-1,0,50,100,150,175,199,200,250,300]){
+        const plan=researchBlock("archaeology",offset),block=researchPage(rows,{offset:plan.start,_page_size:plan.size});
+        assert.deepEqual(projectResearchPage(block,plan),researchPage(rows,{offset}));
+    }
+    assert.equal(researchBlock("track-candidates",0),null);
+});
+test("DEV cached research pages preserve results and invalidate after import",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:240},(_,i)=>({ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Track "+i,master_metadata_album_artist_name:"Artist",spotify_track_uri:"spotify:track:"+i}));
+        const put=records=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(records)])});
+        await put(rows);
+        const first=await memoryApi("analysis?kind=collection-listening&mode=outside&offset=0");
+        const second=await memoryApi("analysis?kind=collection-listening&mode=outside&offset=50");
+        const crossing=await memoryApi("analysis?kind=collection-listening&mode=outside&offset=175");
+        assert.equal(first.total,240);assert.equal(first.rows.length,50);assert.equal(second.offset,50);assert.equal(crossing.offset,175);
+        assert.equal(new Set([...first.rows,...second.rows].map(r=>r.id)).size,100);
+        assert.equal((await memoryApi("analysis?kind=collection-listening&mode=outside&offset=0&_page_size=200")).rows.length,50);
+        await put([{...rows[0],spotify_track_uri:"spotify:track:new",master_metadata_track_name:"New"}]);
+        assert.equal((await memoryApi("analysis?kind=collection-listening&mode=outside&offset=50")).total,241);
+    }finally{clearMemory();}
+});
