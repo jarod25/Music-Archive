@@ -233,32 +233,40 @@ function historyBatches(input,size=512){
 // and repeated JSON parsing. The cap bounds transient raw records independently
 // of the size of the whole archive. Large members retain the bounded scanner.
 const NATIVE_HISTORY_CHARS=8*1024*1024;
-function historySource(input,nativeLimit){
+function historySource(input,nativeLimit,batchSize){
     if(input.length<=nativeLimit){
         const data=historyArray(input);
         return {total:data.length,*batches(){
-            for(let i=0;i<data.length;i+=512){
-                const end=Math.min(i+512,data.length),batch=data.slice(i,end);
+            for(let i=0;i<data.length;i+=batchSize){
+                const end=Math.min(i+batchSize,data.length),batch=data.slice(i,end);
                 // Release already processed raw records, including ignored private fields.
                 data.fill(null,i,end);
                 yield batch;
             }
         }};
     }
-    const {total,slices}=historyBatches(input);
+    const {total,slices}=historyBatches(input,batchSize);
     return {total,*batches(){for(const [start,end] of slices)yield JSON.parse("["+input.slice(start,end)+"]");}};
 }
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null}={}){
+    // Diagnostic knobs are bounded, internal-only; the production default stays 512.
+    if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
+    const now=profile?()=>performance.now():null;
+    let phase=now?now():0;
+    if(profile)Object.assign(profile,{source_ms:0,parse_ms:0,normalize_ms:0,hash_ms:0,stage_ms:0,batches:0});
     const packed=typeof existing.getPacked==="function";
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
-    const {total,batches}=historySource(input,nativeLimit),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
+    const {total,batches}=historySource(input,nativeLimit,batchSize),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
+    if(profile){const t=now();profile.source_ms=t-phase;phase=t;}
     const scratch=reuseBuffer&&typeof enc.encodeInto==="function"?new Uint8Array(4096):null;
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
+    if(profile)phase=now();
     for(const data of batches()){
+        if(profile){const t=now();profile.parse_ms+=t-phase;profile.batches++;phase=t;}
         const batch=[],identities=reuseRows?[]:null;
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
@@ -266,14 +274,19 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
-        for(const e of await hashBatch(batch,enc,packed,identities,scratch)){
+        if(profile){const t=now();profile.normalize_ms+=t-phase;phase=t;}
+        const hashed=await hashBatch(batch,enc,packed,identities,scratch);
+        if(profile){const t=now();profile.hash_ms+=t-phase;phase=t;}
+        for(const e of hashed){
             const previous=lookup(e.id);
             if(previous||staged.has(e.id)){
                 duplicates++;
                 if(previous&&!previous.platform&&e.platform)enriched.set(e.id,e.platform);
             }else staged.set(e.id,e);
         }
+        if(profile){const t=now();profile.stage_ms+=t-phase;}
         if(done===total||done%8192===0)report({stage:"history",done,total});
+        if(profile)phase=now();
     }
     if(done!==total||total&&!recognized)throw Error("Expected an Extended Streaming History JSON array");
     return {staged,enriched,excluded,duplicates};
