@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.33 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.34 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -314,3 +314,7 @@ The earlier 2,000 combined annotation limit is superseded by a 2,000 manual era/
 ## Research page-block caching (0.7.33)
 
 The public page size remains 50. For collection listening, archaeology, profiles, classifications, lifecycle and time machine, DEV and PROD can cache up to 200 aggregate rows per query block and return 50-row projections without rescanning history for adjacent pages. Non-aligned offsets crossing a block boundary fall back to an exact 50-row calculation. The internal size is not exposed as a query option; existing cache entry/byte budgets and archive invalidation remain in effect. Candidate groups are deliberately excluded because their nested rows may be large. Tests verify page parity, invalidation and actual server cache reuse.
+
+## Bounded DEV cache and read reuse (0.7.34)
+
+DEV's six-entry LRU now also uses an 8 MiB conservative serialized-size estimate (three bytes per JSON UTF-16 code unit), skipping oversized results rather than retaining them. This is not a heap limit. PROD UI coalesces concurrent identical default-options read requests only, releasing promises after success or failure; no local mutations or personal imports are coalesced. General SQLite statistics no longer impose chronological traversal on order-independent aggregates, and unpack fixed-width rows directly. Tests verify cache eviction, rejected-read recovery and storage-order-independent statistics. Benchmark logs establish actual performance.

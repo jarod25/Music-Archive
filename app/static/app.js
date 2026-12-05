@@ -1,3 +1,4 @@
+import {coalescer} from "./bounded-cache.js";
 import {calendarBounds,monthDays,monthIndex,monthLabel,timelineLayout} from "./calendar.js";
 import {buildReport} from "./report.js";
 import {localApi, clearLocalData, serverAnalysis, discardSession} from "./worker-client.js";
@@ -34,13 +35,18 @@ function applyLanguage(value){
     $("#privacy-footer").textContent=t(localMode?"Imported data is discarded when you leave or reload.":production?"Public listening statistics · read only":"Keep this preview private");
 }
 applyLanguage(readPref("music-archive-language","en"));
+const sharedRead=coalescer();
 const api=async(path,options,onProgress)=>{
     if(localMode)return localApi(path,options,onProgress);
     if(production&&options?.method&&options.method!=="GET")throw Error("Read-only archive.");
-    if(path.startsWith("analysis?"))return serverAnalysis(path);
-    const response=await fetch("api/"+path,options),data=await response.json();
-    if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"Request failed");
-    return data;
+    const request=async()=>{
+        if(path.startsWith("analysis?"))return serverAnalysis(path);
+        const response=await fetch("api/"+path,options),data=await response.json();
+        if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"Request failed");
+        return data;
+    };
+    // Only default-options reads of the immutable PROD archive may be coalesced.
+    return production&&!options?sharedRead(path,request):request();
 };
 const routes={
     overview:["Overview","A summary of your listening history and music library."],

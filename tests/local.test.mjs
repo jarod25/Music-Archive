@@ -817,3 +817,28 @@ test("DEV cached research pages preserve results and invalidate after import",as
         assert.equal((await memoryApi("analysis?kind=collection-listening&mode=outside&offset=50")).total,241);
     }finally{clearMemory();}
 });
+
+
+import {boundedCache,coalescer} from "../app/static/bounded-cache.js";
+test("DEV cache has a conservative byte budget and does not retain oversized results",()=>{
+    const cache=boundedCache(6,90);
+    const a=cache.getOrCompute("a",()=>({text:"日本"}));
+    assert.strictEqual(cache.getOrCompute("a",()=>null),a);
+    cache.getOrCompute("b",()=>({text:"abcdefghijk"}));
+    assert.notStrictEqual(cache.getOrCompute("a",()=>({text:"日本"})),a);
+    const large=cache.getOrCompute("large",()=>({text:"x".repeat(100)}));
+    assert.notStrictEqual(cache.getOrCompute("large",()=>({text:"x".repeat(100)})),large);
+    cache.clear();
+    assert.equal(cache.getOrCompute("a",()=>42),42);
+});
+test("concurrent identical read requests coalesce without retaining stale results or errors",async()=>{
+    const read=coalescer();let calls=0,resolve;
+    const compute=()=>{calls++;return new Promise(r=>resolve=r);};
+    const first=read("stats",compute),second=read("stats",compute);
+    assert.strictEqual(first,second);
+    await Promise.resolve();assert.equal(calls,1);resolve(123);assert.equal(await first,123);
+    assert.equal(await read("stats",()=>456),456);
+    const bad=read("bad",()=>{throw Error("failure");});
+    await assert.rejects(bad,/failure/);
+    assert.equal(await read("bad",()=>789),789);
+});
