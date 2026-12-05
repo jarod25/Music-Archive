@@ -878,3 +878,20 @@ test("bulk classification worker import is atomic and invalidates analysis cache
         await assert.rejects(()=>apply("identity,dimension,label,source\nx,genre,Rock,Fixture"),/demo session/);
     }finally{clearMemory();}
 });
+
+
+import {listeningConcentration} from "../app/static/concentration.js";
+test("concentration measures observed identity weights and preserves unknown artist denominator",()=>{
+    const e=(id,ms,artist=id,ts="2024-12-31T23:30:00.000Z")=>({uri:"spotify:track:"+id,title:id,artist,ms,ts});
+    const rows=[e("A",8000),e("B",1000),e("C",1000),e("D",1000,null),e("Z",0),{...e("P",99999),uri:"spotify:episode:P"}];
+    const c=listeningConcentration(rows,{mode:"artists",tz:"Asia/Tokyo"});
+    assert.equal(c.events,4);assert.equal(c.identities,3);assert.equal(c.coverage,10/11);assert.equal(c.top[0].share,.8);
+    assert.ok(Math.abs(c.gini-7/15)<1e-12);assert.ok(Math.abs(c.effective_identities-1/.66)<1e-12);
+    assert.equal(c.half_identities,1);assert.equal(c.eighty_identities,1);assert.equal(c.rows[0].year,"2025");
+    const p=listeningConcentration(rows,{mode:"artists",metric:"plays"});
+    assert.equal(p.coverage,.75);assert.equal(p.effective_identities,3);assert.ok(p.gini<1e-12);
+    assert.equal(p.half_identities,2);assert.equal(p.eighty_identities,3);
+    assert.equal(listeningConcentration([]).gini,null);
+    assert.equal(listeningConcentration(rows,{mode:"tracks"}).coverage,1);
+    assert.deepEqual(listeningConcentration(rows,{mode:"tracks"}),listeningConcentration([...rows].reverse(),{mode:"tracks"}));
+});
