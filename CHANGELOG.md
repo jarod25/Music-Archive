@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.47 — exact DEV history member reimport
+
+- Skip per-row parsing and hashing for a previously accepted byte-identical history member; retain full SHA-256, strict ZIP validation, exact counts and bounded session-only metadata.
+- Preserve the analytics cache on the exact no-op path; clear/restore reset the member cache.
+- Optimize the CRC32 byte loop; add cross-format, corruption, eviction, restore and timing tests.
+
 ## 0.7.46 — DEV hybrid history parsing
 
 - Use native JSON parsing for bounded-size history members and release processed raw records; preserve the scanner for larger members.
