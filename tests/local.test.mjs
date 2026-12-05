@@ -821,7 +821,7 @@ test("DEV cached research pages preserve results and invalidate after import",as
 
 import {boundedCache,coalescer} from "../app/static/bounded-cache.js";
 test("DEV cache has a conservative byte budget and does not retain oversized results",()=>{
-    const cache=boundedCache(6,60);
+    const cache=boundedCache(6,90);
     const a=cache.getOrCompute("a",()=>({text:"日本"}));
     assert.strictEqual(cache.getOrCompute("a",()=>null),a);
     cache.getOrCompute("b",()=>({text:"abcdefghijk"}));
