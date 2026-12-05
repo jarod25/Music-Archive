@@ -79,3 +79,27 @@ export async function extractEntryBytes(entry,streaming=true){
     return result;
 }
 export async function extractEntry(entry){return decode.decode(await extractEntryBytes(entry));}
+
+
+// Only one bounded member may decompress ahead of a hashing JSON member.
+// Results settle immediately into an outcome, so an invalid next member never
+// creates an unhandled rejection or changes the current member's commit order.
+export function zipLookahead(entries,{enabled=true,extract=extractEntryBytes}={}){
+    const MAX_AHEAD=8*1024*1024,MAX_CURRENT=16*1024*1024;
+    let pending=null,index=0;
+    async function read(entry){
+        try{return {ok:true,bytes:await extract(entry)};}
+        catch(error){return {ok:false,error};}
+    }
+    return {
+        async take(i){
+            if(i!==index||i>=entries.length)throw Error("ZIP members must be consumed in order");
+            const entry=entries[i],next=entries[i+1],result=await (pending??read(entry));
+            pending=null;index++;
+            if(enabled&&result.ok&&/\.json$/i.test(entry.name)&&entry.length<=MAX_CURRENT&&next?.method===8&&next.length<=MAX_AHEAD)
+                pending=read(next);
+            if(!result.ok)throw result.error;
+            return result.bytes;
+        }
+    };
+}
