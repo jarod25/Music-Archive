@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.52 — CSV row projection
+
+- Project normalized playlists and saved albums directly from each row using resolved column indices.
+- Preserve duplicate header, alias, quoting and strict validation semantics.
+- Add adversarial CSV parity tests and 100k-entry same-run benchmark.
+
 ## 0.7.51 — ZIP streaming
 
 - Stream bounded compressed byte views instead of a new Blob copy; accumulate CRC32 during decompression.
