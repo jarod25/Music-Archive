@@ -1351,3 +1351,25 @@ test("bounded import batch sizes and stage profiling preserve exact identities a
     }
     await assert.rejects(()=>collectHistory(raw,new Map(),undefined,undefined,undefined,true,true,{batchSize:1}),/Invalid history batch size/);
 });
+
+
+test("owned compact staging transfers exact rows atomically and preserves chronology",async()=>{
+    const records=Array.from({length:1100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:"Song "+i%19,platform:"windows",conn_country:"JP"}));
+    const actual=new CompactEventStore(),reference=new CompactEventStore();
+    for(const rows of [records.slice(0,700),records.slice(500),[...records.slice(0,200)].reverse(),[{...records[0],ts:"2023-01-01T00:00:00Z"}]]){
+        const raw=JSON.stringify(rows),owned=await collectHistory(raw,actual,undefined,undefined,undefined,true,true,{compactRows:true}),plain=await collectHistory(raw,reference);
+        assert.equal(owned.duplicates,plain.duplicates);assert.equal(owned.excluded,plain.excluded);assert.deepEqual([...owned.staged.keys()],[...plain.staged.keys()]);
+        const row=owned.staged.values().next().value;
+        if(owned.staged.size)actual.commitStaged(owned.staged);
+        for(const [id,e] of plain.staged)reference.setPacked(id,e);
+        if(row)assert.strictEqual(actual.getPacked(row.digest),row);
+        assert.deepEqual([...actual.values()].map(e=>e.toJSON()),[...reference.values()].map(e=>e.toJSON()));
+        assert.equal(actual.chronological,reference.chronological);
+    }
+    const before=[...actual.values()].map(e=>e.toJSON());
+    const next=await collectHistory(JSON.stringify([{...records[0],ts:"2025-01-01T00:00:00Z"}]),actual,undefined,undefined,undefined,true,true,{compactRows:true});
+    const invalid=new Map(next.staged);invalid.set("invalid",{});
+    assert.throws(()=>actual.commitStaged(invalid),/Invalid staged event/);
+    assert.deepEqual([...actual.values()].map(e=>e.toJSON()),before);
+    await assert.rejects(()=>collectHistory("[]",new Map(),undefined,undefined,undefined,true,true,{compactRows:true}),/Compact staging/);
+});

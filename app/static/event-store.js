@@ -15,10 +15,10 @@ export function unpackDigest(key){
     return result;
 }
 class CompactEvent{
-    constructor(digest,e){
-        this.digest=digest;this.ts=e.ts;this.uri=e.uri;this.title=e.title;
-        this.artist=e.artist;this.album=e.album;this.ms=e.ms;this.skipped=e.skipped;
-        this.shuffle=e.shuffle;this.country=e.country;this.platform=e.platform;
+    constructor(digest,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform){
+        this.digest=digest;this.ts=ts;this.uri=uri;this.title=title;
+        this.artist=artist;this.album=album;this.ms=ms;this.skipped=skipped;
+        this.shuffle=shuffle;this.country=country;this.platform=platform;
     }
     get id(){return unpackDigest(this.digest);}
     // The internal digest never escapes to portable JSON or public results.
@@ -26,6 +26,11 @@ class CompactEvent{
         return {id:this.id,ts:this.ts,uri:this.uri,title:this.title,artist:this.artist,album:this.album,ms:this.ms,skipped:this.skipped,shuffle:this.shuffle,country:this.country,platform:this.platform};
     }
 }
+// Construct the final private row directly while normalizing an owned import.
+export function stagedCompactEvent(ts,uri,title,artist,album,ms,skipped,shuffle,country,platform){
+    return new CompactEvent(null,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform);
+}
+const validPacked=digest=>typeof digest==="string"&&digest.length===32&&!/[^\x00-\xff]/.test(digest);
 export function compareEventIds(a,b){
     const x=a instanceof CompactEvent?a.digest:packDigest(a.id),y=b instanceof CompactEvent?b.digest:packDigest(b.id);
     return x<y?-1:x>y?1:0;
@@ -41,7 +46,7 @@ export class CompactEventStore{
     getPacked(digest){return this.#rows.get(digest);}
     set(id,event){return this.setPacked(packDigest(id),event);}
     setPacked(digest,event){
-        if(typeof digest!=="string"||digest.length!==32||/[^\x00-\xff]/.test(digest))throw Error("Invalid packed event identity");
+        if(!validPacked(digest))throw Error("Invalid packed event identity");
         const previous=this.#rows.get(digest);
         if(previous){
             if(previous.ts!==event.ts)this.#chronological=false;
@@ -49,7 +54,24 @@ export class CompactEventStore{
             if(this.#last!==null&&event.ts<this.#last)this.#chronological=false;
             this.#last=event.ts;
         }
-        this.#rows.set(digest,new CompactEvent(digest,event));
+        this.#rows.set(digest,new CompactEvent(digest,event.ts,event.uri,event.title,event.artist,event.album,event.ms,event.skipped,event.shuffle,event.country,event.platform));
+        return this;
+    }
+    // Consume a private, already normalized staging map. Validate the entire
+    // batch before changing the store; no duplicate is ever overwritten.
+    commitStaged(staged){
+        if(!(staged instanceof Map))throw Error("Invalid staged events");
+        let last=this.#last,chronological=this.#chronological;
+        for(const [digest,event] of staged){
+            if(!validPacked(digest)||!(event instanceof CompactEvent)||event.digest!==digest||this.#rows.has(digest))throw Error("Invalid staged event identity");
+            if(last!==null&&event.ts<last)chronological=false;
+            last=event.ts;
+        }
+        // Ownership of the map is transferred only if the archive is empty.
+        // On later imports reuse its final row objects, not a second copy.
+        if(!this.#rows.size)this.#rows=staged;
+        else for(const [digest,event] of staged)this.#rows.set(digest,event);
+        this.#last=last;this.#chronological=chronological;
         return this;
     }
     values(){return this.#rows.values();}

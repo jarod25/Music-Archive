@@ -76,9 +76,8 @@ async function importFile(filename,body,report){
                 return; // No mutation: keep demanded analytics cached.
             }
             const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-            const parsed=await collectHistory(input,events,progress,pool.intern);
-            if(parsed.staged.size)invalidateOrder();
-            for(const [id,e] of parsed.staged)events.setPacked(id,e);
+            const parsed=await collectHistory(input,events,progress,pool.intern,undefined,true,true,{compactRows:true});
+            if(parsed.staged.size){invalidateOrder();events.commitStaged(parsed.staged);}
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
             rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded});

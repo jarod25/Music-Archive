@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.54 — compact staging
+
+- Construct final compact history rows during normalization and transfer ownership after complete member validation.
+- Avoid a second event object and adopt the first staging map without rehashing its keys.
+- Add atomic validation, chronology, serialized parity and same-run commit benchmarks.
+
 ## 0.7.53 — import stage diagnostics
 
 - Measure source, parse, normalize, hash and staging times in opt-in internal benchmarks.

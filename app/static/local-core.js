@@ -2,6 +2,7 @@ import {classifyPlatform} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
 import {localClock} from "./clock.js";
+import {stagedCompactEvent} from "./event-store.js";
 // Pure parsers and aggregations for the browser-local edition.
 const MAX_MS = Number.MAX_SAFE_INTEGER;
 const text = v => typeof v === "string" && v ? v : null;
@@ -139,7 +140,7 @@ export function metadataPool(){
     };
     return {intern,clear:()=>strings.clear()};
 }
-function historyEvent(r,intern=v=>v,identities=null){
+function historyEvent(r,intern=v=>v,identities=null,compactRows=false){
     if(!r||typeof r!=="object")return null;
     const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
     if(!ts||!title)return null;
@@ -149,7 +150,9 @@ function historyEvent(r,intern=v=>v,identities=null){
     const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
     if(identities){
         // Only these freshly allocated import rows can be updated by hashing.
-        identities.push(identity);return {ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform),id:null};
+        identities.push(identity);
+        if(compactRows)return stagedCompactEvent(ts,intern(uri),intern(title),intern(artist),intern(album),ms,skipped,shuffle,intern(country),classifyPlatform(r.platform));
+        return {ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform),id:null};
     }
     return {identity,ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform)};
 }
@@ -169,7 +172,7 @@ function hashIdentity(identity,enc,scratch){
     }
     return crypto.subtle.digest("SHA-256",enc.encode(identity));
 }
-async function hashBatch(batch,enc,packed=false,identities=null,scratch=null){
+async function hashBatch(batch,enc,packed=false,identities=null,scratch=null,compactRows=false){
     return Promise.all(batch.map(async (e,i)=>{
         const bytes=new Uint8Array(await hashIdentity(identities?identities[i]:e.identity,enc,scratch));
         let id;
@@ -181,7 +184,7 @@ async function hashBatch(batch,enc,packed=false,identities=null,scratch=null){
             id=parts.join("");
         }
         // Public fingerprint() still returns independent rows without mutating its input.
-        if(identities){e.id=id;return e;}
+        if(identities){if(compactRows)e.digest=id;else e.id=id;return e;}
         return {ts:e.ts,uri:e.uri,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle,country:e.country,platform:e.platform,id};
     }));
 }
@@ -251,13 +254,14 @@ function historySource(input,nativeLimit,batchSize){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null}={}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false}={}){
     // Diagnostic knobs are bounded, internal-only; the production default stays 512.
     if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
     const now=profile?()=>performance.now():null;
     let phase=now?now():0;
     if(profile)Object.assign(profile,{source_ms:0,parse_ms:0,normalize_ms:0,hash_ms:0,stage_ms:0,batches:0});
     const packed=typeof existing.getPacked==="function";
+    if(compactRows&&(!packed||!reuseRows))throw Error("Compact staging requires an owned packed event store");
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
     const {total,batches}=historySource(input,nativeLimit,batchSize),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     if(profile){const t=now();profile.source_ms=t-phase;phase=t;}
@@ -270,19 +274,19 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         const batch=[],identities=reuseRows?[]:null;
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
-            const e=historyEvent(r,intern,identities);
+            const e=historyEvent(r,intern,identities,compactRows);
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
         if(profile){const t=now();profile.normalize_ms+=t-phase;phase=t;}
-        const hashed=await hashBatch(batch,enc,packed,identities,scratch);
+        const hashed=await hashBatch(batch,enc,packed,identities,scratch,compactRows);
         if(profile){const t=now();profile.hash_ms+=t-phase;phase=t;}
         for(const e of hashed){
-            const previous=lookup(e.id);
-            if(previous||staged.has(e.id)){
+            const id=compactRows?e.digest:e.id,previous=lookup(id);
+            if(previous||staged.has(id)){
                 duplicates++;
-                if(previous&&!previous.platform&&e.platform)enriched.set(e.id,e.platform);
-            }else staged.set(e.id,e);
+                if(previous&&!previous.platform&&e.platform)enriched.set(id,e.platform);
+            }else staged.set(id,e);
         }
         if(profile){const t=now();profile.stage_ms+=t-phase;}
         if(done===total||done%8192===0)report({stage:"history",done,total});
