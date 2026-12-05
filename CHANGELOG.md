@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.57 — PROD import hot path
+
+- Use bounded native Python JSON parsing for small members, retain strict decoding and large-member scanner.
+- Skip redundant SQLite platform updates for wholly new insert batches; preserve mixed-batch enrichment.
+- Avoid common timestamp and integer conversion overhead; test parser parity and transactional rollback.
+
 ## 0.7.56 — prefetch promotion
 
 - Finish an exactly matching in-progress speculative analysis instead of discarding completed work.
