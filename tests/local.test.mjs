@@ -1265,3 +1265,25 @@ test("reused UTF-8 digest buffer preserves SHA-256 for concurrent mixed-length i
         assert.deepEqual([...reused.staged.keys()].map(id=>typeof store.getPacked==="function"?unpackDigest(id):id),expected);
     }
 });
+
+
+import {statsForMetrics} from "../app/static/local-core.js";
+test("last-day statistics reuse preserves both metrics for ordered and unordered archives",()=>{
+    const rows=Array.from({length:3000},(_,i)=>({ts:new Date(Date.UTC(2024,2,30,20)+i*1800000).toISOString(),uri:i%5?"spotify:track:"+i%73:null,title:"Song "+i%19,artist:i%7?"Artist "+i%13:null,album:i%9?"Album "+i%11:null,ms:i%11?1000+i:0,skipped:i%3===0?null:i%2===0,country:i%2?"JP":null}));
+    for(const input of [rows,[...rows].reverse(),rows.filter((_,i)=>i%2===0).concat(rows.filter((_,i)=>i%2!==0))]){
+        for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu"]){
+            for(const scope of [{},{year:"2024",since:"2024-03-31",until:"2024-04-04"},{year:"2023"}]){
+                const p={tz,...scope};
+                assert.deepEqual(statsForMetrics(input,[],[],[],p),statsForMetrics(input,[],[],[],p,false));
+            }
+        }
+    }
+});
+test("unfiltered playlist pagination preserves source order, growth and page bounds",()=>{
+    const p={id:1,name:"Library",tracks:Array.from({length:250},(_,i)=>({title:i%2?"A":"B",artist:"Artist",added:i%3?"2024-01-01T00:00:00Z":null}))};
+    const before=JSON.stringify(p);
+    for(const offset of [0,49,249,250,1000])assert.deepEqual(playlistDetail(p,"",50,offset).tracks,p.tracks.slice(offset,offset+50));
+    assert.equal(playlistDetail(p,"",50,0).total,250);
+    assert.deepEqual(playlistDetail(p,"artist",50,0),playlistDetail(p,"",50,0));
+    assert.equal(JSON.stringify(p),before);
+});
