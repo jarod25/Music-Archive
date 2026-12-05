@@ -99,3 +99,7 @@ All seven legacy history analyses (entity, ranking comparison, ranking history, 
 ## Playlist diversity comparison (0.7.38)
 
 Each collection is evaluated independently using current music entries. Distinct identity uses URI or metadata fallback; duplicate entries are entry count minus distinct identities within the same collection (not across collections). Artist credits remain exact exported strings, weighted by entries including repetitions. Known-credit coverage is known-credit entries / music entries. Effective credits use reciprocal Simpson concentration; evenness uses normalized Shannon entropy (one known credit = 1, none = null). Release decade coverage uses strict valid album-release metadata, not recording origin. No synthetic genres or popularity estimates. Search applies to displayed playlist names; totals cover matching collections. One scan per collection and sort of summary rows, no pairwise collection comparisons.
+
+## Collection source scoping (0.7.39)
+
+The production adapter restricts SQL playlist/entry reads only for analyses whose inputs are independently scoped. Genealogy, similarity, broad library and listening-mode release mapping retain full inputs. Playlist-only search receives names and no entries; empty search receives no source data. Invalid library selection retains its historical all-collections fallback; explicit invalid candidate/collection IDs retain existing errors. No changes to public statistics.

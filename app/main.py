@@ -27,6 +27,7 @@ from .engine import run_analysis
 from .result_cache import bounded_result_cache
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
+from .collection_scope import collection_scope
 from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause
 
 ROOT = Path(__file__).parent
@@ -35,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.38", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.39", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -514,14 +515,21 @@ def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", 
     finally:
         ANALYSIS_SLOTS.release()
 
-def _analytics_source(history: bool = False):
-    """Normalized local-only records for the shared analytics worker."""
+def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=False, include_entries=True):
+    """Normalized local-only records, optionally scoped to exact collection IDs."""
     with connect() as c:
-        collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists")}
-        for r in c.execute("SELECT * FROM entries ORDER BY playlist_id,position"):
-            row = dict(r)
-            row["added"] = public_timestamp(row["added"])
-            collections[row.pop("playlist_id")]["tracks"].append(row)
+        ids = tuple(playlist_ids) if playlist_ids is not None else None
+        where = "" if ids is None else " WHERE id IN (" + ",".join("?" for _ in ids) + ")" if ids else " WHERE 0"
+        collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists" + where, ids or ())}
+        if fallback_all and not collections:
+            ids = None
+            collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists")}
+        if include_entries and collections:
+            entry_where = "" if ids is None else " WHERE playlist_id IN (" + ",".join("?" for _ in collections) + ")"
+            for r in c.execute("SELECT * FROM entries" + entry_where + " ORDER BY playlist_id,position", tuple(collections) if ids is not None else ()):
+                row = dict(r)
+                row["added"] = public_timestamp(row["added"])
+                collections[row.pop("playlist_id")]["tracks"].append(row)
         platform_column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
         events = [dict(r) for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{platform_column} FROM plays ORDER BY ts")] if history else []
         for e in events:
@@ -566,16 +574,20 @@ def _cached_analysis(revision, key):
 
 def _calculate_analysis(params):
     kind = params["kind"]
-    if kind == "classifications":
-        params = dict(params, research_notes=get_research_notes("classifications"))
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
-    if kind == "search" and params["type"] == "playlists" and not params["entity"]:
-        needs_history = False
+    if kind == "search":
+        if params["type"] == "playlists" and not params["entity"]:
+            needs_history = False
+        if not params["q"] and not params["entity"]:
+            needs_history = needs_library = False
     if kind == "entity" and params["type"] not in ("artists", "tracks", "albums"):
         raise HTTPException(400, "Invalid analysis request")
     with computation_slot():
-        collections = _analytics_source(False)["playlists"] if needs_library else []
+        if kind == "classifications":
+            params = dict(params, research_notes=get_research_notes("classifications"))
+        ids, fallback, entries = collection_scope(params)
+        collections = _analytics_source(False, playlist_ids=ids, fallback_all=fallback, include_entries=entries)["playlists"] if needs_library else []
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:

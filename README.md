@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.38 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.39 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -334,3 +334,7 @@ Entity details, ranking comparison/history, multi-artist rankings, search, recap
 ## Playlist diversity comparison (0.7.38)
 
 A sortable, searchable comparison of current playlists reports music entry count, distinct identities, repeated entries within each playlist, known artist-credit coverage, effective artist credits and normalized entropy, dominant artist credit, known album-release decade count/coverage and local URI entries. Artist credits are retained exactly as exported (not split into individuals). Weights are playlist entries, not listening time; missing credits are excluded from distribution denominators. Empty distributions are unknown. All calculations use a single pass per collection plus sorting the collection summaries; no all-pairs track comparison. The page cache and 240k-entry collection benchmark cover this view.
+
+## Scoped collection loading (0.7.39)
+
+PROD loads only the exact playlist IDs needed by single-collection library/candidate/listening comparisons, two-playlist comparisons and playlist-mode classification/chaos. Queries that require the full library, such as genealogy and listening-mode release mapping, still load it. Playlist-only search avoids reading track rows; empty search skips both data sources. Exact ID matching and legacy invalid-library-ID fallback are preserved. Notes validation runs inside the computation slot. Library aggregation no longer creates a whole-library flattened array. Tests verify actual source scope and API behavior.
