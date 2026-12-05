@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.58 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.59 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -414,3 +414,7 @@ Owner imports use bounded native JSON parsing for members up to 8 Mi UTF-16-inde
 ## PROD shared ranking metrics (0.7.58)
 
 The immutable PROD archive calculates both top-list ranking metrics from one SQLite scan, caches the common output once and returns only the requested metric. Switching between plays and listening time no longer requires another full scan while the scoped revision remains cached. The existing bounded cache, duplicate-miss protection and request validation remain in place. Local-day metadata is also reused inside the SQL statistics loop.
+
+## DEV backup row reader (0.7.59)
+
+Backup array elements contained in the current decoded UTF-8 chunk are parsed synchronously without extra resolved promises or fragment arrays. Cross-chunk values retain the original streaming parser and all byte/value limits. Arbitrary chunk boundary, Unicode, duplicate key and malformed JSON parity tests cover both paths. CI measures the same-run row reader speed and full 5M restore.
