@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.39 — scoped collection loading
+
+- Read only necessary playlist records and entries for explicitly scoped analyses; skip entries for playlist-only search and all source reads for empty search.
+- Preserve exact identity matching, legacy library fallback and full-library analyses.
+- Move notes validation inside the computation slot and avoid a flattened library reference array.
+
 ## 0.7.38 — playlist diversity comparison
 
 - Compare current collections by repetition, exact artist-credit diversity, coverage, release decades and local-file entries.

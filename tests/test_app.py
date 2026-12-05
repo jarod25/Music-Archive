@@ -818,3 +818,47 @@ def test_playlist_diversity_public_endpoint(client, monkeypatch):
     assert row["entries"]==3 and row["unique"]==2 and row["duplicates"]==1
     assert row["artist_coverage"]==1 and row["artist_credits"]==2
     assert r.json()["page_size"]==50
+
+
+def test_collection_scope_preserves_exact_ids_and_legacy_fallback(client, monkeypatch):
+    from app.collection_scope import collection_scope
+    assert collection_scope(dict(kind="library",id="01"))==((),True,True)
+    assert collection_scope(dict(kind="compare",a="1",b="9223372036854775808"))==((1,),False,True)
+    assert collection_scope(dict(kind="genealogy",id="1"))==(None,False,True)
+    assert collection_scope(dict(kind="musical-chaos",mode="listening",id="1"))==(None,False,True)
+    for name, uri in [("A","a"),("B","b"),("C","c")]:
+        assert upload(client,name+".csv",f"Track URI,Track Name,Artist Name(s)\nspotify:track:{uri},{name},X\n").status_code==200
+    all_collections=main._analytics_source()["playlists"]
+    a=all_collections[0]["id"]
+    b=all_collections[1]["id"]
+    assert main._analytics_source(playlist_ids=(a,))["playlists"]==[all_collections[0]]
+    assert main._analytics_source(playlist_ids=(),fallback_all=True)["playlists"]==all_collections
+    assert main._analytics_source(playlist_ids=())["playlists"]==[]
+    assert all(not p["tracks"] for p in main._analytics_source(include_entries=False)["playlists"])
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._analytics_source
+    calls=[]
+    def observed(*args,**kwargs):
+        calls.append(kwargs)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(main,"_analytics_source",observed)
+    def get(**q):
+        r=client.get("/api/analysis",params=q)
+        assert r.status_code==200
+        return r.json()
+    assert get(kind="library",id=str(a))["collections"]==1
+    assert calls[-1]["playlist_ids"]==(a,)
+    assert get(kind="library",id="01")["collections"]==3
+    assert calls[-1]["fallback_all"]
+    assert get(kind="compare",a=str(a),b=str(b))["shared"]==0
+    assert calls[-1]["playlist_ids"]==(a,b)
+    assert get(kind="search",type="playlists",q="A")["total"]==1
+    assert calls[-1]["include_entries"] is False
+    assert get(kind="genealogy",id=str(a))["unique"]==1
+    assert calls[-1]["playlist_ids"] is None
+    before=len(calls)
+    assert get(kind="search",q="")["total"]==0
+    assert len(calls)==before

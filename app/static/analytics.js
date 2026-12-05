@@ -38,9 +38,10 @@ const summary=(a,b)=>{
 const publicTrack=t=>({uri:t.uri,title:t.title,artist:t.artist,album:t.album,isrc:t.isrc||null,duration:t.duration||0,release_date:t.release_date||null});
 export function libraryAnalysis(playlists,params={}){
     const selected=pick(playlists,params.id),scope=selected?[selected]:playlists;
-    const tracks=uniqueTracks(scope.flatMap(p=>p.tracks)),credits=new Map(),albums=new Map(),decades=new Map(),adds=new Map(),codes=new Map();
-    let duration=0,unknownRelease=0,unknownAdded=0,isrcCount=0,durationKnown=0,entries=0;
-    for(const p of scope)entries+=p.tracks.filter(music).length;
+    let entries=0;
+    function* musicEntries(){for(const p of scope)for(const t of p.tracks)if(music(t)){entries++;yield t;}}
+    const tracks=uniqueTracks(musicEntries()),credits=new Map(),albums=new Map(),decades=new Map(),adds=new Map(),codes=new Map();
+    let duration=0,unknownRelease=0,unknownAdded=0,isrcCount=0,durationKnown=0;
     for(const t of tracks.values()){
         if(t.duration>0){duration+=t.duration;durationKnown++;}
         inc(credits,t.artist||"Unknown artist");
