@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.64", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.65", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -323,6 +323,7 @@ def import_json(c, raw):
     vals = []
     excluded = inserted = count = 0
     recognized = False
+    previous_platform, previous_category = None, None
     def flush():
         nonlocal inserted
         before = c.total_changes
@@ -355,8 +356,19 @@ def import_json(c, raw):
         sk = sk if isinstance(sk, bool) else None
         sh = sh if isinstance(sh, bool) else None
         country = country if isinstance(country, str) and country else None
-        key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, r.get("platform"), r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
-        vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country, classify_platform(r.get("platform"))))
+        raw_platform = r.get("platform")
+        key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, raw_platform, r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
+        # Only the latest short string is reused, and only for this member.
+        if not isinstance(raw_platform, str):
+            category = None
+        elif len(raw_platform) > 256:
+            previous_platform = None
+            category = classify_platform(raw_platform)
+        else:
+            if raw_platform != previous_platform:
+                previous_platform, previous_category = raw_platform, classify_platform(raw_platform)
+            category = previous_category
+        vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country, category))
         if len(vals)>=2048:
             flush()
     if count and not recognized:

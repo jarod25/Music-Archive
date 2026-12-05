@@ -921,3 +921,22 @@ def test_prod_metric_switch_reuses_exact_aggregate(client, monkeypatch):
     assert client.get("/api/stats?metric=invalid").status_code == 400
     assert client.get("/api/stats", params=dict(params, metric="ms", until="2024-01-02")).status_code == 200
     assert len(calls) == 2
+
+
+def test_member_platform_cache_keeps_legacy_fingerprints_and_categories(client):
+    import hashlib
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    platforms = ["Windows 11 SECRET-DEVICE", "Windows 11 SECRET-DEVICE", "android 14", "android 14", " ", "", None, {}, ["android"], "web player", "Windows " + "x" * 300, "Windows 11 SECRET-DEVICE", "ios", "ios"]
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    records = [event((start + timedelta(seconds=i)).isoformat(), i, platform=raw) for i, raw in enumerate(platforms)]
+    expected = {}
+    for r in records:
+        values = [main.timestamp(r["ts"]), None, r["master_metadata_track_name"], r["master_metadata_album_artist_name"], None, r["ms_played"], None, None, None, r["platform"], None, None]
+        key = hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+        expected[key] = main.classify_platform(r["platform"])
+    assert upload(client, "history.json", json.dumps(records)).json()["plays"] == len(records)
+    assert upload(client, "history.json", json.dumps(records)).json()["plays"] == 0
+    with sqlite3.connect(main.DB) as c:
+        assert dict(c.execute("SELECT id, platform FROM plays")) == expected
+    assert b"SECRET-DEVICE" not in main.DB.read_bytes()
