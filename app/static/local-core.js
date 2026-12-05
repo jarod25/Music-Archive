@@ -115,7 +115,7 @@ export function metadataPool(){
     };
     return {intern,clear:()=>strings.clear()};
 }
-function historyEvent(r,intern=v=>v){
+function historyEvent(r,intern=v=>v,identities=null){
     if(!r||typeof r!=="object")return null;
     const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
     if(!ts||!title)return null;
@@ -123,6 +123,10 @@ function historyEvent(r,intern=v=>v){
     const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
     // Keep the existing identity format for compatibility with earlier backups.
     const identity=JSON.stringify([ts,uri,title,artist,album,ms,skipped,shuffle,country,text(r.platform),text(r.reason_start),text(r.reason_end)]);
+    if(identities){
+        // Only these freshly allocated import rows can be updated by hashing.
+        identities.push(identity);return {ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform),id:null};
+    }
     return {identity,ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform)};
 }
 export function parseHistory(input){
@@ -131,9 +135,9 @@ export function parseHistory(input){
     return {events,excluded};
 }
 const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
-async function hashBatch(batch,enc,packed=false){
-    return Promise.all(batch.map(async e=>{
-        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(e.identity)));
+async function hashBatch(batch,enc,packed=false,identities=null){
+    return Promise.all(batch.map(async (e,i)=>{
+        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identities?identities[i]:e.identity)));
         let id;
         if(packed)id=String.fromCharCode(...bytes);
         else if(typeof bytes.toHex==="function")id=bytes.toHex();
@@ -142,7 +146,8 @@ async function hashBatch(batch,enc,packed=false){
             for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
             id=parts.join("");
         }
-        // Keep public field order and the full digest, without object-rest enumeration.
+        // Public fingerprint() still returns independent rows without mutating its input.
+        if(identities){e.id=id;return e;}
         return {ts:e.ts,uri:e.uri,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle,country:e.country,platform:e.platform,id};
     }));
 }
@@ -212,21 +217,21 @@ function historySource(input,nativeLimit){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of the large-member path.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true){
     const packed=typeof existing.getPacked==="function";
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
     const {total,batches}=historySource(input,nativeLimit),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
     for(const data of batches()){
-        const batch=[];
+        const batch=[],identities=reuseRows?[]:null;
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
-            const e=historyEvent(r,intern);
+            const e=historyEvent(r,intern,identities);
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
-        for(const e of await hashBatch(batch,enc,packed)){
+        for(const e of await hashBatch(batch,enc,packed,identities)){
             const previous=lookup(e.id);
             if(previous||staged.has(e.id)){
                 duplicates++;
