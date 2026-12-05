@@ -167,3 +167,27 @@ journalTrial(false);journalTrial(true);
 const journalScan=[],journalIndex=[];
 for(let i=0;i<3;i++){const x=journalTrial(false),y=journalTrial(true);assert.deepEqual(x.value,y.value);journalScan.push(x.ms);journalIndex.push(y.ms);}
 console.log("Journal range benchmark "+JSON.stringify({events:journalSample.length,scan_ms:journalScan,index_ms:journalIndex}));
+
+
+import {zipLookahead,crc32} from "../app/static/local-zip.js";
+import {deflateRawSync} from "node:zlib";
+const zipFixture=Array.from({length:4},(_,part)=>{
+    const raw=new TextEncoder().encode(JSON.stringify(Array.from({length:5000},(_,i)=>({ts:new Date(start+(part*5000+i)*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i,platform:"windows"}))));
+    return {name:part+".json",method:8,length:raw.length,crc:crc32(raw),bytes:deflateRawSync(raw)};
+});
+async function zipImportTrial(enabled){
+    const store=new CompactEventStore(),reader=zipLookahead(zipFixture,{enabled}),t=performance.now();
+    for(let i=0;i<zipFixture.length;i++){
+        const raw=new TextDecoder("utf-8",{fatal:true}).decode(await reader.take(i));
+        const parsed=await collectHistory(raw,store,undefined,undefined,undefined,true,true,{compactRows:true});
+        store.commitStaged(parsed.staged);
+    }
+    const ms=performance.now()-t;assert.equal(store.size,20000);
+    return {ms,ids:[...store.values()].map(r=>r.id)};
+}
+const serialZip=[],aheadZip=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=await zipImportTrial(modes[0]),b=await zipImportTrial(modes[1]);assert.deepEqual(a.ids,b.ids);
+    (modes[0]?aheadZip:serialZip).push(a.ms);(modes[1]?aheadZip:serialZip).push(b.ms);
+}
+console.log("ZIP import lookahead benchmark "+JSON.stringify({events:20000,serial_ms:serialZip,ahead_ms:aheadZip}));
