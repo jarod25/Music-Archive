@@ -59,19 +59,29 @@ export class CompactEventStore{
     }
     // Consume a private, already normalized staging map. Validate the entire
     // batch before changing the store; no duplicate is ever overwritten.
-    commitStaged(staged){
+    commitStaged(staged,report=null){
         if(!(staged instanceof Map))throw Error("Invalid staged events");
-        let last=this.#last,chronological=this.#chronological;
+        const total=staged.size;
+        // A progress observer must not interrupt an atomic commit.
+        const notify=(stage,done)=>{try{report?.({stage,done,total});}catch{}};
+        let last=this.#last,chronological=this.#chronological,done=0;
+        notify("validate",0);
         for(const [digest,event] of staged){
             if(!validPacked(digest)||!(event instanceof CompactEvent)||event.digest!==digest||this.#rows.has(digest))throw Error("Invalid staged event identity");
             if(last!==null&&event.ts<last)chronological=false;
             last=event.ts;
+            if(++done%8192===0||done===total)notify("validate",done);
         }
         // Ownership of the map is transferred only if the archive is empty.
         // On later imports reuse its final row objects, not a second copy.
-        if(!this.#rows.size)this.#rows=staged;
-        else for(const [digest,event] of staged)this.#rows.set(digest,event);
+        notify("commit",0);done=0;
+        if(!this.#rows.size){this.#rows=staged;done=total;}
+        else for(const [digest,event] of staged){
+            this.#rows.set(digest,event);
+            if(++done%8192===0&&done<total)notify("commit",done);
+        }
         this.#last=last;this.#chronological=chronological;
+        notify("commit",total);
         return this;
     }
     values(){return this.#rows.values();}
