@@ -6,8 +6,10 @@ if(!["compact","legacy"].includes(mode)||!Number.isSafeInteger(count)||count<1||
 const store=mode==="compact"?new CompactEventStore():new Map();
 globalThis.gc();const baseline=process.memoryUsage(),start=performance.now();
 for(let i=0;i<count;i++){
-    const id=createHash("sha256").update(String(i)).digest("hex");
-    store.set(id,{id,ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),uri:"spotify:track:a",title:"A",artist:"Artist",album:"Album",ms:1000,skipped:false,shuffle:null,country:"FR",platform:null});
+    const hash=createHash("sha256").update(String(i));
+    const id=mode==="compact"?String.fromCharCode(...hash.digest()):hash.digest("hex");
+    const row={id,ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),uri:"spotify:track:a",title:"A",artist:"Artist",album:"Album",ms:1000,skipped:false,shuffle:null,country:"FR",platform:null};
+    if(mode==="compact")store.setPacked(id,row);else store.set(id,row);
 }
 const insertMs=Math.round(performance.now()-start);
 globalThis.gc();globalThis.gc();const retained=process.memoryUsage();

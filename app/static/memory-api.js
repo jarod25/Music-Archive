@@ -48,8 +48,8 @@ async function importFile(filename,body,report){
         }else if(/\.json$/i.test(path)){
             const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}),pool.intern);
             if(parsed.staged.size)invalidateOrder();
-            for(const [id,e] of parsed.staged)events.set(id,e);
-            for(const [id,platform] of parsed.enriched)events.get(id).platform=platform;
+            for(const [id,e] of parsed.staged)events.setPacked(id,e);
+            for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
         }else throw Error("Unsupported format");
         accepted++;cache.clear();
@@ -111,7 +111,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const csv=["Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At",...Array.from({length:24},(_,i)=>"spotify:track:demo"+i%6+"-"+i+",Demo song "+(i+1)+","+names[i%6]+",Demo album "+(i%6+1)+",180000,2024-01-01T00:00:00Z")].join("\n");
         const p=parsePlaylist("demo_collection",csv);p.id=nextId++;
         const history=[];captureSnapshot(history,p.tracks.slice(0,18),"2023-12-31T12:00:00.000Z");captureSnapshot(history,p.tracks,"2024-12-31T12:00:00.000Z");versions.set(p.id,history);
-        playlists.set(p.name,p);invalidateOrder();for(const [id,e] of parsed.staged)events.set(id,e);demoActive=true;cache.clear();return {ok:true};
+        playlists.set(p.name,p);invalidateOrder();for(const [id,e] of parsed.staged)events.setPacked(id,e);demoActive=true;cache.clear();return {ok:true};
     }
     if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);

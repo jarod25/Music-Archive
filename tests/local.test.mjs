@@ -1069,3 +1069,20 @@ test("compact DEV store preserves deduplication, journal ties and portable resto
         assert.equal((await memoryApi("stats")).events,80);
     }finally{clearMemory();}
 });
+
+
+test("compact import staging preserves the same full digest and enrichment",async()=>{
+    const store=new CompactEventStore(),raw=JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a",platform:"windows"}]);
+    const old=(await fingerprint(parseHistory(raw).events))[0];
+    const staged=await collectHistory(raw,store);
+    assert.equal(staged.staged.size,1);
+    const [digest,row]=staged.staged.entries().next().value;
+    assert.equal(unpackDigest(digest),old.id);
+    store.setPacked(digest,row);
+    assert.equal(store.get(old.id).id,old.id);
+    store.get(old.id).platform=null;
+    const dup=await collectHistory(raw,store);
+    assert.equal(dup.duplicates,1);assert.equal(dup.staged.size,0);
+    assert.equal(dup.enriched.get(digest),"windows");
+    assert.throws(()=>store.setPacked("x".repeat(31),row),/Invalid packed/);
+});

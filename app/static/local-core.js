@@ -131,11 +131,12 @@ export function parseHistory(input){
     return {events,excluded};
 }
 const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
-async function hashBatch(batch,enc){
+async function hashBatch(batch,enc,packed=false){
     return Promise.all(batch.map(async ({identity,...e})=>{
         const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
         let id;
-        if(typeof bytes.toHex==="function")id=bytes.toHex();
+        if(packed)id=String.fromCharCode(...bytes);
+        else if(typeof bytes.toHex==="function")id=bytes.toHex();
         else{
             const parts=new Array(bytes.length);
             for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
@@ -192,6 +193,8 @@ function historyBatches(input,size=512){
 // Normalize/hash bounded batches without materializing the entire raw record array.
 // Stage only new IDs until this member has finished, preserving file-level atomicity.
 export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern){
+    const packed=typeof existing.getPacked==="function";
+    const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
     const {total,slices}=historyBatches(input),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
@@ -203,8 +206,8 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
-        for(const e of await hashBatch(batch,enc)){
-            const previous=existing.get(e.id);
+        for(const e of await hashBatch(batch,enc,packed)){
+            const previous=lookup(e.id);
             if(previous||staged.has(e.id)){
                 duplicates++;
                 if(previous&&!previous.platform&&e.platform)enriched.set(e.id,e.platform);
