@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.60 — accurate finalization progress
+
+- Show real history, validation and insertion progress, phase-local percentages and measured history throughput.
+- Keep the elapsed clock through finalization and avoid fake overall percentages or ETA.
+- Isolate progress observers from atomic commit and test cached no-op reimports.
+
 ## 0.7.59 — backup row reader
 
 - Parse complete in-chunk backup rows without unnecessary async continuations or fragment arrays.

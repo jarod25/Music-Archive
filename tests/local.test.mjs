@@ -265,7 +265,9 @@ test("bounded history import preserves previous fingerprints and reports exact p
     const messages=[];
     const a=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])},p=>messages.push(p));
     assert.equal(a.plays,1030);assert.equal(a.duplicates,1);assert.equal(a.excluded,1);
-    assert.equal(messages[0].stage,"entry");assert.equal(messages.at(-1).done,1032);
+    assert.equal(messages[0].stage,"entry");
+    assert.deepEqual(messages.filter(p=>p.stage==="history").at(-1),{stage:"history",done:1032,total:1032,entry:1,totalEntries:1,name:"history.json"});
+    assert.deepEqual(messages.at(-1),{stage:"commit",done:1030,total:1030,entry:1,totalEntries:1,name:"history.json"});
     const b=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])});
     assert.equal(b.plays,0);assert.equal(b.duplicates,1031);
     await assert.rejects(()=>memoryApi("import?filename=broken.json",{method:"POST",body:new Blob(["not JSON"])}));
@@ -1455,4 +1457,23 @@ test("backup local row fast path matches streaming parser across arbitrary chunk
         const data=new TextEncoder().encode(bad);
         for(const size of [3,65536])for(const fastRows of [true,false])await assert.rejects(()=>read(data,size,fastRows));
     }
+});
+
+
+test("import reports actual validation and commit phases without observer-induced partial writes",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:1100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i}));
+        const put=(r,report)=>memoryApi("import?filename=one.json",{method:"POST",body:new Blob([JSON.stringify(r)])},report);
+        const first=[];
+        assert.equal((await put(rows,p=>first.push(p))).plays,1100);
+        assert.deepEqual(first.filter(p=>["validate","commit"].includes(p.stage)).map(p=>[p.stage,p.done,p.total]),[["validate",0,1100],["validate",1100,1100],["commit",0,1100],["commit",1100,1100]]);
+        const more=rows.slice(0,10).map((r,i)=>({...r,ts:new Date(Date.UTC(2025,0,1)+i*1000).toISOString()}));
+        const second=[];
+        const result=await put(more,p=>{second.push(p);if(p.stage==="commit")throw Error("Observer failure");});
+        assert.equal(result.plays,10);assert.equal((await memoryApi("stats")).events,1110);
+        assert.deepEqual(second.filter(p=>p.stage==="commit").map(p=>[p.done,p.total]),[[0,10],[10,10]]);
+        const repeated=[];assert.equal((await put(more,p=>repeated.push(p))).duplicates,10);
+        assert.ok(!repeated.some(p=>["validate","commit"].includes(p.stage)));
+    }finally{clearMemory();}
 });
