@@ -1428,3 +1428,31 @@ test("promoted warm analysis returns exact foreground result and mutations inval
         assert.equal((await memoryApi(path)).history.events,5001);
     }finally{clearMemory();}
 });
+
+
+test("backup local row fast path matches streaming parser across arbitrary chunk boundaries",async()=>{
+    const rows=[null,0,true,"日本語 🎵",{"nested":[1,{"quoted":'x ] } , " \\'}]},["array",{}],{long:"界".repeat(10000)}];
+    const raw=JSON.stringify({format:"music-archive-backup",events:rows,wrapped:[],version:2});
+    const bytes=new TextEncoder().encode(raw);
+    function stream(data,size){
+        let offset=0;
+        return new ReadableStream({pull(controller){
+            if(offset===data.length){controller.close();return;}
+            const end=Math.min(offset+size,data.length);controller.enqueue(data.subarray(offset,end));offset=end;
+        }});
+    }
+    async function read(data,size,fastRows){
+        const result={arrays:[],rows:[],scalars:{}};
+        await readBackupObject(stream(data,size),new Set(["events","wrapped"]),k=>result.arrays.push(k),(k,v)=>result.rows.push([k,v]),(k,v)=>result.scalars[k]=v,Infinity,{fastRows});
+        return result;
+    }
+    const expected=await read(bytes,65536,false);
+    for(const size of [1,3,7,64,1024,65536]){
+        assert.deepEqual(await read(bytes,size,true),expected);
+        assert.deepEqual(await read(bytes,size,false),expected);
+    }
+    for(const bad of ['{"events":[1,]}','{"events":[{"x":1]}','{"events":[1 2]}','{"events":[1],"events":[]}',raw+" null"]){
+        const data=new TextEncoder().encode(bad);
+        for(const size of [3,65536])for(const fastRows of [true,false])await assert.rejects(()=>read(data,size,fastRows));
+    }
+});

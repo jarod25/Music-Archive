@@ -15,3 +15,18 @@ const restoreStart=performance.now();await memoryApi("restore",{method:"POST",bo
 const stats=await memoryApi("stats");assert.equal(stats.events,count);assert.equal(stats.total_ms,count*1000);
 console.log("Backup benchmark "+JSON.stringify({events:count,format:compressed?"gzip":"json",restore_mode:fresh?"fresh":"replace",bytes:backup.size,export_ms:Math.round(exportMs),restore_ms:Math.round(restoreMs),peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
+
+
+import {readBackupObject} from "../app/static/backup-reader.js";
+const rowSample=Array.from({length:25000},(_,i)=>({id:String(i),ts:"2024-01-01T00:00:00.000Z",title:"日本語 🎵 "+i,artist:"Artist",ms:1000}));
+const readerSample=new Blob([JSON.stringify({events:rowSample})]);
+async function readerTrial(fastRows){
+    let seen=0,total=0;
+    const t=performance.now();
+    await readBackupObject(readerSample,new Set(["events"]),()=>{},(_,r)=>{seen++;total+=r.ms;},()=>{},Infinity,{fastRows});
+    assert.equal(seen,25000);assert.equal(total,25000000);
+    return Math.round(performance.now()-t);
+}
+const asyncRows=[],localRows=[];
+for(const modes of [[false,true],[true,false]])for(const fastRows of modes)(fastRows?localRows:asyncRows).push(await readerTrial(fastRows));
+console.log("Backup row reader benchmark "+JSON.stringify({events:25000,stream_ms:asyncRows,local_ms:localRows}));

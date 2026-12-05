@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.59 — backup row reader
+
+- Parse complete in-chunk backup rows without unnecessary async continuations or fragment arrays.
+- Retain bounded streaming fallback, strict UTF-8, JSON validation and atomic restore.
+- Add arbitrary chunk-boundary and malformed-data parity tests plus same-run reader timings.
+
 ## 0.7.58 — PROD shared ranking metrics
 
 - Compute both ranking metrics from one scoped SQLite scan and share the bounded revision-keyed cache.
