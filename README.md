@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.53 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.54 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -394,3 +394,7 @@ Playlist and saved-album imports project directly from each parsed CSV row using
 ## DEV import stage diagnostics (0.7.53)
 
 Opt-in internal diagnostics measure source setup, parsing, normalization, encoding/digest and staging separately. CI compares bounded 128–2048-record batches on the same input and runner, preserving exact identifiers and progress. Production retains the existing 512-record batch and does not collect timing data. No user data or timing telemetry is sent anywhere.
+
+## DEV compact staging (0.7.54)
+
+Normalize directly into private compact event rows, fill their full SHA-256 digest, validate the entire staging map, then transfer row ownership to the session archive. The first nonempty import can adopt the staging map; subsequent imports reuse its row objects. Public fingerprint output and backup JSON remain unchanged. Tests cover duplicate/invalid staging, chronological order and exact serialized output.
