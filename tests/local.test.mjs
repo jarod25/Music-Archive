@@ -1520,3 +1520,23 @@ test("filtered journal pages share bounded cached rows and invalidate on import"
         assert.equal((await memoryApi("analysis?kind=journal&year=2024&tz=UTC")).page_size,50);
     }finally{clearMemory();}
 });
+
+
+test("compact backup restore packs each validated ID once, preserves order and rejects duplicates",async()=>{
+    const rows=Array.from({length:256},(_,i)=>({id:i.toString(16).padStart(2,"0").repeat(32),ts:new Date(Date.UTC(2024,0,1)+(255-i)*1000).toISOString(),title:"日本語 🎵",artist:"Artist",ms:i,uri:null,album:null,country:null,skipped:null,shuffle:false,platform:null}));
+    const data={format:"music-archive-backup",version:2,playlists:[],events:rows,wrapped:[],albums:[]};
+    const blob=new Blob([JSON.stringify(data)]);
+    const plain=await validateBackup(blob,{asMap:true}),compact=await validateBackup(blob,{asMap:true,eventStore:new CompactEventStore()});
+    assert.equal(compact.events.size,256);
+    assert.equal(compact.events.chronological,false);
+    assert.deepEqual([...compact.events.values()].map(r=>r.toJSON()),[...plain.events.values()]);
+    const duplicate=new Blob([JSON.stringify({...data,events:[...rows,rows[0]]})]);
+    await assert.rejects(()=>validateBackup(duplicate,{eventStore:new CompactEventStore()}),/Invalid/);
+    await assert.rejects(()=>validateBackup(duplicate),/Invalid/);
+    clearMemory();
+    try{
+        await memoryApi("restore",{method:"POST",body:blob});
+        await assert.rejects(()=>memoryApi("restore",{method:"POST",body:duplicate}));
+        assert.equal((await memoryApi("stats")).events,256);
+    }finally{clearMemory();}
+});
