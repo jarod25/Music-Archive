@@ -1456,3 +1456,22 @@ test("backup local row fast path matches streaming parser across arbitrary chunk
         for(const size of [3,65536])for(const fastRows of [true,false])await assert.rejects(()=>read(data,size,fastRows));
     }
 });
+
+
+test("import reports actual validation and commit phases without observer-induced partial writes",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:1100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i}));
+        const put=(r,report)=>memoryApi("import?filename=one.json",{method:"POST",body:new Blob([JSON.stringify(r)])},report);
+        const first=[];
+        assert.equal((await put(rows,p=>first.push(p))).plays,1100);
+        assert.deepEqual(first.filter(p=>["validate","commit"].includes(p.stage)).map(p=>[p.stage,p.done,p.total]),[["validate",0,1100],["validate",1100,1100],["commit",0,1100],["commit",1100,1100]]);
+        const more=rows.slice(0,10).map((r,i)=>({...r,ts:new Date(Date.UTC(2025,0,1)+i*1000).toISOString()}));
+        const second=[];
+        const result=await put(more,p=>{second.push(p);if(p.stage==="commit")throw Error("Observer failure");});
+        assert.equal(result.plays,10);assert.equal((await memoryApi("stats")).events,1110);
+        assert.deepEqual(second.filter(p=>p.stage==="commit").map(p=>[p.done,p.total]),[[0,10],[10,10]]);
+        const repeated=[];assert.equal((await put(more,p=>repeated.push(p))).duplicates,10);
+        assert.ok(!repeated.some(p=>["validate","commit"].includes(p.stage)));
+    }finally{clearMemory();}
+});
