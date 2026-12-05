@@ -1,12 +1,22 @@
 // Scheduling is independent of analytics so it can be tested without a browser.
 // The worker owns the only archive. Each speculative reducer is cooperatively
-// advanced and discarded before any foreground work, including a mutation.
-export function prefetchQueue(createTask,{defer=fn=>setTimeout(fn,0),cancel=clearTimeout}={}){
-    let generation=0,timer=null,task=null,paths=[];
+// advanced and either promoted to an identical foreground read or discarded
+// before unrelated foreground work, including every mutation.
+export function prefetchQueue(createTask,{defer=fn=>setTimeout(fn,0),cancel=clearTimeout,key=path=>path}={}){
+    let generation=0,timer=null,task=null,activeKey=null,paths=[];
     function stop(){
         generation++;
         if(timer!==null){cancel(timer);timer=null;}
-        task?.close();task=null;paths=[];
+        task?.close();task=null;activeKey=null;paths=[];
+    }
+    function take(path){
+        const requested=key(path);
+        if(task&&requested!==null&&requested!==undefined&&requested===activeKey){
+            const owned=task;task=null;
+            stop(); // Cancel queued timers and other paths without closing owned task.
+            return owned;
+        }
+        stop();return null;
     }
     function start(next){
         stop();
@@ -18,15 +28,16 @@ export function prefetchQueue(createTask,{defer=fn=>setTimeout(fn,0),cancel=clea
             try{
                 if(!task){
                     if(!paths.length)return;
-                    task=createTask(paths.shift());
+                    const path=paths.shift();
+                    activeKey=key(path);task=createTask(path);
                 }
-                if(task&&task.step()){task.close();task=null;}
+                if(task&&task.step()){task.close();task=null;activeKey=null;}
                 if(task||paths.length)timer=defer(tick);
             }catch{stop();} // speculation must never cause a visible request failure
         }
         if(paths.length)timer=defer(tick);
     }
-    return {start,stop};
+    return {start,stop,take};
 }
 export function incrementalTask(reducer,iterable,complete,{ordered=false,now=()=>performance.now(),budget=6,batch=2048}={}){
     let input=iterable[Symbol.iterator](),previous=null,closed=false;
