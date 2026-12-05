@@ -117,13 +117,14 @@ export function* historyReducer(playlists=[],params={}){
         replayed:[...repeat.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms).slice(0,100),
         playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
-export function entityAnalysis(events,params={}){
+export function entityAnalysis(events,params={}){return consumeResearch(entityReducer(params),events);}
+export function* entityReducer(params={}){
     const {type,entity,year="all",tz="UTC",until="",since=""}=params,dayOf=localClock(tz);
     checkPeriod(params);
     if(!["artists","tracks","albums"].includes(type))throw Error("Unknown ranking category");
     const monthly=new Map(),tracks=new Map(),days=new Set();
     let first=null,last=null,total=0,plays=0;
-    for(const e of events){
+    for(let e=yield;e!==null;e=yield){
         if(e.ms<=0)continue;
         const artist=e.artist||"Unknown artist",album=e.album||"Unknown album",track=e.uri||JSON.stringify([artist,e.title]);
         const k=type==="artists"?artist:type==="albums"?JSON.stringify([artist,album]):track;
@@ -145,7 +146,8 @@ function validDay(s){
     const d=new Date(s+"T00:00:00Z");
     return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
 }
-export function rankingComparison(events,params={}){
+export function rankingComparison(events,params={}){return consumeResearch(rankingComparisonReducer(params),events);}
+export function* rankingComparisonReducer(params={}){
     const {type="artists",metric="ms",tz="UTC",start_a,end_a,start_b,end_b}=params;
     const limit=Number(params.limit||25);
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit))throw Error("Invalid ranking comparison settings.");
@@ -153,7 +155,7 @@ export function rankingComparison(events,params={}){
     const dayOf=localClock(tz);
     const periods=[{start:start_a,end:end_a},{start:start_b,end:end_b}].map(p=>({...p,items:new Map(),ms:0,plays:0,days:new Set(),first:null,last:null}));
     let coverageStart=null,coverageEnd=null;
-    for(const e of events){
+    for(let e=yield;e!==null;e=yield){
         const day=dayOf(e.ts);
         if(!coverageStart||day<coverageStart)coverageStart=day;
         if(!coverageEnd||day>coverageEnd)coverageEnd=day;
@@ -192,13 +194,14 @@ export function rankingComparison(events,params={}){
 // Annual rankings are calculated from all positive-duration events, before any top-N truncation.
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
-export function annualRankingHistory(events,params={}){
+export function annualRankingHistory(events,params={}){return consumeResearch(annualRankingReducer(params),events);}
+export function* annualRankingReducer(params={}){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
     const dayOf=localClock(tz),annual=new Map(),catalog=new Map();
     let first=null,last=null;
-    for(const e of events){
+    for(let e=yield;e!==null;e=yield){
         const day=dayOf(e.ts);
         if(!first||day<first)first=day;if(!last||day>last)last=day;
         const year=Number(day.slice(0,4));

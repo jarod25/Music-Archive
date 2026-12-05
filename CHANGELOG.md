@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.37 — streamed legacy analytics
+
+- Stream entity details, comparison rankings, annual rankings, multi-artist views, search, recaps and decades in PROD.
+- Share the reducer implementation with DEV and preserve existing calculation and public response semantics.
+- Extend object/packed/JSON parity, empty and invalid input coverage, plus large SQLite ranking/recap benchmarks.
+
 ## 0.7.36 — observed listening concentration
 
 - Add global and annual track/artist weight concentration with top-percent shares, Gini, effective identities, entropy and 50%/80% thresholds.

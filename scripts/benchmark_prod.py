@@ -69,9 +69,12 @@ def run(count, distinct=3000):
             profile = timed("/api/analysis?kind=musical-profile&mode=eras&type=transitions", "observed_months", months)
             lifecycle = timed("/api/analysis?kind=lifecycle&mode=tracks", "events", count)
             concentration = timed("/api/analysis?kind=concentration&mode=tracks", "events", count)
+            # Verify whole-history ranking and recap paths now stream rather than materialize events.
+            ranking = timed("/api/analysis?kind=ranking-history&type=tracks", "coverage_start", "2015-01-01")
+            recap = timed("/api/analysis?kind=recap&start_a=2015-01-01&end_a="+last.date().isoformat(), "plays", count)
         print("Production benchmark " + json.dumps(dict(
             events=count, distinct_track_fixture=distinct, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, recap_ms=recap,
             python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
             child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
 

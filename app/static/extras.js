@@ -1,6 +1,7 @@
 import {localClock as dateKey} from "./clock.js";
 // Read-only analytics. No network calls, no persistence, no raw history response.
 import {playlistLabel} from "./playlist-name.js";
+import {consumeResearch} from "./research.js";
 const norm=v=>String(v??"").normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[_\s]+/g," ").trim();
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const uriKey=t=>t.uri||JSON.stringify([t.artist||"Unknown artist",t.title]);
@@ -15,10 +16,11 @@ function range(params){
     if(!valid(start)||!valid(end)||start>end)throw Error("Choose valid start and end dates.");
     return {start,end,dayOf:dateKey(tz)};
 }
-export function archiveSearch(playlists,events,params={}){
+export function archiveSearch(playlists,events,params={}){return consumeResearch(searchReducer(playlists,params),events);}
+export function* searchReducer(playlists,params={}){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
-    if(!query&&!selected)return {rows:[],total:0,offset,page_size:25,detail:null};
+    if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:25,detail:null};}
     const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map(),labels=new Map(playlists.map(p=>[p.id,playlistLabel(p)]));
     let selectedType=null;try{selectedType=JSON.parse(selected)[0];}catch{}
     const includes=type=>kind==="all"||kind===type||selectedType===type;
@@ -50,20 +52,22 @@ export function archiveSearch(playlists,events,params={}){
         add("playlists",String(p.id),labels.get(p.id),null,"library",0,p);
         for(const t of p.tracks)if(music(t))track(t,"library",p);
     }
-    if(kind!=="playlists"||(selectedType&&selectedType!=="playlists"))for(const e of events)if(e.ms>0&&music(e))track(e,"history");
+    const includeHistory=kind!=="playlists"||(selectedType&&selectedType!=="playlists");
+    for(let e=yield;e!==null;e=yield)if(includeHistory&&e.ms>0&&music(e))track(e,"history");
     const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections.size};};
     const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
     const rows=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
     const d=catalog.get(selected);
     return {rows:rows.slice(offset,offset+25).map(simplify),total:rows.length,offset,page_size:25,detail:d?{...simplify(d),collections:[...d.collections].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
 }
-export function recap(events,params={}){
+export function recap(events,params={}){return consumeResearch(recapReducer(params),events);}
+export function* recapReducer(params={}){
     const {start,end,dayOf}=range(params),metric=params.metric||"ms",limit=Number(params.limit||5);
     if(!["ms","plays"].includes(metric)||![5,10].includes(limit))throw Error("Invalid recap settings.");
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map();
     let ms=0,plays=0,first=null,last=null;
     const add=(m,key,name,artist,e)=>{const r=m.get(key)||{name,artist,ms:0,plays:0};r.ms+=e.ms;r.plays++;m.set(key,r);};
-    for(const e of events){
+    for(let e=yield;e!==null;e=yield){
         const day=dayOf(e.ts);
         if(!first||day<first)first=day;if(!last||day>last)last=day;
         if(day<start||day>end||e.ms<=0)continue;
@@ -76,7 +80,8 @@ export function recap(events,params={}){
     return {start,end,tz:params.tz||"UTC",metric,limit,ms,plays,distinct_tracks:tracks.size,distinct_artists:artists.size,active_days:days.size,
         artists:top(artists),tracks:top(tracks),albums:top(albums),peak:peak?{day:peak[0],ms:peak[1]}:null,coverage_start:first,coverage_end:last,partial:!first||start<first||end>last};
 }
-export function listeningDecades(playlists,events,params={}){
+export function listeningDecades(playlists,events,params={}){return consumeResearch(decadesReducer(playlists,params),events);}
+export function* decadesReducer(playlists,params={}){
     const {start,end,dayOf}=range(params),metadata=new Map();
     for(const p of playlists)for(const t of p.tracks){
         if(!t.uri?.startsWith("spotify:track:"))continue;
@@ -84,7 +89,7 @@ export function listeningDecades(playlists,events,params={}){
         if(y>0){if(!metadata.has(t.uri))metadata.set(t.uri,new Set());metadata.get(t.uri).add(Math.floor(y/10)*10);}
     }
     const counts=new Map();let total=0,matched=0,unknown=0,ambiguous=0;
-    for(const e of events){
+    for(let e=yield;e!==null;e=yield){
         if(e.ms<=0)continue;
         const day=dayOf(e.ts);if(day<start||day>end)continue;
         total+=e.ms;

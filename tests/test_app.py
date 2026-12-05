@@ -634,7 +634,7 @@ def test_streaming_research_matches_legacy_json_engine():
     ]
     playlists=[dict(id=1,name="Example",tracks=[dict(uri="spotify:track:a",title="A",artist="X",release_date="1999")])]
     script=main.ROOT/"analysis-cli.mjs"
-    for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1"),dict(kind="history",since="2024-01-02"),dict(kind="insights",tz="Asia/Tokyo"),dict(kind="lifecycle",type="cohorts"),dict(kind="concentration",mode="artists",metric="plays",tz="Asia/Tokyo")]:
+    for params in [dict(kind="quality",tz="Asia/Tokyo"),dict(kind="collection-listening",mode="matched"),dict(kind="archaeology",limit=180),dict(kind="time-machine",start_a="2026-01-01"),dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="dna"),dict(kind="musical-chaos",mode="listening"),dict(kind="musical-chaos",mode="playlist",id="1"),dict(kind="history",since="2024-01-02"),dict(kind="insights",tz="Asia/Tokyo"),dict(kind="lifecycle",type="cohorts"),dict(kind="concentration",mode="artists",metric="plays",tz="Asia/Tokyo"),dict(kind="entity",type="artists",entity="X"),dict(kind="ranking-comparison",start_a="2024-01-01",end_a="2024-01-01",start_b="2024-01-02",end_b="2024-12-31"),dict(kind="ranking-history",type="tracks",scope="all"),dict(kind="multi-artists",selected='["X","Y"]'),dict(kind="search",q="A"),dict(kind="search",type="playlists",q="Example"),dict(kind="search",q=""),dict(kind="recap",start_a="2024-01-01",end_a="2024-12-31"),dict(kind="decades",start_a="2024-01-01",end_a="2024-12-31")]:
         legacy=json.loads(subprocess.run(["node",str(script)],input=json.dumps(dict(playlists=playlists,events=events,params=params)),capture_output=True,text=True,check=True,timeout=15).stdout)
         assert run_analysis(script,params,playlists,iter(events),ordered=True)==legacy
         columns=("ts","uri","title","artist","album","ms","shuffle","platform")
@@ -792,3 +792,15 @@ def test_concentration_public_endpoint(client, monkeypatch):
     assert r.json()["top"][0]["share"]==0.8
     assert r.json()["rows"][0]["year"]=="2024"
     assert r.json()["page_size"]==50
+
+
+def test_streamed_legacy_analyses_empty_and_invalid():
+    from app.engine import run_analysis
+    from fastapi import HTTPException
+    script=main.ROOT/"analysis-cli.mjs"
+    empty=run_analysis(script,dict(kind="search",q=""),[],iter(()),ordered=True,packed=True)
+    assert empty==dict(rows=[],total=0,offset=0,page_size=25,detail=None)
+    assert run_analysis(script,dict(kind="ranking-history"),[],iter(()),ordered=True,packed=True)["years"]==[]
+    with pytest.raises(HTTPException) as exc:
+        run_analysis(script,dict(kind="recap",start_a="bad",end_a="2024-01-01"),[],iter(()),ordered=True,packed=True)
+    assert exc.value.status_code==400
