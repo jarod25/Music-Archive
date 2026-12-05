@@ -36,6 +36,14 @@ def main():
             page.on("request", lambda r: unexpected.append(r.url) if not r.url.startswith(base) or "/api/" in r.url else None)
             page.goto(base + "/#imports")
             expect(page.get_by_role("button", name="Import selected files")).to_be_visible()
+            # Verify BufferSource snapshot semantics in the actual browser as well as Node.
+            assert page.evaluate("""async () => {
+                const {collectHistory}=await import("./assets/local-core.js");
+                const names=["a","日本語🎵","b".repeat(4100),"界".repeat(1600),"end"];
+                const raw=JSON.stringify(Array.from({length:520},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:names[i%names.length]})));
+                const a=await collectHistory(raw,new Map()),b=await collectHistory(raw,new Map(),undefined,undefined,undefined,true,false);
+                return a.staged.size===520&&JSON.stringify([...a.staged.keys()])===JSON.stringify([...b.staged.keys()]);
+            }""")
             language = page.locator("#language")
             expect(language).to_have_value("en")
             language.select_option("fr")

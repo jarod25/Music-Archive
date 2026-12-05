@@ -135,9 +135,19 @@ export function parseHistory(input){
     return {events,excluded};
 }
 const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
-async function hashBatch(batch,enc,packed=false,identities=null){
+// Web Crypto snapshots the BufferSource synchronously on digest invocation.
+// Each invocation can therefore reuse this private buffer while digests run
+// concurrently; oversized UTF-8 inputs retain the original encoding path.
+function hashIdentity(identity,enc,scratch){
+    if(scratch&&identity.length<=scratch.length){
+        const {read,written}=enc.encodeInto(identity,scratch);
+        if(read===identity.length)return crypto.subtle.digest("SHA-256",scratch.subarray(0,written));
+    }
+    return crypto.subtle.digest("SHA-256",enc.encode(identity));
+}
+async function hashBatch(batch,enc,packed=false,identities=null,scratch=null){
     return Promise.all(batch.map(async (e,i)=>{
-        const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identities?identities[i]:e.identity)));
+        const bytes=new Uint8Array(await hashIdentity(identities?identities[i]:e.identity,enc,scratch));
         let id;
         if(packed)id=String.fromCharCode(...bytes);
         else if(typeof bytes.toHex==="function")id=bytes.toHex();
@@ -216,11 +226,12 @@ function historySource(input,nativeLimit){
 }
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
-// and same-run reference benchmarks of the large-member path.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true){
+// and same-run reference benchmarks of parsing, row allocation and encoding.
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true){
     const packed=typeof existing.getPacked==="function";
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
     const {total,batches}=historySource(input,nativeLimit),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
+    const scratch=reuseBuffer&&typeof enc.encodeInto==="function"?new Uint8Array(4096):null;
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
     for(const data of batches()){
@@ -231,7 +242,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
-        for(const e of await hashBatch(batch,enc,packed,identities)){
+        for(const e of await hashBatch(batch,enc,packed,identities,scratch)){
             const previous=lookup(e.id);
             if(previous||staged.has(e.id)){
                 duplicates++;

@@ -75,3 +75,17 @@ async function allocationTrial(reuseRows){
 const copiedRows=await allocationTrial(false),ownedRows=await allocationTrial(true);
 assert.deepEqual(ownedRows.ids,copiedRows.ids);
 console.log("History row allocation benchmark "+JSON.stringify({events:25000,copied_ms:copiedRows.ms,owned_ms:ownedRows.ms}));
+
+// Same input and owned rows, alternate encoding variants to reduce order bias.
+async function encodingTrial(reuseBuffer){
+    const t=performance.now(),r=await collectHistory(sample,new Map(),undefined,undefined,undefined,true,reuseBuffer);
+    assert.equal(r.staged.size,25000);return {ms:Math.round(performance.now()-t),ids:[...r.staged.keys()]};
+}
+const freshTimes=[],reusedTimes=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=await encodingTrial(modes[0]),b=await encodingTrial(modes[1]);
+    assert.deepEqual(a.ids,b.ids);
+    (modes[0]?reusedTimes:freshTimes).push(a.ms);
+    (modes[1]?reusedTimes:freshTimes).push(b.ms);
+}
+console.log("History UTF-8 buffer benchmark "+JSON.stringify({events:25000,fresh_ms:freshTimes,reused_ms:reusedTimes}));
