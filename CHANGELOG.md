@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.65 — member-local platform normalization
+
+- Reuse the last short platform classification within one DEV or PROD history member.
+- Preserve raw fingerprint inputs, category semantics and privacy; avoid persistent raw metadata caches.
+- Add exact identity/category parity tests and same-run DEV normalization timings.
+
 ## 0.7.64 — bounded ZIP lookahead
 
 - Overlap hashing with extraction of one small next deflated member; keep large members sequential.
