@@ -520,11 +520,14 @@ test("batched history handles nested JSON, escaped delimiters and atomic late er
         const records=Array.from({length:1025},(_,i)=>({ts:new Date(Date.UTC(2025,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:'Song , ] } " \\ '+i,extra:{nested:[1,{x:"[},]"},null]}}));
         const raw=JSON.stringify(records),expected=await fingerprint(parseHistory(raw).events);
         const got=await collectHistory(raw,new Map());
+        const bounded=await collectHistory(raw,new Map(),undefined,undefined,0);
         assert.deepEqual([...got.staged.values()],expected);
+        assert.deepEqual([...bounded.staged.values()],expected);
         const options=body=>({method:"POST",body:new Blob([body])});
         assert.equal((await memoryApi("import?filename=one.json",options(raw))).plays,1025);
         for(const bad of [raw.slice(0,-1)+",]",raw+" null","[1,2,]",'{"ts":"x"}',"[{},null]",raw.slice(0,-1)+',{"broken":}]']){
             await assert.rejects(()=>memoryApi("import?filename=bad.json",options(bad)));
+            await assert.rejects(()=>collectHistory(bad,new Map(),undefined,undefined,0));
             assert.equal((await memoryApi("stats")).events,1025);
         }
         assert.equal((await memoryApi("import?filename=empty.json",options("[ \r\n\t ]"))).plays,0);
@@ -1164,4 +1167,22 @@ test("worker coalesces only identical concurrent reads within the same mutation 
         const after=c.localApi("stats");assert.notStrictEqual(after,pending);
         instances[1].result(instances[1].messages[0],{});await after;
     }finally{c.discardSession();globalThis.Worker=previous;}
+});
+
+
+test("native and bounded history paths preserve packed identity, counts and progress",async()=>{
+    const source={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a",platform:"windows",private_field:"never retained"};
+    const rows=[...Array.from({length:1030},(_,i)=>({...source,ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString()})),source,{ts:source.ts,ms_played:0,episode_name:"Podcast"}];
+    const raw=JSON.stringify(rows),store=new CompactEventStore(),nativeProgress=[],boundedProgress=[];
+    const existing=await collectHistory(JSON.stringify([source]),store);
+    for(const [id,e] of existing.staged)store.setPacked(id,e);
+    const a=await collectHistory(raw,store,p=>nativeProgress.push(p));
+    const b=await collectHistory(raw,store,p=>boundedProgress.push(p),undefined,0);
+    assert.deepEqual(a,b);assert.deepEqual(nativeProgress,boundedProgress);
+    assert.equal(a.staged.size,1029);assert.equal(a.duplicates,2);assert.equal(a.excluded,1);
+    assert.equal(store.size,1);
+    assert.equal(JSON.stringify([...a.staged.values()]).includes("never retained"),false);
+    // Default routing must use the scanner beyond the cap, with identical semantics.
+    const padded=" ".repeat(8*1024*1024)+raw;
+    assert.deepEqual(await collectHistory(padded,store),a);
 });
