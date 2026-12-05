@@ -1,6 +1,7 @@
 import {createInterface} from "node:readline";
 import {snapshotView} from "./static/snapshots.js";
-import {analysis,historyReducer,insightsReducer} from "./static/analytics.js";
+import {analysis,historyReducer,insightsReducer,entityReducer,rankingComparisonReducer,annualRankingReducer} from "./static/analytics.js";
+import {searchReducer,recapReducer,decadesReducer} from "./static/extras.js";
 import {lifecycleReducer} from "./static/lifecycle.js";
 import {concentrationReducer} from "./static/concentration.js";
 import {qualityReducer,collectionReducer,archaeologyReducer,timeMachineReducer} from "./static/research.js";
@@ -10,6 +11,13 @@ import {classificationReducer} from "./static/classifications.js";
 function reducerFor(h){
     const p=h.params,c=h.playlists;
     switch(p.kind){
+        case "entity":return entityReducer(p);
+        case "ranking-comparison":return rankingComparisonReducer(p);
+        case "ranking-history":return annualRankingReducer(p);
+        case "multi-artists":return annualRankingReducer({...p,type:"artists"});
+        case "search":return searchReducer(c,p);
+        case "recap":return recapReducer(p);
+        case "decades":return decadesReducer(c,p);
         case "history":return h.ordered?historyReducer(c,p):null;
         case "insights":return h.ordered?insightsReducer(p):null;
         case "lifecycle":return h.ordered?lifecycleReducer(p):null;

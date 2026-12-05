@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.36 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.37 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -326,3 +326,7 @@ DEV classifications accept an explicit UTF-8 CSV with exactly four named columns
 ## Listening concentration (0.7.36)
 
 Research measures how observed positive-duration music listening is distributed across exact tracks or known artists, weighted by elapsed listening milliseconds or positive events. Global and local-year summaries include top 1/5/10/25% identity shares (ceil to whole identities), top ten identity share, counts needed to reach 50% and 80% of known weight, reciprocal Simpson concentration, normalized Shannon entropy and Gini. Artist coverage is known weight / all positive music weight, not assumed complete. No inference of global popularity or genres. The shared reducer streams PROD events and uses maps of observed identities and year memberships, sorted once per summary. CI benchmarks the endpoint and checks reference calculations and edition parity.
+
+## Streamed legacy analytics (0.7.37)
+
+Entity details, ranking comparison/history, multi-artist rankings, search, recap and listening decades now use the same generator reducers in DEV and the PROD NDJSON child. This removes the full parsed event array for these seven analysis routes. Catalog and per-year ranking maps still grow with distinct identities and observed years; this is not a universal constant-memory guarantee. Existing input chronology and public result semantics are preserved. Empty selections, invalid parameters, both internal encodings and production ranking/recap load are covered in CI.
