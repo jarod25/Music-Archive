@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.57", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.58", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -716,13 +716,17 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
 def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "", since: str = ""):
     if len(tz)>100 or len(year)>4 or len(metric)>5 or len(since)>10 or len(until)>10:
         raise HTTPException(400, "Invalid statistics request")
+    if metric not in ("ms", "plays"):
+        raise HTTPException(400, "Invalid metric")
     if MODE == "prod":
-        return _cached_stats(_db_revision(), year, tz, metric, until, since)
+        result = _cached_stats(_db_revision(), year, tz, until, since)
+        return {**result["common"], **result[metric]}
     return _calculate_stats(year, tz, metric, until, since)
 
 @bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024)
-def _cached_stats(revision, year, tz, metric, until, since):
-    return _calculate_stats(year, tz, metric, until, since)
+def _cached_stats(revision, year, tz, until, since):
+    # Only small top lists and common output are retained, never the identity maps.
+    return _calculate_stats(year, tz, "both", until, since)
 
 def _calculate_stats(year, tz, metric, until, since):
     try:
@@ -741,7 +745,7 @@ def _calculate_stats(year, tz, metric, until, since):
             raise ValueError("Invalid date range")
     except ValueError:
         raise HTTPException(400, "Invalid start date")
-    if metric not in ("ms", "plays"):
+    if metric not in ("ms", "plays", "both"):
         raise HTTPException(400, "Invalid metric")
     with computation_slot(), connect() as c:
         wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
@@ -764,6 +768,7 @@ def _calculate_stats(year, tz, metric, until, since):
             x["ms"] += ms
             x["plays"] += 1
         day_cache = {}
+        previous_day = previous_year = previous_clock = None
         # Every aggregate here is order-independent (including deterministic tie breaks).
         # Let SQLite choose a table scan for full history and an index for date ranges.
         for ts, uri, title, artist, album, ms, skipped, country in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause, args):
@@ -774,7 +779,9 @@ def _calculate_stats(year, tz, metric, until, since):
                 day, hour = dt.date().isoformat(), dt.hour
             if (start_day and day < start_day) or (end_day and day > end_day):
                 continue
-            y = str(int(day[:4]))
+            if day != previous_day:
+                previous_day, previous_year, previous_clock = day, str(int(day[:4])), None
+            y = previous_year
             total += ms
             events += 1
             if skipped is not None:
@@ -788,18 +795,21 @@ def _calculate_stats(year, tz, metric, until, since):
             add(tracks, uri or (artist, title), title, ms, artist)
             add(albums, (artist, album), album, ms, artist)
             days[day] += ms
-            months[day[:7]] += ms
             years[y] += ms
-            clock = day_cache.get(day)
+            clock = previous_clock or day_cache.get(day)
             if clock is None:
                 d = date.fromisoformat(day)
                 wk = d.isocalendar()
-                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", d.weekday())
+                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", d.weekday(), day[:7])
+            previous_clock = clock
+            months[clock[2]] += ms
             weeks[clock[0]] += ms
             heat[clock[1]][hour] += ms
             countries[country or "??"] += ms
-        def top(d):
-            return heapq.nsmallest(100, d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))
+        def top(d, rank):
+            return heapq.nsmallest(100, d.values(), key=lambda x: (-x[rank], utf16(x["name"]), utf16(x["key"])))
+        def rankings(rank):
+            return dict(artists=top(artists, rank), tracks=top(tracks, rank), albums=top(albums, rank))
         def series(d):
             return [dict(label=k, ms=v) for k, v in sorted(d.items())]
         def record(d):
@@ -809,4 +819,7 @@ def _calculate_stats(year, tz, metric, until, since):
         local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'").fetchone()[0]
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
         memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
-        return dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, artists=top(artists), tracks=top(tracks), albums=top(albums), months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
+        common = dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
+        if metric == "both":
+            return dict(common=common, ms=rankings("ms"), plays=rankings("plays"))
+        return {**common, **rankings(metric)}

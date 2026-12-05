@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.58 — PROD shared ranking metrics
+
+- Compute both ranking metrics from one scoped SQLite scan and share the bounded revision-keyed cache.
+- Reuse local-day metadata without changing time zones, selection or ranking tie breaks.
+- Verify exact ADMIN/PROD response parity, one calculation across metric switches and public validation.
+
 ## 0.7.57 — PROD import hot path
 
 - Use bounded native Python JSON parsing for small members, retain strict decoding and large-member scanner.

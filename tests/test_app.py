@@ -894,3 +894,30 @@ def test_prod_bounded_native_parser_and_legacy_scanner_parity(client, monkeypatc
     with sqlite3.connect(main.DB) as c:
         after = c.execute("SELECT id,ts,title,ms,platform FROM plays WHERE title!='New' ORDER BY id").fetchall()
     assert before == after
+
+
+def test_prod_metric_switch_reuses_exact_aggregate(client, monkeypatch):
+    import sqlite3
+    rows = [event("2024-01-01T00:00:00Z", 12000, title="Long", spotify_track_uri="spotify:track:long")]
+    rows += [event(f"2024-01-01T00:00:{i:02}Z", 100, title="Repeated", spotify_track_uri="spotify:track:repeat") for i in range(1, 5)]
+    assert upload(client, "history.json", json.dumps(rows)).status_code == 200
+    params = dict(year="2024", tz="Asia/Tokyo")
+    expected = {metric: client.get("/api/stats", params=dict(params, metric=metric)).json() for metric in ("ms", "plays")}
+    assert expected["ms"]["tracks"][0]["name"] == "Long"
+    assert expected["plays"]["tracks"][0]["name"] == "Repeated"
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    original, calls = main._calculate_stats, []
+    def measured(*args):
+        calls.append(args)
+        return original(*args)
+    monkeypatch.setattr(main, "_calculate_stats", measured)
+    for metric in ("plays", "ms", "plays"):
+        response = client.get("/api/stats", params=dict(params, metric=metric))
+        assert response.status_code == 200 and response.json() == expected[metric]
+    assert len(calls) == 1 and calls[0][2] == "both"
+    assert client.get("/api/stats?metric=both").status_code == 400
+    assert client.get("/api/stats?metric=invalid").status_code == 400
+    assert client.get("/api/stats", params=dict(params, metric="ms", until="2024-01-02")).status_code == 200
+    assert len(calls) == 2
