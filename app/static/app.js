@@ -724,10 +724,19 @@ function imports(){
         e.preventDefault();if(importing)return;importing=true;
         const btn=e.target.querySelector("button"),files=Array.from($("#files").files),messages=[];btn.disabled=true;
         const clock=startImportClock("Reading file…"),{bar,label}=clock;
+        let rateKey=null,rateStart=0;
         const show=(i,file,p)=>{const prefix=t("File {n} of {total}: {file}",{n:fmt(i+1),total:fmt(files.length),file:file.name});
             const member=p?t("Archive member {n} of {total}: {file}",{n:fmt(p.entry),total:fmt(p.totalEntries),file:p.name}):"";
-            label.textContent=[prefix,member,p?.stage==="history"?t("History records processed: {n} / {total}",{n:fmt(p.done),total:fmt(p.total)}):t("Reading file…")].filter(Boolean).join(" — ");
-            if(p?.stage==="history"&&p.total>0){bar.max=p.total;bar.value=p.done;}else bar.removeAttribute("value");};
+            const stages={history:"History records processed: {n} / {total}",validate:"Validating staged events: {n} / {total}",commit:"Committing events: {n} / {total}"};
+            const known=p&&Object.hasOwn(stages,p.stage)&&Number.isSafeInteger(p.done)&&Number.isSafeInteger(p.total)&&p.done>=0&&p.done<=p.total;
+            const key=known?i+":"+p.entry+":"+p.stage:null,now=performance.now();
+            if(key!==rateKey||p?.done===0){rateKey=key;rateStart=now;}
+            const seconds=(now-rateStart)/1000;
+            const rate=known&&p.stage==="history"&&p.done>0&&seconds>=1?t("Processing rate: {n} records/s",{n:fmt(Math.round(p.done/seconds))}):"";
+            const phase=known?t(stages[p.stage],{n:fmt(p.done),total:fmt(p.total)}):t("Reading file…");
+            const fraction=known&&p.total>0?t("{n}% of this phase",{n:fmt(Math.floor(100*p.done/p.total))}):"";
+            label.textContent=[prefix,member,phase,fraction,rate].filter(Boolean).join(" — ");
+            if(known&&p.total>0){bar.max=p.total;bar.value=p.done;}else bar.removeAttribute("value");};
         try{
             for(const [i,file] of files.entries()){
                 show(i,file);$("#status").textContent=t("Importing {file}…",{file:file.name});
