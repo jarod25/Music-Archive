@@ -12,7 +12,7 @@ import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
 import {CompactEventStore,compareEventIds} from "./event-store.js";
-import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
+import {MAX_BYTES,zipEntries,extractEntryBytes} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
@@ -28,16 +28,30 @@ function historyOrder(kind){
 }
 const versions=new Map(),wrappedDetails=new Map();
 const cache=boundedCache();let pool=metadataPool();
+// Only successful history members are remembered, in session memory only.
+// Exact byte identity uses the full digest, not a filename, CRC or file size.
+// Cap both hashing input size and the number of retained summaries.
+const recentHistory=new Map(),RECENT_HISTORY_LIMIT=256,RECENT_HISTORY_BYTES=16*1024*1024;
+async function historyMemberKey(bytes){
+    if(bytes.byteLength>RECENT_HISTORY_BYTES)return null;
+    return String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)));
+}
+function rememberHistory(key,summary){
+    if(key===null)return;
+    recentHistory.delete(key);recentHistory.set(key,summary);
+    if(recentHistory.size>RECENT_HISTORY_LIMIT)recentHistory.delete(recentHistory.keys().next().value);
+}
 const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+export function clearMemory(){recentHistory.clear();notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
     const result={playlists:0,entries:0,saved_albums:0,plays:0,excluded:0,duplicates:0,warnings:[]};let accepted=0;
     const basename=p=>p.replace(/\\/g,"/").split("/").pop();
-    async function process(path,input,entry,totalEntries){
+    async function process(path,bytes,entry,totalEntries){
         const name=basename(path).replace(/\.[^.]*$/,"");
         if(/\.csv$/i.test(path)){
+            const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
             if(name.toLowerCase()==="saved_albums"){albums=parseAlbums(input);result.saved_albums+=albums.length;}
             else {
                 const p=parsePlaylist(name,input),old=playlists.get(p.name);
@@ -48,11 +62,26 @@ async function importFile(filename,body,report){
                 result.entries+=p.tracks.length;if(name.toLowerCase()!=="liked")result.playlists++;
             }
         }else if(/\.json$/i.test(path)){
-            const parsed=await collectHistory(input,events,p=>report({...p,entry,totalEntries,name:basename(path)}),pool.intern);
+            const key=await historyMemberKey(bytes),seen=key===null?null:recentHistory.get(key);
+            const progress=p=>report({...p,entry,totalEntries,name:basename(path)});
+            if(seen){
+                // History is append-only until clear/restore (which reset this
+                // index). A byte-identical member cannot add or enrich a row.
+                const total=seen.eligible+seen.excluded;
+                progress({stage:"history",done:0,total});
+                if(total)progress({stage:"history",done:total,total});
+                result.duplicates+=seen.eligible;result.excluded+=seen.excluded;
+                rememberHistory(key,seen);
+                accepted++;
+                return; // No mutation: keep demanded analytics cached.
+            }
+            const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+            const parsed=await collectHistory(input,events,progress,pool.intern);
             if(parsed.staged.size)invalidateOrder();
             for(const [id,e] of parsed.staged)events.setPacked(id,e);
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
+            rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded});
         }else throw Error("Unsupported format");
         accepted++;cache.clear();
     }
@@ -60,11 +89,11 @@ async function importFile(filename,body,report){
         const entries=zipEntries(new Uint8Array(await blob.arrayBuffer()));
         for(const [i,entry] of entries.entries()){
             report({stage:"entry",entry:i+1,totalEntries:entries.length,name:basename(entry.name)});
-            try{await process(entry.name,await extractEntry(entry),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
+            try{await process(entry.name,await extractEntryBytes(entry),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
         }
     }else {
         report({stage:"entry",entry:1,totalEntries:1,name:basename(filename)});
-        await process(filename,new TextDecoder("utf-8",{fatal:true}).decode(await blob.arrayBuffer()),1,1);
+        await process(filename,new Uint8Array(await blob.arrayBuffer()),1,1);
     }
     if(!accepted)throw Error(result.warnings.join("; ")||"No supported files");
     return result;
