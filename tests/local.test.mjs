@@ -1239,3 +1239,16 @@ test("CRC32 indexed loop matches the standard check vector",()=>{
     assert.equal(crc32(new TextEncoder().encode("123456789")),0xcbf43926);
     assert.equal(crc32(new Uint8Array()),0);
 });
+
+
+test("owned import row hashing preserves exact public fingerprints and caller inputs",async()=>{
+    const raw=JSON.stringify(Array.from({length:1100},(_,i)=>i%17===0?{ts:"2024-01-01",ms_played:1000,episode_name:"Excluded"}:{ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:"日本語 🎵 "+(i%41),master_metadata_album_artist_name:"Artist",platform:"windows",reason_start:"clickrow",skipped:i%3===0,conn_country:"JP"}));
+    const input=parseHistory(raw).events,before=JSON.stringify(input),expected=await fingerprint(input);
+    assert.equal(JSON.stringify(input),before);
+    for(const store of [new Map(),new CompactEventStore()]){
+        const owned=await collectHistory(raw,store),reference=await collectHistory(raw,store,undefined,undefined,undefined,false);
+        assert.deepEqual(owned,reference);
+        assert.deepEqual([...owned.staged.values()].map(e=>({...e,id:typeof store.getPacked==="function"?unpackDigest(e.id):e.id})),expected);
+        assert.ok([...owned.staged.values()].every(e=>!Object.hasOwn(e,"identity")));
+    }
+});
