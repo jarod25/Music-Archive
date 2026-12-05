@@ -191,3 +191,19 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?aheadZip:serialZip).push(a.ms);(modes[1]?aheadZip:serialZip).push(b.ms);
 }
 console.log("ZIP import lookahead benchmark "+JSON.stringify({events:20000,serial_ms:serialZip,ahead_ms:aheadZip}));
+
+
+const platformSample=JSON.stringify(Array.from({length:25000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i%1000,platform:i<20000?"Windows 11 synthetic device":"android 14"})));
+async function platformTrial(cachePlatform){
+    const profile={},t=performance.now();
+    const r=await collectHistory(platformSample,new CompactEventStore(),undefined,undefined,undefined,true,true,{compactRows:true,cachePlatform,profile});
+    assert.equal(r.staged.size,25000);
+    return {ms:performance.now()-t,normalize_ms:profile.normalize_ms,ids:[...r.staged.keys()],categories:[...r.staged.values()].map(e=>e.platform)};
+}
+const rawPlatform=[],cachedPlatform=[];
+for(const modes of [[false,true],[true,false]]){
+    const x=await platformTrial(modes[0]),y=await platformTrial(modes[1]);assert.deepEqual(x.ids,y.ids);assert.deepEqual(x.categories,y.categories);
+    (modes[0]?cachedPlatform:rawPlatform).push({ms:x.ms,normalize_ms:x.normalize_ms});
+    (modes[1]?cachedPlatform:rawPlatform).push({ms:y.ms,normalize_ms:y.normalize_ms});
+}
+console.log("Platform normalization benchmark "+JSON.stringify({events:25000,uncached:rawPlatform,cached:cachedPlatform}));
