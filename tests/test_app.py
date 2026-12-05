@@ -706,3 +706,23 @@ def test_packed_transport_batch_boundaries_and_bad_rows():
     with pytest.raises(HTTPException) as exc:
         run_analysis(script,params,[],[row,("2023-01-01T00:00:00.000Z",*row[1:])],ordered=True,packed=True)
     assert exc.value.status_code==400
+
+
+def test_large_notes_and_public_section_projection(client, monkeypatch):
+    from app.research_notes import empty_notes, validate_notes
+    notes=empty_notes()
+    notes["eras"]=[dict(tz="UTC",start="2024-01",end="2024-01",label="Fixture")]
+    notes["classifications"]=[dict(identity=f"spotify:track:{i//3}",dimension=("genre","subgenre","language")[i%3],label="Fixture",source="Synthetic source") for i in range(30000)]
+    main.store_research_notes(notes)
+    with pytest.raises(ValueError):
+        validate_notes(dict(notes,classifications=[notes["classifications"][0]]*60001))
+    import sqlite3
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/research-notes?section=eras")
+    assert r.status_code==200
+    assert r.json()["eras"]==notes["eras"]
+    assert r.json()["classifications"]==[]
+    assert r.json()["counts"]["classifications"]==30000
+    assert client.get("/api/research-notes?section=invalid").status_code==400

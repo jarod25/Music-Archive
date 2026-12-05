@@ -1,5 +1,5 @@
 // Owner annotations are explicit evidence, never instructions to merge tracks.
-export const NOTE_BYTES=1024*1024;
+export const NOTE_BYTES=16*1024*1024,MAX_MANUAL_NOTES=2000,MAX_CLASSIFICATIONS=60000;
 const FORMAT="music-archive-research-notes";
 export const emptyNotes=()=>({format:FORMAT,version:1,eras:[],reviews:[],classifications:[]});
 const fail=()=>{throw Error("Invalid research annotations.");};
@@ -12,9 +12,9 @@ export const dimensions=["genre","subgenre","language"];
 export const classificationKey=r=>JSON.stringify([r.identity,r.dimension]);
 export const reviewStatuses=["same-recording","different-recording","related-version","uncertain"];
 export function validateNotes(value){
-    if(!value||value.format!==FORMAT||value.version!==1||!Array.isArray(value.eras)||!Array.isArray(value.reviews)||value.eras.length+value.reviews.length>2000)fail();
+    if(!value||value.format!==FORMAT||value.version!==1||!Array.isArray(value.eras)||!Array.isArray(value.reviews)||value.eras.length+value.reviews.length>MAX_MANUAL_NOTES)fail();
     const classifications=value.classifications===undefined?[]:value.classifications;
-    if(!Array.isArray(classifications)||value.eras.length+value.reviews.length+classifications.length>2000)fail();
+    if(!Array.isArray(classifications)||classifications.length>MAX_CLASSIFICATIONS)fail();
     const out=emptyNotes(),eras=new Set(),pairs=new Set(),tagKeys=new Set();
     for(const r of value.eras){
         if(!r||!zone(r.tz)||!month(r.start)||!month(r.end)||r.start>r.end||!text(r.label,120)||!r.label.trim())fail();

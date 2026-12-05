@@ -46,7 +46,7 @@ def run():
     if args.research_notes:
         try:
             if args.research_notes.stat().st_size > NOTE_BYTES:
-                raise ValueError("Research annotations file exceeds 1 MiB.")
+                raise ValueError("Research annotations file exceeds 16 MiB.")
             main.store_research_notes(json.loads(args.research_notes.read_text(encoding="utf-8")))
         except (ValueError, OSError, RecursionError) as exc:
             parser.error(str(exc))

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.32 — large classification catalogs and backup stress
+
+- Separate manual annotation and classification limits, up to 60k classifications within 16 MiB total.
+- Add public annotation projections for reduced response traffic; retain full owner transfer and old notes format.
+- Test 30k annotations and extend high-cardinality CI with a 5M-event compressed fresh-session backup roundtrip.
+
 ## 0.7.31 — container security and resource policy
 
 - Block critical and fixable high container vulnerability findings; fail closed on malformed scanner reports and retain residual inventory.

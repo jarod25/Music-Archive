@@ -75,3 +75,7 @@ A single reusable DEV order index avoids repeated full reference arrays across c
 ## Packed subprocess transport (0.7.29)
 
 The trusted Python bridge sends up to 256 normalized eight-column tuples per line, with an explicit rows-v1 header. The shared Node engine validates row shape and chronological monotonicity before feeding the existing reducers. No new public endpoint or schema migration; legacy object NDJSON remains available for tests and compatibility. This targets serialization and pipe overhead, not a change to statistical definitions.
+
+## Large classification catalogs (0.7.32)
+
+The 0.7.26 annotation ceiling is superseded by 2,000 era/review records plus 60,000 classifications, subject to a shared 16 MiB UTF-8 JSON limit. Public read-only section projections return counts and the requested records only, without hiding anything from the full explicitly published annotation endpoint. The server still validates the bounded whole notes document. All labels retain their source and exact identity. The scale workflow now includes compressed backup fresh restore at five million events; atomic replacement of a populated five-million-event session is not implied.
