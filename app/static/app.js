@@ -904,9 +904,9 @@ async function researchView(ticket){
 }
 
 let warmTimer=null;
-function stopWarmup(){
+function stopWarmup(cancelActive=true){
     if(warmTimer!==null){clearTimeout(warmTimer);warmTimer=null;}
-    if(localMode)cancelLocalPrefetch();
+    if(localMode&&cancelActive)cancelLocalPrefetch();
 }
 function scheduleWarmup(ticket,page){
     if(!localMode||importing||document.hidden||page==="imports"||page==="wrapped")return;
@@ -925,7 +925,9 @@ function scheduleWarmup(ticket,page){
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)stopWarmup();});
 async function refresh(){
-    stopWarmup();
+    // The next actual worker request can reuse a matching active warm task.
+    // Visibility changes still explicitly cancel all speculation.
+    stopWarmup(false);
     const ticket=++run,hash=location.hash.slice(1),page=Object.hasOwn(routes,hash)&&!(production&&hash==="imports")?hash:"overview";
     root.setAttribute("aria-busy","true");$("#loading-indicator").hidden=false;
     if(production&&hash==="imports")history.replaceState(null,"","#overview");

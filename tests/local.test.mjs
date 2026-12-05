@@ -1389,3 +1389,42 @@ test("joined digest batches preserve exact order, identities and compact seriali
         assert.equal(joined.duplicates,rows.slice(30,80).filter(e=>e.master_metadata_track_name).length);
     }
 });
+
+
+import {warmKey} from "../app/static/memory-api.js";
+test("matching prefetch is promoted exactly once; unrelated foreground cancels",()=>{
+    let callbacks=[],closed=0,steps=0,completed=0;
+    const queue=prefetchQueue(()=>{let n=0;return {step(){steps++;if(++n===3){completed++;return true;}return false;},close(){closed++;}};},{key:warmKey,defer:fn=>{callbacks.push(fn);return callbacks.length;},cancel:()=>{}});
+    queue.start(["analysis?kind=quality&tz=UTC&offset=0","analysis?kind=insights"]);
+    callbacks.shift()();assert.equal(steps,1);
+    const task=queue.take("analysis?offset=0&tz=UTC&kind=quality");
+    assert.ok(task);assert.equal(closed,0);
+    callbacks.shift()();assert.equal(steps,1);
+    while(!task.step()){}task.close();
+    assert.equal(completed,1);assert.equal(steps,3);assert.equal(closed,1);
+    assert.equal(queue.take("analysis?kind=quality&tz=UTC&offset=0"),null);
+    queue.start(["analysis?kind=quality"]);callbacks.shift()();
+    assert.equal(queue.take("analysis?kind=quality&tz=Asia%2FTokyo"),null);
+    assert.equal(closed,2);
+});
+test("promoted warm analysis returns exact foreground result and mutations invalidate it",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:5000},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a"}));
+        const put=r=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(r)])});
+        await put(rows);
+        const path="analysis?kind=quality&offset=0&tz=UTC",requested="analysis?tz=UTC&kind=quality&offset=0";
+        const expected=await memoryApi(path);
+        // Re-import after reset to ensure the comparison begins without a cached result.
+        clearMemory();await put(rows);
+        let callbacks=[];
+        const queue=prefetchQueue(createWarmTask,{key:warmKey,defer:fn=>{callbacks.push(fn);return callbacks.length;},cancel:()=>{}});
+        queue.start([path]);callbacks.shift()();
+        const active=queue.take(requested);assert.ok(active);
+        while(!active.step()){}active.close();
+        assert.equal(createWarmTask(path),null);
+        const actual=await memoryApi(requested);assert.deepEqual(actual,expected);
+        await put([{...rows[0],ts:"2025-01-01T00:00:00Z"}]);
+        assert.equal((await memoryApi(path)).history.events,5001);
+    }finally{clearMemory();}
+});
