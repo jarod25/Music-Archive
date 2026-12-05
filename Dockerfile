@@ -1,6 +1,10 @@
 FROM node:22-bookworm-slim AS node-runtime
 FROM python:3.13-slim
-RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 && rm -rf /var/lib/apt/lists/*
+# Refresh the inherited distro packages as well as installing the Node runtime dependency.
+RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends libstdc++6 \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
 RUN node --version
 WORKDIR /app

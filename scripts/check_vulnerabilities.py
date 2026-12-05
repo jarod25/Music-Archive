@@ -32,7 +32,13 @@ def inspect(report):
 
 def main(path):
     with open(path, encoding="utf-8") as file:
-        counts, blocked, findings = inspect(json.load(file))
+        report = json.load(file)
+    counts, blocked, findings = inspect(report)
+    for match in report["matches"]:
+        vulnerability = match["vulnerability"]
+        artifact = match["artifact"]
+        if vulnerability["severity"].lower() in ("critical", "high") and vulnerability.get("fix", {}).get("state", "").lower() == "fixed":
+            print("Fix available:", json.dumps({"package": artifact["name"], "installed": artifact.get("version"), "cve": vulnerability["id"], "fixed_versions": vulnerability.get("fix", {}).get("versions", [])}, ensure_ascii=True))
     for severity, state, name, identifier in findings:
         if severity in ("critical", "high"):
             print(f"{severity} {state} {name} {identifier}")
