@@ -2,11 +2,26 @@
 // The Node process peak RSS includes fixture generation, parsing, hashing, storage and stats.
 import assert from "node:assert/strict";
 import {memoryApi,clearMemory} from "../app/static/memory-api.js";
+import {timestamp} from "../app/static/local-core.js";
 const count=Number(process.argv[2]||100000),chunkSize=25000,distinct=Number(process.argv[3]||3000);
 if(![3000,100000].includes(distinct))throw Error("Choose 3000 or 100000 track identities");
 const artistCount=distinct===3000?500:10000;
 if(!Number.isSafeInteger(count)||count<1||count>5000000)throw Error("Choose 1 to 5000000 events");
 const start=Date.UTC(2015,0,1);
+function referenceTimestamp(v){
+    if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}/.test(v))return null;
+    const day=v.slice(0,10),check=new Date(day+"T00:00:00Z");
+    if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
+    const candidate=/(?:Z|[+-]\d{2}:\d{2})$/i.test(v)?v:v+(v.length===10?"T00:00:00Z":"Z"),date=new Date(candidate);
+    if(!Number.isFinite(date.getTime()))return null;
+    const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
+}
+// Compare the previous and current parser with the same input on this runner.
+const timestamps=Array.from({length:25000},(_,i)=>new Date(start+i*600000).toISOString());
+function measure(fn){let n=0,t=performance.now();for(let i=0;i<8;i++)for(const ts of timestamps)n+=fn(ts).length;return {ms:Math.round(performance.now()-t),n};}
+measure(timestamp);measure(referenceTimestamp);
+const legacy=measure(referenceTimestamp),current=measure(timestamp);assert.equal(legacy.n,current.n);
+console.log("Timestamp benchmark "+JSON.stringify({normalizations:timestamps.length*8,previous_ms:legacy.ms,current_ms:current.ms}));
 const baseline=process.memoryUsage().rss,t0=performance.now();
 let imported=0,bytes=0,importMs=0,duplicateMs=0;
 for(let i=0;i<count;i+=chunkSize){

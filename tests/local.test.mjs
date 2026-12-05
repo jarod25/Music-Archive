@@ -1001,3 +1001,32 @@ test("DEV warmed analysis shares exact foreground cache and import invalidates i
         assert.equal(createWarmTask("backup"),null);
     }finally{clearMemory();}
 });
+
+
+import {timestamp} from "../app/static/local-core.js";
+test("fast UTC timestamp normalization matches previous Date-based contract",()=>{
+    function reference(v){
+        if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}/.test(v))return null;
+        const day=v.slice(0,10),check=new Date(day+"T00:00:00Z");
+        if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
+        const candidate=/(?:Z|[+-]\d{2}:\d{2})$/i.test(v)?v:v+(v.length===10?"T00:00:00Z":"Z"),date=new Date(candidate);
+        if(!Number.isFinite(date.getTime()))return null;
+        const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
+    }
+    const rows=[null,4,"0000-01-01T00:00:00.000Z","0001-01-01T00:00:00.000Z","9999-12-31T24:00:00.000Z","2024-01-01T24:00:00Z","2024-01-01T24:00:00.001Z","2024-01-01T23:59:60Z","2024-01-01T01:02:03.123456Z","2024-01-01T01:02:03+09:00","2024-01-01","2024-01-01T01:02:03","2024-01-01t01:02:03z"];
+    for(const y of [1,4,99,100,400,1900,1970,2000,2023,2024,2100,9999])for(let m=0;m<=13;m++)for(const d of [0,1,28,29,30,31,32]){
+        const day=String(y).padStart(4,"0")+"-"+String(m).padStart(2,"0")+"-"+String(d).padStart(2,"0");
+        for(const suffix of ["T00:00:00Z","T23:59:59.999Z","T24:00:00.000Z","T12:60:00Z","T99:00:00Z"])rows.push(day+suffix);
+    }
+    for(const v of rows)assert.equal(timestamp(v),reference(v),String(v));
+});
+test("foreground cache pressure removes unused speculative results first",()=>{
+    const c=boundedCache(3,1024),a=c.getOrCompute("a",()=>({id:"a"}));
+    c.getOrCompute("b",()=>({id:"b"}));
+    c.storeIfRoom("warm",{id:"warm"});
+    c.getOrCompute("c",()=>({id:"c"}));
+    assert.equal(c.has("warm"),false);assert.strictEqual(c.getOrCompute("a",()=>null),a);
+    const d=boundedCache(2,1024);
+    d.getOrCompute("a",()=>1);d.storeIfRoom("warm",2);assert.equal(d.getOrCompute("warm",()=>3),2);
+    d.getOrCompute("b",()=>4);assert.equal(d.has("warm"),true);assert.equal(d.has("a"),false);
+});

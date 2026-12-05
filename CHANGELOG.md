@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.42 — DEV import hot path
+
+- Fast canonical UTC validation without allocating two Date objects per event; retain legacy fallback and fingerprint format.
+- Reduce transient copies during hashing and repeated duplicate map lookups.
+- Compare timestamp normalization on the same runner and test Gregorian/legacy equivalence.
+- Verify speculative cache eviction priority and promotion.
+
 ## 0.7.41 — cooperative DEV prefetch
 
 - Opportunistically warm likely analysis views after rendering, using bounded reducer slices in the existing worker.
