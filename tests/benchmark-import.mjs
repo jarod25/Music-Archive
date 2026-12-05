@@ -103,3 +103,17 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?dayReuse:noReuse).push(a.ms);(modes[1]?dayReuse:noReuse).push(b.ms);
 }
 console.log("Stats day reuse benchmark "+JSON.stringify({events:statsSample.length,previous_ms:noReuse,current_ms:dayReuse}));
+
+
+// Use a compact store in the diagnostic trials, as in the actual DEV worker.
+import {CompactEventStore} from "../app/static/event-store.js";
+const profiles=[];
+let expectedBatchIds=null;
+for(const batchSize of [512,128,256,1024,2048,512]){
+    const profile={},t=performance.now();
+    const r=await collectHistory(sample,new CompactEventStore(),undefined,undefined,undefined,true,true,{batchSize,profile});
+    const ids=[...r.staged.keys()];assert.equal(ids.length,25000);
+    if(expectedBatchIds)assert.deepEqual(ids,expectedBatchIds);else expectedBatchIds=ids;
+    profiles.push({batch_size:batchSize,total_ms:Math.round(performance.now()-t),...Object.fromEntries(Object.entries(profile).map(([k,v])=>[k,Math.round(v)]))});
+}
+console.log("History stage profile "+JSON.stringify({events:25000,trials:profiles}));

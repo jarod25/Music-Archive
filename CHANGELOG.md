@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.53 — import stage diagnostics
+
+- Measure source, parse, normalize, hash and staging times in opt-in internal benchmarks.
+- Compare bounded batch sizes with identical fingerprints and progress; keep the validated production default pending evidence.
+- Add native/scanner batch-size parity tests.
+
 ## 0.7.52 — CSV row projection
 
 - Project normalized playlists and saved albums directly from each row using resolved column indices.

@@ -1333,3 +1333,21 @@ test("projected CSV rows preserve duplicate headers, aliases, quoting and missin
     assert.throws(()=>parseCsv("a\nx\ny",{maxRows:1}),/Too many/);
     assert.deepEqual(parseCsv("a,b\nx\ny,z,extra"),{header:["a","b"],rows:[{a:"x",b:""},{a:"y",b:"z"}]});
 });
+
+
+test("bounded import batch sizes and stage profiling preserve exact identities and progress",async()=>{
+    const raw=JSON.stringify(Array.from({length:2100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:i%11===0?null:"Song "+i%19,platform:"windows",extra:{nested:[i,"[},]"]}})));
+    const expected=await collectHistory(raw,new CompactEventStore());
+    for(const batchSize of [128,256,512,1024,2048]){
+        for(const nativeLimit of [0,undefined]){
+            const profile={},progress=[];
+            const r=await collectHistory(raw,new CompactEventStore(),p=>progress.push(p),undefined,nativeLimit,true,true,{batchSize,profile});
+            assert.deepEqual(r,expected);
+            assert.deepEqual(progress[0],{stage:"history",done:0,total:2100});
+            assert.deepEqual(progress.at(-1),{stage:"history",done:2100,total:2100});
+            assert.equal(profile.batches,Math.ceil(2100/batchSize));
+            for(const k of ["source_ms","parse_ms","normalize_ms","hash_ms","stage_ms"])assert.ok(Number.isFinite(profile[k])&&profile[k]>=0);
+        }
+    }
+    await assert.rejects(()=>collectHistory(raw,new Map(),undefined,undefined,undefined,true,true,{batchSize:1}),/Invalid history batch size/);
+});
