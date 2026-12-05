@@ -11,15 +11,16 @@ import {incrementalTask} from "./prefetch.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
+import {CompactEventStore,compareEventIds} from "./event-store.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
-let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
+let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
 function historyOrder(kind){
     if(orderKind===kind&&orderedIndex)return orderedIndex;
     invalidateOrder();
     const rows=[...events.values()];
-    if(kind==="journal")rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
+    if(kind==="journal")rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:compareEventIds(a,b));
     else{let sorted=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){sorted=false;break;}if(!sorted)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);}
     orderedIndex=rows;orderKind=kind;return rows;
 }
@@ -185,7 +186,7 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
     if(route==="backup")return p.get("format")==="gzip"?makeCompressedBackup(snapshot()):makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
-        const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern});
+        const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern,eventStore:new CompactEventStore()});
         clearMemory();pool=restoredPool;events=s.events;notes=s.research_notes||emptyNotes();
         for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
         for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
