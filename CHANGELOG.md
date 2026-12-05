@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.50 — stats hot path
+
+- Reuse local-day metadata across consecutive events without changing date filters or ranking semantics.
+- Avoid unfiltered playlist reference-array copies and redundant rank label comparisons.
+- Add ordered/unordered, DST and filter parity tests plus same-run stats timings.
+
 ## 0.7.49 — reusable UTF-8 fingerprint buffer
 
 - Reuse a bounded 4 KiB encoding buffer during SHA-256 history import; preserve oversized input and browser compatibility fallbacks.
