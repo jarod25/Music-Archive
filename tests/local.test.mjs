@@ -1540,3 +1540,34 @@ test("compact backup restore packs each validated ID once, preserves order and r
         assert.equal((await memoryApi("stats")).events,256);
     }finally{clearMemory();}
 });
+
+
+import {zipLookahead} from "../app/static/local-zip.js";
+test("ZIP lookahead overlaps one small member, preserves order and settles failures",async()=>{
+    const entries=[{name:"one.json",length:100,method:8},{name:"bad.json",length:200,method:8},{name:"third.json",length:300,method:8},{name:"large.json",length:9*1024*1024,method:8},{name:"last.csv",length:100,method:0}];
+    const starts=[];
+    const reader=zipLookahead(entries,{extract:async e=>{starts.push(e.name);if(e.name==="bad.json")throw Error("CRC mismatch");return new Uint8Array([e.length%256]);}});
+    assert.deepEqual(await reader.take(0),new Uint8Array([100]));
+    assert.deepEqual(starts,["one.json","bad.json"]);
+    await assert.rejects(()=>reader.take(1),/CRC/);
+    assert.deepEqual(starts,["one.json","bad.json"]);
+    assert.deepEqual(await reader.take(2),new Uint8Array([44]));
+    assert.deepEqual(starts,["one.json","bad.json","third.json"]);
+    await reader.take(3);await reader.take(4);
+    assert.deepEqual(starts,entries.map(e=>e.name));
+    await assert.rejects(()=>reader.take(0),/order/);
+    const serialStarts=[],serial=zipLookahead(entries,{enabled:false,extract:async e=>{serialStarts.push(e.name);return new Uint8Array();}});
+    await serial.take(0);assert.deepEqual(serialStarts,["one.json"]);
+});
+test("ZIP lookahead real deflate preserves bytes and CRC failure recovery",async()=>{
+    const entries=["one.json","bad.json","last.json"].map((name,i)=>{
+        const raw=new TextEncoder().encode(JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:i,master_metadata_track_name:"日本語 "+i}]));
+        return {name,method:8,length:raw.length,crc:crc32(raw)^(i===1?1:0),bytes:deflateRawSync(raw),raw};
+    });
+    for(const enabled of [true,false]){
+        const reader=zipLookahead(entries,{enabled});
+        assert.deepEqual(await reader.take(0),entries[0].raw);
+        await assert.rejects(()=>reader.take(1),/checksum/);
+        assert.deepEqual(await reader.take(2),entries[2].raw);
+    }
+});
