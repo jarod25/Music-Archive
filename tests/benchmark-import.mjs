@@ -117,3 +117,18 @@ for(const batchSize of [512,128,256,1024,2048,512]){
     profiles.push({batch_size:batchSize,total_ms:Math.round(performance.now()-t),...Object.fromEntries(Object.entries(profile).map(([k,v])=>[k,Math.round(v)]))});
 }
 console.log("History stage profile "+JSON.stringify({events:25000,trials:profiles}));
+
+
+async function compactStageTrial(compactRows){
+    const store=new CompactEventStore(),t=performance.now();
+    const r=await collectHistory(sample,store,undefined,undefined,undefined,true,true,{compactRows});
+    const parseMs=Math.round(performance.now()-t),u=performance.now();
+    if(compactRows)store.commitStaged(r.staged);
+    else for(const [id,e] of r.staged)store.setPacked(id,e);
+    const commitMs=Math.round(performance.now()-u);
+    assert.equal(store.size,25000);
+    return {parse_ms:parseMs,commit_ms:commitMs,ids:[...store.values()].map(e=>e.id)};
+}
+const stagedCopy=await compactStageTrial(false),stagedOwned=await compactStageTrial(true);
+assert.deepEqual(stagedCopy.ids,stagedOwned.ids);
+console.log("Compact staging benchmark "+JSON.stringify({events:25000,copy_parse_ms:stagedCopy.parse_ms,copy_commit_ms:stagedCopy.commit_ms,owned_parse_ms:stagedOwned.parse_ms,owned_commit_ms:stagedOwned.commit_ms}));
