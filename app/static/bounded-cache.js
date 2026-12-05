@@ -11,16 +11,16 @@ export function boundedCache(maxEntries=6,maxBytes=8*1024*1024){
             if(items.has(key)||items.size>=maxEntries)return false;
             const encoded=JSON.stringify(value),size=typeof encoded==="string"?encoded.length*3:Infinity;
             if(size>maxBytes-bytes)return false;
-            items.set(key,{value,size});bytes+=size;return true;
+            items.set(key,{value,size,speculative:true});bytes+=size;return true;
         },
         getOrCompute(key,compute){
-            if(items.has(key)){const hit=items.get(key);items.delete(key);items.set(key,hit);return hit.value;}
+            if(items.has(key)){const hit=items.get(key);hit.speculative=false;items.delete(key);items.set(key,hit);return hit.value;}
             const value=compute();
             const encoded=JSON.stringify(value),size=typeof encoded==="string"?encoded.length*3:Infinity;
             if(size>maxBytes)return value;
             items.set(key,{value,size});bytes+=size;
             while(items.size>maxEntries||bytes>maxBytes){
-                const oldest=items.keys().next().value;bytes-=items.get(oldest).size;items.delete(oldest);
+                let oldest=items.keys().next().value;for(const [k,v] of items)if(v.speculative){oldest=k;break;}bytes-=items.get(oldest).size;items.delete(oldest);
             }
             return value;
         }
