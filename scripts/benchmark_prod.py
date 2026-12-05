@@ -40,6 +40,16 @@ def run(count, distinct=3000):
                 assert main.import_archive(raw, "history.json")["plays"] == 0
         assert total == count
         import_ms = round((perf_counter() - before) * 1000)
+        sample = json.dumps([dict(ts=(start + timedelta(seconds=i)).isoformat(), ms_played=i, master_metadata_track_name=f"Song {i}") for i in range(25000)]).encode()
+        parser_times = {"native_ms": [], "scanner_ms": []}
+        for limits in ((0, None), (None, 0)):
+            for native_limit in limits:
+                t = perf_counter()
+                records_count = sum(1 for _ in main.iter_history_records(sample, native_limit=native_limit))
+                elapsed = round((perf_counter()-t)*1000)
+                assert records_count == 25000
+                parser_times["native_ms" if native_limit is None else "scanner_ms"].append(elapsed)
+        print("Production JSON parser benchmark " + json.dumps(dict(events=25000, **parser_times)))
         with sqlite3.connect(main.DB) as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             conn.execute("PRAGMA journal_mode=DELETE")

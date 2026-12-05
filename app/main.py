@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.56", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.57", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -160,8 +160,10 @@ def timestamp(value):
     if not isinstance(value, str) or not re.match(r"^\d{4}-\d{2}-\d{2}", value):
         return None
     try:
-        d = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return d.replace(tzinfo=d.tzinfo or timezone.utc).astimezone(timezone.utc).isoformat()
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=timezone.utc)
+        return d.astimezone(timezone.utc).isoformat()
     except (ValueError, OverflowError):
         return None
 
@@ -172,6 +174,8 @@ def utf16(value):
     return value.encode("utf-16-be", errors="surrogatepass")
 
 def num(value):
+    if type(value) is int and 0 <= value <= 2**53 - 1:
+        return value
     try:
         if not isinstance(value, (str, int, float)):
             return 0
@@ -269,8 +273,13 @@ def classify_platform(value):
             return category
     return "other"
 
-def iter_history_records(raw):
-    """Decode one top-level JSON record at a time, keeping member-level rollback."""
+NATIVE_HISTORY_CHARS = 8 * 1024 * 1024
+
+
+def iter_history_records(raw, *, native_limit=None):
+    """Use bounded native parsing or stream top-level records with member rollback."""
+    if native_limit is None:
+        native_limit = NATIVE_HISTORY_CHARS
     # Keep compatibility with non-UTF-8 BOM/zero-prefixed JSON accepted by json.loads.
     if isinstance(raw, (bytes, bytearray)) and (b"\0" in raw[:4] or raw.startswith((b"\xff\xfe", b"\xfe\xff"))):
         data = json.loads(raw)
@@ -279,6 +288,12 @@ def iter_history_records(raw):
         yield from data
         return
     source = raw if isinstance(raw, str) else raw.decode("utf-8-sig")
+    if len(source) <= native_limit:
+        data = json.loads(source)
+        if not isinstance(data, list):
+            raise ValueError("Expected an Extended Streaming History JSON array")
+        yield from data
+        return
     skip = re.compile(r"[ \t\r\n]*").match
     decode = json.JSONDecoder().raw_decode
     i = skip(source, 0).end()
@@ -312,8 +327,12 @@ def import_json(c, raw):
         nonlocal inserted
         before = c.total_changes
         c.executemany("INSERT OR IGNORE INTO plays (id,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform) VALUES (?,?,?,?,?,?,?,?,?,?,?)", vals)
-        inserted += c.total_changes - before
-        c.executemany("UPDATE plays SET platform=? WHERE id=? AND platform IS NULL", [(v[-1],v[0]) for v in vals if v[-1] is not None])
+        new_rows = c.total_changes - before
+        inserted += new_rows
+        # A wholly new batch cannot contain a row that needs enrichment.
+        # Mixed and duplicate batches retain the previous update semantics.
+        if new_rows != len(vals):
+            c.executemany("UPDATE plays SET platform=? WHERE id=? AND platform IS NULL", ((v[-1],v[0]) for v in vals if v[-1] is not None))
         vals.clear()
     for r in iter_history_records(raw):
         count += 1
