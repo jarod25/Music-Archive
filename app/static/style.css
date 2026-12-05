@@ -236,3 +236,5 @@ button:not(.text-button):not(.primary):not(.calendar-day),input,select{border-co
 @media(max-width:720px){.tablewrap{max-width:100%;overscroll-behavior-x:contain}.tablewrap td,.tablewrap th{overflow-wrap:anywhere}}
 
 .research-overlap{margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:8px}.research-overlap h3{margin:0 0 8px;font-size:1rem;overflow-wrap:anywhere}.research-meter{display:grid;grid-template-columns:minmax(0,1fr) minmax(55px,1fr) auto;gap:8px;align-items:center;margin:6px 0}.research-meter meter{width:100%;accent-color:var(--accent)}.research-meter span{overflow-wrap:anywhere}.research-meter strong{font-variant-numeric:tabular-nums}
+
+#import-elapsed{margin:6px 0 0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}

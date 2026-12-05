@@ -66,3 +66,12 @@ async function parserTrial(limit){
 const boundedTrial=await parserTrial(0),nativeTrial=await parserTrial(undefined);
 assert.deepEqual(nativeTrial.ids,boundedTrial.ids);
 console.log("History parser benchmark "+JSON.stringify({events:25000,characters:sample.length,bounded_ms:boundedTrial.ms,native_ms:nativeTrial.ms}));
+
+// Same input and parser: isolate the freshly owned row allocation path.
+async function allocationTrial(reuseRows){
+    const t=performance.now(),r=await collectHistory(sample,new Map(),undefined,undefined,undefined,reuseRows);
+    assert.equal(r.staged.size,25000);return {ms:Math.round(performance.now()-t),ids:[...r.staged.keys()]};
+}
+const copiedRows=await allocationTrial(false),ownedRows=await allocationTrial(true);
+assert.deepEqual(ownedRows.ids,copiedRows.ids);
+console.log("History row allocation benchmark "+JSON.stringify({events:25000,copied_ms:copiedRows.ms,owned_ms:ownedRows.ms}));

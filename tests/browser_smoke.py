@@ -71,11 +71,31 @@ def main():
                     {"name":"history.json","mimeType":"application/json","buffer":history}
                 ])
                 page.get_by_role("button", name="Import selected files").click()
+            # Delay one worker request to prove the clock advances without progress messages.
+            page.evaluate("""() => {
+                const post=Worker.prototype.postMessage;
+                let delayed=false;
+                Worker.prototype.postMessage=function(...args){
+                    if(!delayed&&args[0]?.operation==="local"&&args[0]?.path?.startsWith("import?")){
+                        delayed=true;setTimeout(()=>Reflect.apply(post,this,args),2500);return;
+                    }
+                    return Reflect.apply(post,this,args);
+                };
+            }""")
             upload()
+            expect(page.locator("#import-progress")).to_be_visible()
+            expect(page.locator("#import-elapsed")).to_contain_text("Elapsed: 00:01")
             expect(page.locator("#status")).to_contain_text("1 new events", timeout=20000)
+            expect(page.locator("#status")).to_contain_text("Import processing finished in")
+            expect(page.locator("#import-progress")).to_be_hidden()
             upload()
             expect(page.locator("#status")).to_contain_text("history.json: 0 entries, 0 new events", timeout=20000)
             expect(page.locator("#status")).to_contain_text("1 duplicate events")
+            expect(page.locator("#import-progress")).to_be_hidden()
+            page.locator("#files").set_input_files({"name":"bad.json","mimeType":"application/json","buffer":b"invalid JSON"})
+            page.get_by_role("button", name="Import selected files").click()
+            expect(page.locator("#status")).to_contain_text("Import failed")
+            expect(page.locator("#status")).to_contain_text("Import processing finished in")
             expect(page.locator("#import-progress")).to_be_hidden()
             expect(page.locator("#loading-indicator")).to_be_hidden()
             assert page.evaluate("window.__cspViolations") == []

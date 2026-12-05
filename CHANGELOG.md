@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.48 — import clock and owned history rows
+
+- Show live elapsed time during import and restore, actual progress where known, dashboard refresh phase and final elapsed duration.
+- Avoid a second normalized event allocation in the import hash path; preserve caller-owned fingerprint inputs and full SHA-256 identity.
+- Add browser slow-worker and error lifecycle coverage plus same-run allocation benchmark.
+
 ## 0.7.47 — exact DEV history member reimport
 
 - Skip per-row parsing and hashing for a previously accepted byte-identical history member; retain full SHA-256, strict ZIP validation, exact counts and bounded session-only metadata.

@@ -690,6 +690,21 @@ async function recapView(ticket){
 
 let demoActive=false;
 function setDemo(active){demoActive=active;$("#demo-banner").hidden=!active;}
+// Monotonic UI clock, independent of worker progress and route rendering.
+function startImportClock(initialPhase){
+    const progress=$("#import-progress"),bar=$("#import-bar"),label=$("#import-progress-text"),elapsed=$("#import-elapsed");
+    const start=performance.now();
+    const duration=()=>{
+        const seconds=Math.max(0,Math.floor((performance.now()-start)/1000));
+        const minutes=Math.floor(seconds/60),h=Math.floor(minutes/60);
+        return (h?String(h)+":":"")+String(minutes%60).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+    };
+    const tick=()=>{const value=t("Elapsed: {duration}",{duration:duration()});if(elapsed.textContent!==value)elapsed.textContent=value;};
+    const phase=key=>{bar.removeAttribute("value");label.textContent=t(key);};
+    progress.hidden=false;phase(initialPhase);tick();
+    const timer=setInterval(tick,250);
+    return {bar,label,phase,duration,stop(){clearInterval(timer);progress.hidden=true;bar.removeAttribute("value");}};
+}
 function imports(){
     root.innerHTML=(localMode?panel("Explore with demo data","Fictional listening history and playlists. Only available in an empty session.",'<button id="load-demo" '+(demoActive?"disabled":"")+' >'+tr("Load fictional demo")+'</button>'):"")+panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
         panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Changed playlists with the same filename retain a new historical version.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
@@ -701,14 +716,14 @@ function imports(){
         $("#backup").onclick=()=>backupDownload(false);
         $("#backup-gzip").onclick=()=>backupDownload(true);
         $("#restore-trigger").onclick=()=>{if(!importing)$("#restore-file").click();};
-        $("#restore-file").onchange=async e=>{const file=e.target.files[0];if(!file||importing)return;if(!confirm(t("Replace all local data with this backup?"))){e.target.value="";return;}importing=true;try{$("#status").textContent=t("Restoring backup…");await api("restore",{method:"POST",body:file});setDemo(false);await refresh();$("#status").textContent=t("Backup restored.");}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;e.target.value="";}};
+        $("#restore-file").onchange=async e=>{const file=e.target.files[0];if(!file||importing)return;if(!confirm(t("Replace all local data with this backup?"))){e.target.value="";return;}importing=true;const clock=startImportClock("Restoring backup…");try{$("#status").textContent=t("Restoring backup…");await api("restore",{method:"POST",body:file});setDemo(false);clock.phase("Refreshing dashboard…");await refresh();$("#status").textContent=t("Backup restored.")+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}catch(err){$("#status").textContent=translateError(err)+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}finally{clock.stop();importing=false;e.target.value="";}};
     }
     $("#files").onchange=e=>{$("#filecount").textContent=e.target.files.length?t("{n} files selected",{n:fmt(e.target.files.length)}):t("No file selected");};
     if(localMode)$("#clear-local").onclick=async()=>{if(importing||!confirm(t("Delete every imported playlist, listening event and Wrapped total from this browser?")))return;try{await clearLocalData();setDemo(false);await refresh();$("#status").textContent=t("Local data deleted.");}catch(err){$("#status").textContent=translateError(err);}};
     $("#upload").onsubmit=async e=>{
         e.preventDefault();if(importing)return;importing=true;
         const btn=e.target.querySelector("button"),files=Array.from($("#files").files),messages=[];btn.disabled=true;
-        const progress=$("#import-progress"),bar=$("#import-bar"),label=$("#import-progress-text");progress.hidden=false;
+        const clock=startImportClock("Reading file…"),{bar,label}=clock;
         const show=(i,file,p)=>{const prefix=t("File {n} of {total}: {file}",{n:fmt(i+1),total:fmt(files.length),file:file.name});
             const member=p?t("Archive member {n} of {total}: {file}",{n:fmt(p.entry),total:fmt(p.totalEntries),file:p.name}):"";
             label.textContent=[prefix,member,p?.stage==="history"?t("History records processed: {n} / {total}",{n:fmt(p.done),total:fmt(p.total)}):t("Reading file…")].filter(Boolean).join(" — ");
@@ -719,8 +734,9 @@ function imports(){
                 try{const r=await api("import?filename="+encodeURIComponent(file.name),{method:"POST",body:file},p=>show(i,file,p));messages.push(t("{file}: {entries} entries, {plays} new events, {excluded} excluded, {albums} saved albums",{file:file.name,entries:fmt(r.entries),plays:fmt(r.plays),excluded:fmt(r.excluded),albums:fmt(r.saved_albums)})+(Number.isInteger(r.duplicates)?" · "+t("{n} duplicate events",{n:fmt(r.duplicates)}):""),...r.warnings);}
                 catch(err){messages.push(file.name+": "+t("Import failed")+" — "+translateError(err));}
             }
-            await refresh();$("#status").textContent=messages.join("\n");
-        }finally{importing=false;btn.disabled=false;progress.hidden=true;bar.removeAttribute("value");}
+            clock.phase("Refreshing dashboard…");
+            await refresh();$("#status").textContent=[...messages,t("Import processing finished in {duration}.",{duration:clock.duration()})].join("\n");
+        }finally{clock.stop();importing=false;btn.disabled=false;}
     };
     $("#wrapped").onsubmit=async e=>{e.preventDefault();if(importing)return;const f=new FormData(e.target);try{await api("wrapped",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[f.get("year")]:Number(f.get("minutes"))})});await refresh();$("#status").textContent=t("Wrapped saved.");}catch(err){$("#status").textContent=translateError(err);}};
 }
