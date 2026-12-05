@@ -29,8 +29,8 @@ test("history identity, privacy, timezone and cutoff",async()=>{
     assert.equal(stats(events).skip_rate,.5);
     assert.deepEqual(stats(events,[],[],[],{tz:"Asia/Tokyo"}).records.week,{label:"2014-W01",ms:180000});
 });
-function makeZip(content,method){
-    const name=Buffer.from("example.csv"),raw=Buffer.from(content),payload=method===8?deflateRawSync(raw):raw,crc=crc32(raw);
+function makeZip(content,method,filename="example.csv"){
+    const name=Buffer.from(filename),raw=Buffer.from(content),payload=method===8?deflateRawSync(raw):raw,crc=crc32(raw);
     const local=Buffer.alloc(30);local.writeUInt32LE(0x04034b50,0);local.writeUInt16LE(20,4);local.writeUInt16LE(method,8);local.writeUInt32LE(crc,14);local.writeUInt32LE(payload.length,18);local.writeUInt32LE(raw.length,22);local.writeUInt16LE(name.length,26);
     const central=Buffer.alloc(46);central.writeUInt32LE(0x02014b50,0);central.writeUInt16LE(20,4);central.writeUInt16LE(20,6);central.writeUInt16LE(method,10);central.writeUInt32LE(crc,16);central.writeUInt32LE(payload.length,20);central.writeUInt32LE(raw.length,24);central.writeUInt16LE(name.length,28);
     const end=Buffer.alloc(22);end.writeUInt32LE(0x06054b50,0);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(central.length+name.length,12);end.writeUInt32LE(local.length+name.length+payload.length,16);
@@ -1185,4 +1185,57 @@ test("native and bounded history paths preserve packed identity, counts and prog
     // Default routing must use the scanner beyond the cap, with identical semantics.
     const padded=" ".repeat(8*1024*1024)+raw;
     assert.deepEqual(await collectHistory(padded,store),a);
+});
+
+
+test("exact history reimport preserves counts and session boundaries across ZIP and JSON",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",platform:"windows",ip_addr:"private"};
+        const raw=JSON.stringify([row,row,{ts:row.ts,ms_played:1000,episode_name:"Podcast"}]);
+        const empty=await memoryApi("backup");
+        const put=(filename,body,report)=>memoryApi("import?filename="+filename,{method:"POST",body:new Blob([body])},report);
+        assert.equal((await put("first.json",raw)).plays,1);
+        const first=await memoryApi("stats"),messages=[];
+        const zip=makeZip(raw,8,"renamed.json");
+        const repeated=await put("test.zip",zip,p=>messages.push(p));
+        assert.deepEqual(repeated,{playlists:0,entries:0,saved_albums:0,plays:0,excluded:1,duplicates:2,warnings:[]});
+        assert.deepEqual(messages.map(x=>[x.stage,x.done,x.total]),[["entry",undefined,undefined],["history",0,3],["history",3,3]]);
+        assert.strictEqual(await memoryApi("stats"),first);
+        const different=JSON.stringify([{...row,master_metadata_track_name:"B"}]);
+        assert.equal((await put("first.json",different)).plays,1);
+        assert.equal((await put("first.json",raw+" ")).duplicates,2);
+        // Same CRC is never trusted instead of extraction and the full digest.
+        const bad=Buffer.from(makeZip(raw,0,"same.json"));
+        bad[30+"same.json".length]^=1;
+        await assert.rejects(()=>put("bad.zip",bad),/checksum/);
+        const malformed=raw.slice(0,-1)+",]";
+        for(let i=0;i<2;i++)await assert.rejects(()=>put("first.json",malformed));
+        await assert.rejects(()=>put("bad.json",Uint8Array.of(0xff)));
+        assert.equal((await memoryApi("stats")).events,2);
+        await memoryApi("restore",{method:"POST",body:empty});
+        assert.equal((await put("first.json",raw)).plays,1);
+        clearMemory();
+        assert.equal((await put("test.zip",zip)).plays,1);
+        assert.equal((await put("first.json",raw)).duplicates,2);
+    }finally{clearMemory();}
+});
+test("history member summary cache is bounded and eviction retains exact results",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A"};
+        const put=i=>memoryApi("import?filename=one.json",{method:"POST",body:new Blob([JSON.stringify([{...row,private_field:i}])])});
+        await put(0);
+        const first=await memoryApi("stats");
+        await put(0);assert.strictEqual(await memoryApi("stats"),first);
+        for(let i=1;i<=256;i++)assert.equal((await put(i)).duplicates,1);
+        const before=await memoryApi("stats");
+        assert.equal((await put(0)).duplicates,1);
+        assert.notStrictEqual(await memoryApi("stats"),before);
+        assert.equal((await memoryApi("stats")).events,1);
+    }finally{clearMemory();}
+});
+test("CRC32 indexed loop matches the standard check vector",()=>{
+    assert.equal(crc32(new TextEncoder().encode("123456789")),0xcbf43926);
+    assert.equal(crc32(new Uint8Array()),0);
 });

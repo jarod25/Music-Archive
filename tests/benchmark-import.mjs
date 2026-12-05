@@ -23,7 +23,7 @@ measure(timestamp);measure(referenceTimestamp);
 const legacy=measure(referenceTimestamp),current=measure(timestamp);assert.equal(legacy.n,current.n);
 console.log("Timestamp benchmark "+JSON.stringify({normalizations:timestamps.length*8,previous_ms:legacy.ms,current_ms:current.ms}));
 const baseline=process.memoryUsage().rss,t0=performance.now();
-let imported=0,bytes=0,importMs=0,duplicateMs=0;
+let imported=0,bytes=0,importMs=0,duplicateMs=0,changedDuplicateMs=0;
 for(let i=0;i<count;i+=chunkSize){
     const records=Array.from({length:Math.min(chunkSize,count-i)},(_,j)=>{
         const n=i+j;return {ts:new Date(start+n*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+n%distinct,master_metadata_album_artist_name:"Artist "+n%artistCount,master_metadata_album_album_name:"Album",spotify_track_uri:"spotify:track:"+n%distinct,skipped:false,conn_country:"FR"};
@@ -31,7 +31,10 @@ for(let i=0;i<count;i+=chunkSize){
     const blob=new Blob([JSON.stringify(records)]);bytes+=blob.size;
     const before=performance.now(),a=await memoryApi("import?filename=history.json",{method:"POST",body:blob});importMs+=performance.now()-before;
     imported+=a.plays;assert.equal(a.plays,records.length);
-    if(i===0){const t=performance.now(),b=await memoryApi("import?filename=history.json",{method:"POST",body:blob});duplicateMs=performance.now()-t;assert.equal(b.plays,0);assert.equal(b.duplicates,records.length);}
+    if(i===0){
+        const t=performance.now(),b=await memoryApi("import?filename=history.json",{method:"POST",body:blob});duplicateMs=performance.now()-t;assert.equal(b.plays,0);assert.equal(b.duplicates,records.length);
+        const differentBytes=new Blob([blob,"\n"]),u=performance.now(),d=await memoryApi("import?filename=history.json",{method:"POST",body:differentBytes});changedDuplicateMs=performance.now()-u;assert.equal(d.plays,0);assert.equal(d.duplicates,records.length);
+    }
 }
 const before=performance.now(),stats=await memoryApi("stats"),statsMs=performance.now()-before;
 assert.equal(imported,count);assert.equal(stats.events,count);assert.equal(stats.total_ms,count*1000);
@@ -51,7 +54,7 @@ const profileMs=await timed("analysis?kind=musical-profile&mode=eras",v=>assert.
 const chaosMs=await timed("analysis?kind=musical-chaos&mode=listening",v=>{assert.equal(v.entries,count);assert.equal(v.transitions,count-1);});
 const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
 const concentrationMs=await timed("analysis?kind=concentration&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
-console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),first_chunk_changed_bytes_reimport_ms:Math.round(changedDuplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
 
 // Compare the two parser paths on the same input after reporting full-import RSS.

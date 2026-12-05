@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.46 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.47 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -366,3 +366,7 @@ Concurrent identical default-options statistics, analyses and selected metadata 
 ## DEV hybrid history parsing (0.7.46)
 
 History members up to 8 Mi UTF-16 code units use native JSON parsing once, releasing raw records in batches of 512; larger members retain the bounded scanner. Full SHA-256 identity, file-level atomicity and privacy filtering are unchanged. CI compares the native and bounded paths on identical synthetic input and exercises the 2M/5M import and analytics suites. Browser performance depends on the device; no fixed speedup is promised.
+
+## DEV exact history member reimport (0.7.47)
+
+A session-local LRU of at most 256 successful history member summaries uses full SHA-256 of validated member bytes (up to 16 MiB). Identical JSON members, including ZIP members after length and CRC validation, reuse exact eligible/excluded counts, preserving the analytics cache. Changed bytes, larger members and evicted entries take the normal parser/deduplication path. Clear and successful restore reset the index; no filenames, raw file contents or summaries persist beyond the worker session. CI compares byte-identical and changed-byte reimports.

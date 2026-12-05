@@ -41,8 +41,8 @@ export function zipEntries(bytes){
     return out;
 }
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
-export function crc32(bytes){let crc=0xffffffff;for(const b of bytes)crc=crcTable[(crc^b)&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
-export async function extractEntry(entry){
+export function crc32(bytes){let crc=0xffffffff;for(let i=0;i<bytes.length;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
+export async function extractEntryBytes(entry){
     if(!Number.isSafeInteger(entry.length)||entry.length<0||entry.length>MAX_BYTES)throw Error("ZIP member exceeds extraction limits");
     let result;
     if(entry.method===0)result=entry.bytes;
@@ -62,5 +62,6 @@ export async function extractEntry(entry){
         if(size!==entry.length)throw Error("ZIP length or checksum mismatch");
     }
     if(result.length!==entry.length||crc32(result)!==entry.crc)throw Error("ZIP length or checksum mismatch");
-    return decode.decode(result);
+    return result;
 }
+export async function extractEntry(entry){return decode.decode(await extractEntryBytes(entry));}
