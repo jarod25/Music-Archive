@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.51 — ZIP streaming
+
+- Stream bounded compressed byte views instead of a new Blob copy; accumulate CRC32 during decompression.
+- Preserve extraction limits, length/checksum checks and cancellation on failure; reject unsupported methods.
+- Add multi-chunk corruption and parity tests plus same-run ZIP timings.
+
 ## 0.7.50 — stats hot path
 
 - Reuse local-day metadata across consecutive events without changing date filters or ranking semantics.

@@ -19,3 +19,18 @@ await memoryApi("import?filename=Collection0.csv",{method:"POST",body:new Blob([
 const retention=await timed("playlists/1/snapshots?mode=retained",r=>{assert.equal(r.versions,2);assert.equal(r.retained,size-1);assert.equal(r.removed,1);});
 console.log("Collection benchmark "+JSON.stringify({collections,initial_entries:collections*size,import_ms:importMs,genealogy_ms:genealogy,candidates_ms:candidates,diversity_ms:diversity,profiles_ms:profiles,retention_ms:retention,peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
+
+
+import {deflateRawSync} from "node:zlib";
+import {crc32,extractEntryBytes} from "../app/static/local-zip.js";
+const zipRaw=new TextEncoder().encode(csv(0,100000)),zipCompressed=deflateRawSync(zipRaw);
+const zipEntry={method:8,length:zipRaw.length,crc:crc32(zipRaw),bytes:zipCompressed};
+async function zipTrial(streaming){
+    const t=performance.now(),bytes=await extractEntryBytes(zipEntry,streaming),ms=Math.round(performance.now()-t);
+    assert.deepEqual(bytes,zipRaw);return ms;
+}
+const oldZip=[],newZip=[];
+for(const modes of [[false,true],[true,false]]){
+    for(const mode of modes)(mode?newZip:oldZip).push(await zipTrial(mode));
+}
+console.log("ZIP streaming benchmark "+JSON.stringify({bytes:zipRaw.length,compressed_bytes:zipCompressed.length,blob_ms:oldZip,stream_ms:newZip}));

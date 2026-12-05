@@ -1287,3 +1287,23 @@ test("unfiltered playlist pagination preserves source order, growth and page bou
     assert.deepEqual(playlistDetail(p,"artist",50,0),playlistDetail(p,"",50,0));
     assert.equal(JSON.stringify(p),before);
 });
+
+
+import {extractEntryBytes} from "../app/static/local-zip.js";
+test("bounded ZIP stream and incremental checksum preserve multi-chunk members",async()=>{
+    // Deterministic high-entropy bytes force several compressed input chunks.
+    let x=0x12345678;const raw=new Uint8Array(300000);
+    for(let i=0;i<raw.length;i++){x^=x<<13;x^=x>>>17;x^=x<<5;raw[i]=x&255;}
+    const bytes=deflateRawSync(raw),entry={method:8,length:raw.length,crc:crc32(raw),bytes};
+    assert.ok(bytes.length>65536);
+    assert.deepEqual(await extractEntryBytes(entry),raw);
+    assert.deepEqual(await extractEntryBytes(entry,false),raw);
+    for(const streaming of [true,false]){
+        await assert.rejects(()=>extractEntryBytes({...entry,crc:entry.crc^1},streaming),/checksum/);
+        await assert.rejects(()=>extractEntryBytes({...entry,length:raw.length-1},streaming),/length/);
+        await assert.rejects(()=>extractEntryBytes({...entry,length:raw.length+1},streaming),/length/);
+        await assert.rejects(()=>extractEntryBytes({...entry,bytes:bytes.subarray(0,bytes.length-5)},streaming));
+    }
+    assert.deepEqual(await extractEntryBytes({method:0,length:raw.length,crc:crc32(raw),bytes:raw}),raw);
+    await assert.rejects(()=>extractEntryBytes({...entry,method:99}),/compression/);
+});

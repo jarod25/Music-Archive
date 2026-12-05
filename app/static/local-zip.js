@@ -41,27 +41,41 @@ export function zipEntries(bytes){
     return out;
 }
 const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
-export function crc32(bytes){let crc=0xffffffff;for(let i=0;i<bytes.length;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);return (crc^0xffffffff)>>>0;}
-export async function extractEntryBytes(entry){
+function crcUpdate(crc,bytes){for(let i=0;i<bytes.length;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);return crc;}
+export function crc32(bytes){return (crcUpdate(0xffffffff,bytes)^0xffffffff)>>>0;}
+// ZIP bytes belong to the importing worker and are never mutated. Stream bounded
+// views instead of copying the compressed member into a new Blob.
+function memberStream(bytes){
+    let offset=0;
+    return new ReadableStream({pull(controller){
+        if(offset>=bytes.length){controller.close();return;}
+        const end=Math.min(offset+65536,bytes.length);
+        controller.enqueue(bytes.subarray(offset,end));offset=end;
+    }});
+}
+export async function extractEntryBytes(entry,streaming=true){
     if(!Number.isSafeInteger(entry.length)||entry.length<0||entry.length>MAX_BYTES)throw Error("ZIP member exceeds extraction limits");
-    let result;
+    if(entry.method!==0&&entry.method!==8)throw Error("Unsupported ZIP compression");
+    let result,checksum;
     if(entry.method===0)result=entry.bytes;
     else{
         if(typeof DecompressionStream==="undefined")throw Error("This browser cannot decompress ZIP files. Extract and import individual CSV/JSON files.");
         let stream;
-        try{stream=new Blob([entry.bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));}
+        try{stream=(streaming?memberStream(entry.bytes):new Blob([entry.bytes]).stream()).pipeThrough(new DecompressionStream("deflate-raw"));}
         catch{throw Error("Raw DEFLATE is unavailable. Extract the ZIP and import individual files.");}
-        const reader=stream.getReader();result=new Uint8Array(entry.length);let size=0;
+        const reader=stream.getReader();result=new Uint8Array(entry.length);let size=0,crc=0xffffffff,doneReading=false;
         try{
             while(true){
-                const {done,value}=await reader.read();if(done)break;
-                if(size+value.length>entry.length){await reader.cancel();throw Error("ZIP decompressed length exceeds declaration");}
+                const {done,value}=await reader.read();if(done){doneReading=true;break;}
+                if(size+value.length>entry.length)throw Error("ZIP decompressed length exceeds declaration");
                 result.set(value,size);size+=value.length;
+                if(streaming)crc=crcUpdate(crc,value);
             }
-        }finally{reader.releaseLock();}
+        }finally{if(!doneReading)await reader.cancel().catch(()=>{});reader.releaseLock();}
         if(size!==entry.length)throw Error("ZIP length or checksum mismatch");
+        if(streaming)checksum=(crc^0xffffffff)>>>0;
     }
-    if(result.length!==entry.length||crc32(result)!==entry.crc)throw Error("ZIP length or checksum mismatch");
+    if(result.length!==entry.length||(checksum??crc32(result))!==entry.crc)throw Error("ZIP length or checksum mismatch");
     return result;
 }
 export async function extractEntry(entry){return decode.decode(await extractEntryBytes(entry));}
