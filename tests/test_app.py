@@ -454,7 +454,10 @@ def test_playlist_unfiltered_pagination_and_unicode_search(client):
     assert found["total"]==1 and found["tracks"][0]["title"]=="Été"
 
 
-def test_iter_history_records_late_failure_and_encoding(client):
+def test_iter_history_records_late_failure_and_encoding(client, monkeypatch):
+    # Force the large-member scanner so malformed late rows exercise rollback
+    # after at least one batch has been sent to SQLite.
+    monkeypatch.setattr(main, "NATIVE_HISTORY_CHARS", 0)
     from datetime import datetime, timedelta, timezone
     start=datetime(2024,1,1,tzinfo=timezone.utc)
     records=[event((start+timedelta(seconds=i)).isoformat(),1000,title='Song , ] } " \\ '+str(i),extra={"nested":[1,{"x":"[},]"},None]}) for i in range(2050)]
@@ -862,3 +865,32 @@ def test_collection_scope_preserves_exact_ids_and_legacy_fallback(client, monkey
     before=len(calls)
     assert get(kind="search",q="")["total"]==0
     assert len(calls)==before
+
+
+def test_prod_bounded_native_parser_and_legacy_scanner_parity(client, monkeypatch):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    records = [event((start + timedelta(seconds=i)).isoformat(), i, title="日本語 🎵 "+str(i), platform="windows", extra={"nested":[i,"]"]}) for i in range(2100)]
+    raw = json.dumps(records, ensure_ascii=False)
+    for data in (raw, raw.encode(), raw.encode("utf-8-sig"), raw.encode("utf-16")):
+        assert list(main.iter_history_records(data, native_limit=0)) == records
+        assert list(main.iter_history_records(data)) == records
+    for data in (raw[:-1]+",]", raw+" null", '{"ts":"x"}', b'[{"ts":"\\xed\\xa0\\x80"}]'):
+        # The invalid UTF-8 byte sequence is constructed explicitly below.
+        if isinstance(data, bytes):
+            data = bytes([91,34,237,160,128,34,93])
+        for limit in (0, 8*1024*1024):
+            with pytest.raises((ValueError, UnicodeError)):
+                list(main.iter_history_records(data, native_limit=limit))
+    assert upload(client, "native.json", raw.encode()).json()["plays"] == len(records)
+    with sqlite3.connect(main.DB) as c:
+        before = c.execute("SELECT id,ts,title,ms,platform FROM plays ORDER BY id").fetchall()
+        c.execute("UPDATE plays SET platform=NULL WHERE title=?", (records[0]["master_metadata_track_name"],))
+    monkeypatch.setattr(main, "NATIVE_HISTORY_CHARS", 0)
+    extra = event("2025-01-01T00:00:00Z", 5, title="New", platform="ios")
+    result = upload(client, "scanner.json", json.dumps(records+[extra]).encode()).json()
+    assert result["plays"] == 1
+    with sqlite3.connect(main.DB) as c:
+        after = c.execute("SELECT id,ts,title,ms,platform FROM plays WHERE title!='New' ORDER BY id").fetchall()
+    assert before == after
