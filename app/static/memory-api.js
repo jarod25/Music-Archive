@@ -5,7 +5,7 @@ import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
 import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
-import {qualityReducer} from "./research.js";
+import {qualityReducer,chronologicalView} from "./research.js";
 import {concentrationReducer} from "./concentration.js";
 import {incrementalTask} from "./prefetch.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
@@ -17,12 +17,14 @@ let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
 function historyOrder(kind){
-    if(orderKind===kind&&orderedIndex)return orderedIndex;
+    // Already ordered imports need neither a reference array nor a sort.
+    if(kind==="chronology"&&events.chronological)return chronologicalView(events.values());
+    if(orderKind===kind&&orderedIndex)return kind==="chronology"?chronologicalView(orderedIndex):orderedIndex;
     invalidateOrder();
     const rows=[...events.values()];
     if(kind==="journal")rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:compareEventIds(a,b));
-    else{let sorted=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){sorted=false;break;}if(!sorted)rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);}
-    orderedIndex=rows;orderKind=kind;return rows;
+    else rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    orderedIndex=rows;orderKind=kind;return kind==="chronology"?chronologicalView(rows):rows;
 }
 const versions=new Map(),wrappedDetails=new Map();
 const cache=boundedCache();let pool=metadataPool();

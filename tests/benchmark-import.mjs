@@ -42,6 +42,7 @@ const metricSwitchMs=await timed("stats?metric=plays&tz=Asia%2FTokyo",v=>assert.
 const parisMs=await timed("stats?tz=Europe%2FParis",v=>assert.equal(v.total_ms,count*1000));
 const journalMs=await timed("analysis?kind=journal",v=>{assert.equal(v.total,count);assert.equal(v.rows.length,Math.min(count,50));});
 const journalPageMs=await timed("analysis?kind=journal&offset=50",v=>assert.equal(v.total,count));
+const journalFarPageMs=await timed("analysis?kind=journal&offset="+Math.max(0,count-50),v=>assert.equal(v.total,count));
 const insightsMs=await timed("analysis?kind=insights",v=>assert.equal(v.plays,count));
 const qualityMs=await timed("analysis?kind=quality",v=>assert.equal(v.history.events,count));
 const collectionMs=await timed("analysis?kind=collection-listening&mode=outside",v=>assert.equal(v.history_events,count));
@@ -50,5 +51,5 @@ const profileMs=await timed("analysis?kind=musical-profile&mode=eras",v=>assert.
 const chaosMs=await timed("analysis?kind=musical-chaos&mode=listening",v=>{assert.equal(v.entries,count);assert.equal(v.transitions,count-1);});
 const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
 const concentrationMs=await timed("analysis?kind=concentration&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
-console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
