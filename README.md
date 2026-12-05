@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.35 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.36 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -322,3 +322,7 @@ DEV's six-entry LRU now also uses an 8 MiB conservative serialized-size estimate
 ## Bulk classifications (0.7.35)
 
 DEV classifications accept an explicit UTF-8 CSV with exactly four named columns `identity,dimension,label,source` (any order; standard comma-separated quoting). Download the empty template from Music research → classifications. Each record must have an exact track identity, one of `genre`, `subgenre`, `language`, a nonempty label and source. Import validates the complete batch in the worker and merges by exact identity/dimension, replacing matched entries, preserving unrelated notes, reporting added/updated/unchanged counts and invalidating cached analysis. Duplicate pairs or malformed records reject the whole batch; no inferred classifications. Limits remain 60k classifications and 16 MiB notes. PROD stays read-only: export the validated JSON and explicitly import offline if you intend it to be public.
+
+## Listening concentration (0.7.36)
+
+Research measures how observed positive-duration music listening is distributed across exact tracks or known artists, weighted by elapsed listening milliseconds or positive events. Global and local-year summaries include top 1/5/10/25% identity shares (ceil to whole identities), top ten identity share, counts needed to reach 50% and 80% of known weight, reciprocal Simpson concentration, normalized Shannon entropy and Gini. Artist coverage is known weight / all positive music weight, not assumed complete. No inference of global popularity or genres. The shared reducer streams PROD events and uses maps of observed identities and year memberships, sorted once per summary. CI benchmarks the endpoint and checks reference calculations and edition parity.

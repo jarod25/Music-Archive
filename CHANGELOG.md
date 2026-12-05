@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.36 — observed listening concentration
+
+- Add global and annual track/artist weight concentration with top-percent shares, Gini, effective identities, entropy and 50%/80% thresholds.
+- Explicit known-weight coverage and positive-only definitions; shared streamed reducer, page cache and bilingual UI.
+- Test exact formulas, timezone boundaries, unknown metadata, order independence and large-history benchmarks.
+
 ## 0.7.35 — bulk sourced classification import
 
 - Import explicit UTF-8 classification CSV in DEV with exact identities and mandatory provenance.
