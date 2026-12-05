@@ -32,16 +32,26 @@ export function compareEventIds(a,b){
 }
 export class CompactEventStore{
     #rows=new Map();
+    #chronological=true;
+    #last=null;
     get size(){return this.#rows.size;}
+    get chronological(){return this.#chronological;}
     has(id){return this.#rows.has(packDigest(id));}
     get(id){return this.getPacked(packDigest(id));}
     getPacked(digest){return this.#rows.get(digest);}
     set(id,event){return this.setPacked(packDigest(id),event);}
     setPacked(digest,event){
         if(typeof digest!=="string"||digest.length!==32||/[^\x00-\xff]/.test(digest))throw Error("Invalid packed event identity");
+        const previous=this.#rows.get(digest);
+        if(previous){
+            if(previous.ts!==event.ts)this.#chronological=false;
+        }else{
+            if(this.#last!==null&&event.ts<this.#last)this.#chronological=false;
+            this.#last=event.ts;
+        }
         this.#rows.set(digest,new CompactEvent(digest,event));
         return this;
     }
     values(){return this.#rows.values();}
-    clear(){this.#rows.clear();}
+    clear(){this.#rows.clear();this.#chronological=true;this.#last=null;}
 }

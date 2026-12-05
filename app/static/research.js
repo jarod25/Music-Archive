@@ -110,7 +110,14 @@ export function candidates(p,s={}){
     rows.sort((a,b)=>b.identities-a.identities||cmp(a.title,b.title)||cmp(a.key,b.key));
     return {identities:identities.size,repeated_identities,isrc_groups:counts.isrc,metadata_groups:counts.metadata,family_groups:counts.family,local_groups:counts.local,...page(rows,s)};
 }
+// Only the internal adapter marks an iterable whose order it has established.
+const orderedViews=new WeakSet();
+export function chronologicalView(iterable){
+    const view={[Symbol.iterator]:()=>iterable[Symbol.iterator]()};
+    orderedViews.add(view);return view;
+}
 export function chronological(events){
+    if(orderedViews.has(events))return events;
     if(Array.isArray(events)){let ready=true;for(let i=1;i<events.length;i++)if(events[i].ts<events[i-1].ts){ready=false;break;}if(ready)return events;}
     const rows=[...events];let ready=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){ready=false;break;}if(!ready)rows.sort((a,b)=>cmp(a.ts,b.ts));return rows;
 }

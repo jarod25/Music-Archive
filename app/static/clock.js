@@ -32,9 +32,32 @@ export function localClock(tz="UTC",withHour=false){
         };
         // If this runtime disagrees with the historical rule, use its Intl data.
         if([start,Date.UTC(2000,6,1),Date.UTC(2024,0,1),Date.UTC(2026,6,1),end-1].every(t=>general(new Date(t).toISOString())===shifted(t))){
+            let previousDay="",nextDay="",validDay="",dayValid=false;
+            const hours=Array.from({length:24},(_,h)=>String((h+9)%24).padStart(2,"0"));
+            const canonicalUTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
             return ts=>{
-                const instant=Date.parse(ts);
-                return instant>=start&&instant<end?shifted(instant):general(ts);
+                // Only canonical normalized timestamps in the same documented
+                // interval use the string path. Preserve the general fallback.
+                if(typeof ts==="string"&&ts>="1970-01-01T00:00:00.000Z"&&ts<"2027-01-01T00:00:00.000Z"&&canonicalUTC.test(ts)){
+                    const day=ts.slice(0,10),hour=Number(ts.slice(11,13));
+                    if(validDay!==day){
+                        validDay=day;
+                        const t=Date.parse(day+"T00:00:00Z");
+                        dayValid=Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===day;
+                    }
+                    if(dayValid&&hour>=0&&hour<24&&Number(ts.slice(14,16))<60&&Number(ts.slice(17,19))<60){
+                        let localDay=day;
+                        if(hour>=15){
+                            if(previousDay!==day){
+                                previousDay=day;
+                                nextDay=new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+                            }
+                            localDay=nextDay;
+                        }
+                        return withHour?localDay+" "+hours[hour]:localDay;
+                    }
+                }
+                return general(ts);
             };
         }
     }

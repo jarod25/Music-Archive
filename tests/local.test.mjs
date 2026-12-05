@@ -1086,3 +1086,45 @@ test("compact import staging preserves the same full digest and enrichment",asyn
     assert.equal(dup.enriched.get(digest),"windows");
     assert.throws(()=>store.setPacked("x".repeat(31),row),/Invalid packed/);
 });
+
+
+import {chronological,chronologicalView} from "../app/static/research.js";
+test("ordered event store tracks monotonic insertions and resets safely",()=>{
+    const s=new CompactEventStore(),a="01".repeat(32),b="02".repeat(32),c="03".repeat(32);
+    s.set(a,{ts:"2024-01-01"});s.set(b,{ts:"2024-01-01"});s.set(c,{ts:"2024-02-01"});
+    assert.equal(s.chronological,true);
+    const view=chronologicalView(s.values());assert.strictEqual(chronological(view),view);
+    assert.deepEqual([...view].map(e=>e.id),[a,b,c]);
+    s.set(a,{ts:"2025-01-01"});assert.equal(s.chronological,false);
+    s.clear();assert.equal(s.chronological,true);
+    s.set(a,{ts:"2025-01-01"});s.set(b,{ts:"2024-01-01"});
+    assert.equal(s.chronological,false);
+    assert.deepEqual(chronological(s.values()).map(e=>e.id),[b,a]);
+});
+test("unfiltered journal returns page directly with exact total and filtered fallback",()=>{
+    const events=Array.from({length:125},(_,i)=>({id:i.toString(16).padStart(64,"0"),ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),title:i%2?"A":"B",artist:"X",ms:1000}));
+    const sorted=events.slice().reverse();
+    const page=listeningJournal(sorted,{offset:50},true);
+    assert.equal(page.total,125);assert.equal(page.rows.length,50);assert.equal(page.rows[0].ts,sorted[50].ts);
+    assert.deepEqual(listeningJournal(events,{offset:50}),page);
+    const filtered=listeningJournal(sorted,{q:"A",offset:50},true);
+    assert.equal(filtered.total,62);assert.equal(filtered.rows.length,12);
+    assert.equal(listeningJournal(sorted,{year:"2025"},true).total,0);
+    assert.throws(()=>listeningJournal(sorted,{tz:"invalid"},true));
+});
+test("DEV chronological fast path and unordered reimport have identical results",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:90},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*7200000).toISOString(),ms_played:1000+i,master_metadata_track_name:"Track "+i%3,master_metadata_album_artist_name:"Artist "+i%2,spotify_track_uri:"spotify:track:"+i%3}));
+        const put=r=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(r)])});
+        const paths=["analysis?kind=history","analysis?kind=insights","analysis?kind=archaeology","analysis?kind=lifecycle","analysis?kind=musical-chaos&mode=listening"];
+        await put(rows);
+        const first=await Promise.all(paths.map(p=>memoryApi(p)));
+        clearMemory();await put([...rows].reverse());
+        const second=await Promise.all(paths.map(p=>memoryApi(p)));
+        assert.deepEqual(second,first);
+        const saved=await memoryApi("backup?format=gzip");clearMemory();
+        await memoryApi("restore",{method:"POST",body:saved});
+        assert.deepEqual(await Promise.all(paths.map(p=>memoryApi(p))),first);
+    }finally{clearMemory();}
+});

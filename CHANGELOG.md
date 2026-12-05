@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.44 — chronological DEV streaming and journal paging
+
+- Avoid full chronological reference arrays for ordered imports; reuse verified sorted order otherwise.
+- Read unfiltered journal pages directly from the descending index; preserve exact filtered scans and validation.
+- Reuse Tokyo calendar-day conversion for canonical timestamps in the established fixed-offset interval.
+- Add ordered/unordered/restore parity and far-page benchmarks.
+
 ## 0.7.43 — compact DEV event identities
 
 - Retain complete 256-bit digests in compact private event keys; preserve exact external IDs, journal tie order and backup compatibility.

@@ -334,10 +334,15 @@ export function listeningJournal(events,params={},presorted=false){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
     const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
+    const project=e=>({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle});
+    // Time zone validation above still applies. With no filters, every event
+    // qualifies, so page access needs no full history scan.
+    if(Array.isArray(ordered)&&!q&&(!params.year||params.year==="all")&&!params.since&&!params.until)
+        return {total:ordered.length,offset,page_size:50,rows:ordered.slice(offset,offset+50).map(project)};
     const rows=[];let total=0;
     for(const e of ordered){
         if(!inPeriod(dayOf(e.ts),params)||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
-        if(total>=offset&&rows.length<50)rows.push({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle});
+        if(total>=offset&&rows.length<50)rows.push(project(e));
         total++;
     }
     return {total,offset,page_size:50,rows};
