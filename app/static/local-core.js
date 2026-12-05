@@ -11,8 +11,23 @@ export const number = v => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.max(0, Math.min(MAX_MS, Math.trunc(n))) : 0;
 };
+// Canonical Spotify UTC timestamps dominate history imports. Validate the
+// Gregorian calendar and time fields directly before accepting the input.
+// Non-canonical strings retain the existing Date-based normalization.
+const canonicalUTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 export function timestamp(v) {
-    if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
+    if(typeof v!=="string")return null;
+    if((v.length===20||v.length===24)&&canonicalUTC.test(v)){
+        const pair=i=>(v.charCodeAt(i)-48)*10+v.charCodeAt(i+1)-48;
+        const y=pair(0)*100+pair(2),m=pair(5),d=pair(8),hour=pair(11);
+        const leap=y%4===0&&(y%100!==0||y%400===0);
+        const max=m===2?(leap?29:28):m===4||m===6||m===9||m===11?30:31;
+        if(!y||m<1||m>12||d<1||d>max||pair(14)>59||pair(17)>59)return null;
+        if(hour<24)return v.length===24?v:v.slice(0,19)+".000Z";
+        // Date accepts exactly 24:00:00 and normalizes to the next day.
+        // Leave this uncommon case, and invalid hours, to the old path.
+    }
+    if (!/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
     const day=v.slice(0,10),check=new Date(day+"T00:00:00Z");
     if(day.startsWith("0000")||!Number.isFinite(check.getTime())||check.toISOString().slice(0,10)!==day)return null;
     const candidate = /(?:Z|[+-]\d{2}:\d{2})$/i.test(v) ? v : v + (v.length === 10 ? "T00:00:00Z" : "Z");
@@ -119,8 +134,15 @@ const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"));
 async function hashBatch(batch,enc){
     return Promise.all(batch.map(async ({identity,...e})=>{
         const bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(identity)));
-        const id=typeof bytes.toHex==="function"?bytes.toHex():Array.from(bytes,b=>hex[b]).join("");
-        return {...e,id};
+        let id;
+        if(typeof bytes.toHex==="function")id=bytes.toHex();
+        else{
+            const parts=new Array(bytes.length);
+            for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
+            id=parts.join("");
+        }
+        // The rest object is freshly allocated; no second spread is needed.
+        e.id=id;return e;
     }));
 }
 export async function fingerprint(events){
@@ -182,9 +204,10 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         }
         done+=data.length;
         for(const e of await hashBatch(batch,enc)){
-            if(existing.has(e.id)||staged.has(e.id)){
+            const previous=existing.get(e.id);
+            if(previous||staged.has(e.id)){
                 duplicates++;
-                if(existing.has(e.id)&&!existing.get(e.id).platform&&e.platform)enriched.set(e.id,e.platform);
+                if(previous&&!previous.platform&&e.platform)enriched.set(e.id,e.platform);
             }else staged.set(e.id,e);
         }
         if(done===total||done%8192===0)report({stage:"history",done,total});
