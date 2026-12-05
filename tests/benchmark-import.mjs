@@ -2,7 +2,7 @@
 // The Node process peak RSS includes fixture generation, parsing, hashing, storage and stats.
 import assert from "node:assert/strict";
 import {memoryApi,clearMemory} from "../app/static/memory-api.js";
-import {timestamp} from "../app/static/local-core.js";
+import {timestamp,collectHistory} from "../app/static/local-core.js";
 const count=Number(process.argv[2]||100000),chunkSize=25000,distinct=Number(process.argv[3]||3000);
 if(![3000,100000].includes(distinct))throw Error("Choose 3000 or 100000 track identities");
 const artistCount=distinct===3000?500:10000;
@@ -53,3 +53,13 @@ const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.e
 const concentrationMs=await timed("analysis?kind=concentration&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
 console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
+
+// Compare the two parser paths on the same input after reporting full-import RSS.
+const sample=JSON.stringify(Array.from({length:25000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i%distinct,master_metadata_album_artist_name:"Artist "+i%artistCount,spotify_track_uri:"spotify:track:"+i%distinct})));
+async function parserTrial(limit){
+    const t=performance.now(),r=await collectHistory(sample,new Map(),undefined,undefined,limit);
+    assert.equal(r.staged.size,25000);return {ms:Math.round(performance.now()-t),ids:[...r.staged.keys()]};
+}
+const boundedTrial=await parserTrial(0),nativeTrial=await parserTrial(undefined);
+assert.deepEqual(nativeTrial.ids,boundedTrial.ids);
+console.log("History parser benchmark "+JSON.stringify({events:25000,characters:sample.length,bounded_ms:boundedTrial.ms,native_ms:nativeTrial.ms}));
