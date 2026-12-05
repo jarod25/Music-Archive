@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.56 — prefetch promotion
+
+- Finish an exactly matching in-progress speculative analysis instead of discarding completed work.
+- Preserve canonical cache keys, mutation barriers, cancellation, bounded memory and ordinary-read fallback.
+- Add deterministic scheduler and result/invalidation parity tests.
+
 ## 0.7.55 — joined digest batches
 
 - Join Web Crypto promises once per owned import batch rather than wrapping each digest in another async function.
