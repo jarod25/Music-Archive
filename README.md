@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.56 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.57 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -406,3 +406,7 @@ Owned import rows join the existing Web Crypto digest promises once per bounded 
 ## DEV prefetch promotion (0.7.56)
 
 When a user requests the exact analysis already being cooperatively warmed, the worker takes ownership of that reducer and finishes it rather than repeating its completed steps. Matching uses the actual canonical cache key. Unrelated requests, writes and hidden tabs cancel speculation; errors or uncached results fall back to the ordinary exact read. No archive copy or persistent storage is introduced.
+
+## PROD import hot path (0.7.57)
+
+Owner imports use bounded native JSON parsing for members up to 8 Mi UTF-16-independent Python characters and retain incremental scanning for larger members. Strict UTF-8 decoding and legacy BOM handling remain intact. All-new SQLite insertion batches skip redundant platform enrichment updates; mixed batches retain legacy enrichment. Tests verify exact persisted identities and rollback on the forced scanner path.
