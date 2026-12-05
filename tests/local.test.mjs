@@ -1373,3 +1373,19 @@ test("owned compact staging transfers exact rows atomically and preserves chrono
     assert.deepEqual([...actual.values()].map(e=>e.toJSON()),before);
     await assert.rejects(()=>collectHistory("[]",new Map(),undefined,undefined,undefined,true,true,{compactRows:true}),/Compact staging/);
 });
+
+
+test("joined digest batches preserve exact order, identities and compact serialization",async()=>{
+    const rows=Array.from({length:2200},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:i%11===0?null:i%5?"日本語 🎵 "+i:"界".repeat(1500)+i,platform:"windows",reason_start:"clickrow"}));
+    const raw=JSON.stringify(rows.concat(rows.slice(30,80))),expected=await fingerprint(parseHistory(raw).events);
+    const unique=[...new Map(expected.map(e=>[e.id,e])).values()];
+    for(const compactRows of [false,true]){
+        const a=new CompactEventStore(),b=new CompactEventStore();
+        const joined=await collectHistory(raw,a,undefined,undefined,0,true,true,{compactRows,joinDigests:true});
+        const reference=await collectHistory(raw,b,undefined,undefined,0,true,true,{compactRows,joinDigests:false});
+        assert.deepEqual(joined,reference);
+        if(compactRows)a.commitStaged(joined.staged);else for(const [id,e] of joined.staged)a.setPacked(id,e);
+        assert.deepEqual([...a.values()].map(e=>({...e.toJSON()})),unique.map(e=>({...e})));
+        assert.equal(joined.duplicates,rows.slice(30,80).filter(e=>e.master_metadata_track_name).length);
+    }
+});

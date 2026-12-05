@@ -132,3 +132,20 @@ async function compactStageTrial(compactRows){
 const stagedCopy=await compactStageTrial(false),stagedOwned=await compactStageTrial(true);
 assert.deepEqual(stagedCopy.ids,stagedOwned.ids);
 console.log("Compact staging benchmark "+JSON.stringify({events:25000,copy_parse_ms:stagedCopy.parse_ms,copy_commit_ms:stagedCopy.commit_ms,owned_parse_ms:stagedOwned.parse_ms,owned_commit_ms:stagedOwned.commit_ms}));
+
+
+async function digestJoinTrial(joinDigests){
+    const profile={},store=new CompactEventStore(),t=performance.now();
+    const r=await collectHistory(sample,store,undefined,undefined,undefined,true,true,{compactRows:true,joinDigests,profile});
+    const ms=Math.round(performance.now()-t);
+    assert.equal(r.staged.size,25000);
+    return {ms,hash_ms:Math.round(profile.hash_ms),ids:[...r.staged.keys()]};
+}
+const perEvent=[],joinedBatch=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=await digestJoinTrial(modes[0]),b=await digestJoinTrial(modes[1]);
+    assert.deepEqual(a.ids,b.ids);
+    (modes[0]?joinedBatch:perEvent).push({ms:a.ms,hash_ms:a.hash_ms});
+    (modes[1]?joinedBatch:perEvent).push({ms:b.ms,hash_ms:b.hash_ms});
+}
+console.log("Digest batch join benchmark "+JSON.stringify({events:25000,per_event:perEvent,joined:joinedBatch}));

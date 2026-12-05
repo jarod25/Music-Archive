@@ -172,19 +172,34 @@ function hashIdentity(identity,enc,scratch){
     }
     return crypto.subtle.digest("SHA-256",enc.encode(identity));
 }
-async function hashBatch(batch,enc,packed=false,identities=null,scratch=null,compactRows=false){
-    return Promise.all(batch.map(async (e,i)=>{
-        const bytes=new Uint8Array(await hashIdentity(identities?identities[i]:e.identity,enc,scratch));
-        let id;
-        if(packed)id=String.fromCharCode(...bytes);
-        else if(typeof bytes.toHex==="function")id=bytes.toHex();
-        else{
-            const parts=new Array(bytes.length);
-            for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
-            id=parts.join("");
+function digestId(buffer,packed){
+    const bytes=new Uint8Array(buffer);
+    if(packed)return String.fromCharCode(...bytes);
+    if(typeof bytes.toHex==="function")return bytes.toHex();
+    const parts=new Array(bytes.length);
+    for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
+    return parts.join("");
+}
+async function hashBatch(batch,enc,packed=false,identities=null,scratch=null,compactRows=false,joinDigests=true){
+    if(identities&&joinDigests){
+        // Owned rows already exist. Join the Web Crypto promises once, then fill
+        // their exact IDs synchronously instead of allocating an async wrapper
+        // promise and continuation for every event.
+        const pending=identities.map(identity=>{
+            try{return hashIdentity(identity,enc,scratch);}
+            catch(error){return Promise.reject(error);}
+        });
+        const digests=await Promise.all(pending);
+        for(let i=0;i<batch.length;i++){
+            const id=digestId(digests[i],packed);
+            if(compactRows)batch[i].digest=id;else batch[i].id=id;
         }
-        // Public fingerprint() still returns independent rows without mutating its input.
+        return batch;
+    }
+    return Promise.all(batch.map(async (e,i)=>{
+        const id=digestId(await hashIdentity(identities?identities[i]:e.identity,enc,scratch),packed);
         if(identities){if(compactRows)e.digest=id;else e.id=id;return e;}
+        // Public fingerprint() still returns independent rows without mutating its input.
         return {ts:e.ts,uri:e.uri,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle,country:e.country,platform:e.platform,id};
     }));
 }
@@ -254,7 +269,7 @@ function historySource(input,nativeLimit,batchSize){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false}={}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true}={}){
     // Diagnostic knobs are bounded, internal-only; the production default stays 512.
     if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
     const now=profile?()=>performance.now():null;
@@ -279,7 +294,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         }
         done+=data.length;
         if(profile){const t=now();profile.normalize_ms+=t-phase;phase=t;}
-        const hashed=await hashBatch(batch,enc,packed,identities,scratch,compactRows);
+        const hashed=await hashBatch(batch,enc,packed,identities,scratch,compactRows,joinDigests);
         if(profile){const t=now();profile.hash_ms+=t-phase;phase=t;}
         for(const e of hashed){
             const id=compactRows?e.digest:e.id,previous=lookup(id);
