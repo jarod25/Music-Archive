@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.30 — compressed portable backups
+
+- Optional streamed gzip backup export and magic-byte-based streaming restore.
+- Bound compressed and expanded byte counts, keep plain JSON compatibility and atomic validation.
+- Prevent simultaneous manual backup operations; test gzip corruption, bounds and large synthetic roundtrip.
+
 ## 0.7.29 — packed analysis transport
 
 - Batch fixed-width normalized SQLite event rows over the internal subprocess bridge.

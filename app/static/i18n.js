@@ -1,5 +1,8 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Download compressed backup":"Télécharger la sauvegarde compressée",
+    "Compressed backups are unavailable in this browser.":"Les sauvegardes compressées ne sont pas disponibles dans ce navigateur.",
+    "Expanded backup exceeds 2 GiB.":"La sauvegarde décompressée dépasse 2 Gio.",
 "Listening lifecycle":"Cycle de vie des écoutes",
 "Return cohorts":"Cohortes de retour",
 "First observed listening is not necessarily discovery. Only a later positive observation counts as a return.":"La première écoute observée n’est pas forcément une découverte. Seule une observation positive ultérieure compte comme un retour.",

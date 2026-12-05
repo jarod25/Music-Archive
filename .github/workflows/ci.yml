@@ -48,6 +48,8 @@ jobs:
         run: node --max-old-space-size=2048 tests/benchmark-collections.mjs
       - name: Large portable backup roundtrip
         run: node --max-old-space-size=4096 tests/benchmark-backup.mjs 500000
+      - name: Large compressed backup roundtrip
+        run: node --max-old-space-size=4096 tests/benchmark-backup.mjs 500000 gzip
       - name: Large-event production import and analysis benchmark
         run: |
           if [ "$BENCHMARK_EVENTS" = 5000000 ]; then export MUSIC_ARCHIVE_NODE_HEAP_MIB=3072; fi

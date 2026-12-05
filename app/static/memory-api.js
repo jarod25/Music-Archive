@@ -5,7 +5,7 @@ import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
 import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis,listeningJournal} from "./analytics.js";
-import {makeBackup,validateBackup} from "./backup.js";
+import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
@@ -132,7 +132,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],Object.fromEntries(p),notes);
     });
     if(route==="backup"&&demoActive)throw Error("Demo data cannot be saved as a personal backup.");
-    if(route==="backup")return makeBackup(snapshot());
+    if(route==="backup")return p.get("format")==="gzip"?makeCompressedBackup(snapshot()):makeBackup(snapshot());
     if(route==="restore"&&options.method==="POST"){
         const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern});
         clearMemory();pool=restoredPool;events=s.events;notes=s.research_notes||emptyNotes();

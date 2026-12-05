@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.29 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.30 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -298,3 +298,7 @@ DEV keeps at most one sorted event-reference index, switching between stable chr
 ## Packed internal analysis transport (0.7.29)
 
 SQLite analysis rows travel to the Node subprocess as fixed-width JSON arrays in batches of at most 256 records, eliminating repeated property names and millions of per-row writes. The child validates batch shape and chronological order and reconstructs the same normalized records. Legacy object NDJSON and JSON inputs remain supported; this is internal transport, not a change to public APIs, backup formats, or SQLite data. CI compares both encodings and exercises batch boundaries and malformed input. Performance improvements must be assessed from benchmark logs rather than assumed.
+
+## Compressed portable backups (0.7.30)
+
+DEV optionally exports a gzip-compressed copy of the same version-2 JSON backup (`.json.gz`). Browser-native compression is streamed from bounded serialization chunks; no complete uncompressed JSON Blob is created. Restore detects gzip by magic bytes, not extension, and streams decompression through the existing transactional validator. Compressed input/output remains limited to 600 MiB and expanded content to 2 GiB; individual parser values retain their existing limit. Plain JSON compatibility is unchanged. The compressed Blob and restored event store still require memory; large restores may exceed device capacity, particularly when replacing a populated session. Compression is not encryption. The regular CI tests a 500k-event compressed roundtrip; five-million-event backup capacity is not yet established by that test. Keep original exports.
