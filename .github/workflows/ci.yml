@@ -42,6 +42,10 @@ jobs:
       - run: python -m pytest -q
       - run: for f in app/static/*.js; do node --check "$f" || exit 1; done
       - run: node --test tests/local.test.mjs
+      - name: Isolated event representation benchmark
+        run: |
+          node --expose-gc tests/benchmark-event-store.mjs legacy 500000
+          node --expose-gc tests/benchmark-event-store.mjs compact 500000
       - name: Large-event import and analysis benchmark
         run: |
           heap=4096

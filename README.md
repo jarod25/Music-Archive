@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.42 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.43 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -350,3 +350,7 @@ After a successful eligible view has been displayed for one second, DEV can oppo
 ## DEV import hot path (0.7.42)
 
 Canonical UTC ISO timestamps are validated directly against Gregorian calendar and time-field constraints, returning the original normalized string when possible. The existing Date-based path remains for offsets, unusual timestamps and other valid legacy formats. SHA-256 identity input and output are unchanged; reduce transient object copies and duplicate-map lookups. A same-run timestamp microbenchmark compares the previous and current normalization, alongside the full 2M/5M import benchmark. The microbenchmark is not an end-to-end import speedup guarantee. Prefetched cache entries remain lower eviction priority until requested. Exact legacy parser equivalence, leap years, boundary times, fingerprint compatibility and speculative-cache promotion are covered by regression tests.
+
+## Compact DEV event identities (0.7.43)
+
+The private DEV store packs each SHA-256 identity into 32 Latin-1 code units rather than retaining a 64-character hexadecimal string. The stored event and map share the packed key; the full lowercase hex identity is reconstructed for backup serialization and exact lookups. Journal timestamp ties compare packed keys in the same order as hexadecimal IDs. DEV import staging receives packed digests directly from Web Crypto, avoiding hexadecimal round trips; public parser/backup helpers retain the original ordinary event shape; restore validates directly into a new compact store before atomic replacement. No fingerprint truncation, schema migration, persistent storage, or change to portable JSON/GZIP. Actual JS heap savings depend on engine representation; CI measures isolated 500k-event legacy/compact stores in separate processes and repeats the full scale suite. This is a conservative intermediate step, not yet a columnar event store.

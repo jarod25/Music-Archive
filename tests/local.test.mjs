@@ -1030,3 +1030,59 @@ test("foreground cache pressure removes unused speculative results first",()=>{
     d.getOrCompute("a",()=>1);d.storeIfRoom("warm",2);assert.equal(d.getOrCompute("warm",()=>3),2);
     d.getOrCompute("b",()=>4);assert.equal(d.has("warm"),true);assert.equal(d.has("a"),false);
 });
+
+
+import {CompactEventStore,packDigest,unpackDigest,compareEventIds} from "../app/static/event-store.js";
+test("compact digests retain all bits, exact ordering and portable JSON",()=>{
+    const ids=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0").repeat(32));
+    const store=new CompactEventStore();
+    const row={ts:"2024-01-01T00:00:00.000Z",uri:"spotify:track:a",title:"A",artist:null,album:null,ms:1000,skipped:false,shuffle:null,country:null,platform:null};
+    for(const id of ids){
+        assert.equal(packDigest(id).length,32);assert.equal(unpackDigest(packDigest(id)),id);
+        store.set(id,{...row,id});assert.ok(store.has(id));
+    }
+    assert.equal(store.size,256);
+    const sorted=[...store.values()].reverse().sort(compareEventIds);
+    assert.deepEqual(sorted.map(r=>r.id),ids);
+    assert.deepEqual(JSON.parse(JSON.stringify(sorted[0])),{...row,id:ids[0]});
+    store.get(ids[0]).platform="windows";
+    assert.equal(JSON.parse(JSON.stringify(store.get(ids[0]))).platform,"windows");
+    assert.throws(()=>packDigest("invalid"),/Invalid event identity/);
+    store.clear();assert.equal(store.size,0);
+});
+test("compact DEV store preserves deduplication, journal ties and portable restore",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:80},(_,i)=>({ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Track "+i,spotify_track_uri:"spotify:track:"+i}));
+        const raw=JSON.stringify(rows),expected=await fingerprint(parseHistory(raw).events);
+        const put=()=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])});
+        assert.equal((await put()).plays,80);assert.equal((await put()).duplicates,80);
+        const journal=await memoryApi("analysis?kind=journal");
+        assert.deepEqual(journal.rows.map(r=>r.title),expected.slice().sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0).slice(0,50).map(r=>r.title));
+        const plain=await memoryApi("backup"),s=await validateBackup(plain);
+        assert.deepEqual(s.events.map(r=>r.id),expected.map(r=>r.id));
+        assert.ok(!JSON.stringify(s).includes('"digest"'));
+        const gzip=await memoryApi("backup?format=gzip");
+        clearMemory();await memoryApi("restore",{method:"POST",body:gzip});
+        assert.equal((await put()).duplicates,80);
+        assert.deepEqual(await memoryApi("analysis?kind=journal"),journal);
+        assert.equal((await memoryApi("stats")).events,80);
+    }finally{clearMemory();}
+});
+
+
+test("compact import staging preserves the same full digest and enrichment",async()=>{
+    const store=new CompactEventStore(),raw=JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a",platform:"windows"}]);
+    const old=(await fingerprint(parseHistory(raw).events))[0];
+    const staged=await collectHistory(raw,store);
+    assert.equal(staged.staged.size,1);
+    const [digest,row]=staged.staged.entries().next().value;
+    assert.equal(unpackDigest(digest),old.id);
+    store.setPacked(digest,row);
+    assert.equal(store.get(old.id).id,old.id);
+    store.get(old.id).platform=null;
+    const dup=await collectHistory(raw,store);
+    assert.equal(dup.duplicates,1);assert.equal(dup.staged.size,0);
+    assert.equal(dup.enriched.get(digest),"windows");
+    assert.throws(()=>store.setPacked("x".repeat(31),row),/Invalid packed/);
+});

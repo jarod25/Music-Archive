@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.43 — compact DEV event identities
+
+- Retain complete 256-bit digests in compact private event keys; preserve exact external IDs, journal tie order and backup compatibility.
+- Restore directly into compact storage while preserving transactional validation.
+- Add isolated legacy/compact heap comparison and full scale checks.
+
 ## 0.7.42 — DEV import hot path
 
 - Fast canonical UTC validation without allocating two Date objects per event; retain legacy fallback and fingerprint format.

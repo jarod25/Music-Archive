@@ -75,13 +75,13 @@ export async function makeCompressedBackup(s){
         reader.releaseLock();
     }
 }
-export async function validateBackup(body,{asMap=false,intern=v=>v}={}){
+export async function validateBackup(body,{asMap=false,intern=v=>v,eventStore=new Map()}={}){
     if(!(body instanceof Blob)||body.size>MAX)fail();
     const magic=new Uint8Array(await body.slice(0,2).arrayBuffer()),gzip=magic[0]===0x1f&&magic[1]===0x8b;
     if(gzip&&typeof DecompressionStream!=="function")throw Error("Compressed backups are unavailable in this browser.");
     const stream=gzip?body.stream().pipeThrough(new DecompressionStream("gzip")):body.stream();
     const names=new Set(),ids=new Set(),years=new Set(),albumIds=new Set(),snapshotIds=new Set(),detailYears=new Set();
-    const playlists=[],eventMap=new Map(),wrapped=[],albums=[],history=[],wrapped_details=[];
+    const playlists=[],eventMap=eventStore,wrapped=[],albums=[],history=[],wrapped_details=[];
     const metadata=Object.create(null),present=new Set();
     const handlers={
         playlists(p){
