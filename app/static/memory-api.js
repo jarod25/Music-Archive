@@ -3,7 +3,7 @@ import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./rese
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSummary,playlistDetail} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail} from "./local-core.js";
 import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
@@ -126,7 +126,15 @@ export async function memoryApi(path,options={},report=()=>{}){
         if(!playlist)throw Error("Playlist not found");
         return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
     }
-    if(route==="stats")return cached(path,()=>stats(events.values(),[...playlists.values()],[...wrapped.values()],albums,Object.fromEntries(p)));
+    if(route==="stats"){
+        const params=Object.fromEntries(p),metric=params.metric??"ms";
+        if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
+        // Both ranking metrics are computed from the same aggregates. Only
+        // small top lists and common output are cached, never identity maps.
+        const scope={year:params.year??"all",tz:params.tz??"UTC",until:params.until??"",since:params.since??""};
+        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[...playlists.values()],[...wrapped.values()],albums,scope));
+        return results[metric];
+    }
     if(route==="analysis"){
         // Internal size is never accepted from a caller, only set by the cache plan.
         p.delete("_page_size");

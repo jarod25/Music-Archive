@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.40 — DEV-first statistics optimization
+
+- Reuse one statistics scan for both ranking metrics, with normalized cache keys and mutation invalidation.
+- Bound top-100 selection and reduce repeated map operations in the hot loop.
+- Accelerate documented historical Tokyo conversion, retain Intl fallback and DST behavior elsewhere.
+- Add reference ranking, time-zone and cache tests plus Paris and metric-switch benchmarks.
+
 ## 0.7.39 — scoped collection loading
 
 - Read only necessary playlist records and entries for explicitly scoped analyses; skip entries for playlist-only search and all source reads for empty search.

@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.39 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.40 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -338,3 +338,7 @@ A sortable, searchable comparison of current playlists reports music entry count
 ## Scoped collection loading (0.7.39)
 
 PROD loads only the exact playlist IDs needed by single-collection library/candidate/listening comparisons, two-playlist comparisons and playlist-mode classification/chaos. Queries that require the full library, such as genealogy and listening-mode release mapping, still load it. Playlist-only search avoids reading track rows; empty search skips both data sources. Exact ID matching and legacy invalid-library-ID fallback are preserved. Notes validation runs inside the computation slot. Library aggregation no longer creates a whole-library flattened array. Tests verify actual source scope and API behavior.
+
+## DEV-first calendar and metric reuse (0.7.40)
+
+General DEV statistics compute both duration and positive-event-count top lists in one scan, cache by identical filter scope and invalidate on archive mutation. Top 100 uses a bounded heap rather than sorting every identity, preserving deterministic ties. Hot-loop aggregation avoids redundant map writes and reuses the most recent composite album key. The shared clock uses a fixed UTC+09:00 conversion only for Asia/Tokyo in the historical interval 1970–2026 (IANA tzdb `asia`, Japan daylight-saving rules ended in 1951; source https://data.iana.org/time-zones/tzdb/asia). Runtime sample checks fall back to Intl if inconsistent; all other time zones, older and later dates use Intl. No change to stored UTC timestamps. DEV benchmark now includes Paris and a cached Tokyo metric switch, at 2M and 5M events. Results are measured in CI, not guaranteed device timings.
