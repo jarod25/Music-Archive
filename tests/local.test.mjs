@@ -1307,3 +1307,29 @@ test("bounded ZIP stream and incremental checksum preserve multi-chunk members",
     assert.deepEqual(await extractEntryBytes({method:0,length:raw.length,crc:crc32(raw),bytes:raw}),raw);
     await assert.rejects(()=>extractEntryBytes({...entry,method:99}),/compression/);
 });
+
+
+import {parseCsv,parseAlbums} from "../app/static/local-core.js";
+test("projected CSV rows preserve duplicate headers, aliases, quoting and missing columns",()=>{
+    const cases=[
+        '\ufeffTrack URI,Track Name,Track Name,Nom du titre,Artist Name(s),Added At\r\nspotify:track:a,ignored,"Line 1\nLine 2 ""quote""",fallback,A,2024-01-01\r\nspotify:track:b,ignored,,日本語,B,\r\n,,,\r\nspotify:track:c\r\n',
+        'Nom du titre,URI du titre,Nom(s) de l\'artiste,Durée du titre (ms)\nSong,spotify:local:a,Artist,42\n',
+        'Track Name,__proto__,constructor,Duration (ms)\nA,ignored,ignored,100\n',
+        'Track Name\n\n""\nA\n',
+        'Track Name,Duration (ms),Track Duration (ms)\nSong,42,99\nSong 2,12,\n'
+    ];
+    for(const raw of cases)assert.deepEqual(parsePlaylist("Collection",raw),parsePlaylist("Collection",raw,false));
+    assert.equal(parsePlaylist("Collection",cases[0]).tracks[0].title,'Line 1\nLine 2 "quote"');
+    assert.equal(parsePlaylist("Collection",cases[0]).tracks[1].title,"日本語");
+    assert.equal(parsePlaylist("Collection",cases[0]).tracks[2].title,"Unknown track");
+    const albums="Album URI,URI de l’album,Album Name,Added At\na,alt,First,2024-01-01\na,,Last,2025-01-01\n,b,Other,\n";
+    assert.deepEqual(parseAlbums(albums),parseAlbums(albums,false));
+    assert.equal(parseAlbums(albums)[0].name,"Last");
+    for(const raw of ['Track Name\n"unterminated','Track Name\n"x"bad','Other\nA']){
+        assert.throws(()=>parsePlaylist("x",raw));assert.throws(()=>parsePlaylist("x",raw,false));
+    }
+    assert.throws(()=>parseCsv("a,a\nx,y",{strict:true}),/Repeated/);
+    assert.throws(()=>parseCsv("a,b\nx",{strict:true}),/width/);
+    assert.throws(()=>parseCsv("a\nx\ny",{maxRows:1}),/Too many/);
+    assert.deepEqual(parseCsv("a,b\nx\ny,z,extra"),{header:["a","b"],rows:[{a:"x",b:""},{a:"y",b:"z"}]});
+});
