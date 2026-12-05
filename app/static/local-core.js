@@ -36,17 +36,19 @@ export function timestamp(v) {
     const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
 }
 const addedAt = v => { const t = timestamp(v); return t && !t.startsWith("1970") ? t : null; };
-export function parseCsv(input,{strict=false,maxRows=Infinity}={}) {
-    const rows = [];
+// Visit rows while parsing; large CSVs need not retain an intermediate table.
+function visitCsv(input,{strict=false,maxRows=Infinity}={},onHeader=()=>{},onRow=()=>{}) {
+    let header=null,count=0;
     let row = [], field = "", quoted = false, afterQuote = false;
     input = input.replace(/^\uFEFF/, "");
     const pushField = () => { row.push(field); field = ""; afterQuote = false; };
     const pushRow = () => {
         pushField();
         if(row.some(Boolean)){
-            if(strict&&rows.length&&row.length!==rows[0].length)throw Error("Invalid CSV row width");
-            if(rows.length>=maxRows+1)throw Error("Too many CSV records");
-            rows.push(row);
+            if(strict&&header&&row.length!==header.length)throw Error("Invalid CSV row width");
+            if(count>=maxRows+1)throw Error("Too many CSV records");
+            if(header===null){header=row;onHeader(header);}else onRow(row,header);
+            count++;
         }
         row=[];
     };
@@ -66,9 +68,14 @@ export function parseCsv(input,{strict=false,maxRows=Infinity}={}) {
     }
     if (quoted) throw Error("Unclosed CSV quote");
     if (row.length || field || afterQuote) pushRow();
-    const header = rows.shift() || [];
+    header=header||[];
     if(strict&&new Set(header).size!==header.length)throw Error("Repeated CSV column");
-    return { header, rows: rows.map(r => Object.fromEntries(header.map((k,i)=>[k,r[i] ?? ""]))) };
+    return header;
+}
+export function parseCsv(input,options={}){
+    const rows=[];
+    const header=visitCsv(input,options,undefined,(row,keys)=>rows.push(Object.fromEntries(keys.map((k,i)=>[k,row[i]??""]))));
+    return {header,rows};
 }
 const get = (r, ...keys) => keys.map(k=>r[k]).find(Boolean) || null;
 const aliases = {
@@ -77,25 +84,42 @@ const aliases = {
     added:["Added At","Ajouté le"], release:["Album Release Date","Date de sortie de l'album"],
     artwork:["Album Image URL","URL de l’image de l’album","URL de l'image de l'album"], isrc:["ISRC"], album_uri:["Album URI","URI de l'album"], artist_uris:["Artist URI(s)","URI(s) de l'artiste"]
 };
-export function parsePlaylist(name, input) {
-    const {header,rows} = parseCsv(input);
-    if (!aliases.title.some(k=>header.includes(k))) throw Error("Unrecognized Exportify CSV");
-    const tracks = [];
-    for (const r of rows) {
-        const f = k => get(r,...aliases[k]);
-        if (!f("uri") && !f("title")) continue;
-        tracks.push({position:tracks.length,uri:f("uri"),title:f("title")||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris"),artwork:safeArtwork(f("artwork"))});
+// Last duplicate column wins, matching Object.fromEntries in parseCsv.
+function columnPlan(header,fields){
+    const columns=new Map(header.map((name,i)=>[name,i]));
+    return Object.fromEntries(Object.entries(fields).map(([field,keys])=>[field,keys.map(k=>columns.get(k)).filter(i=>i!==undefined)]));
+}
+function projected(row,indices){
+    for(const i of indices)if(row[i])return row[i];
+    return null;
+}
+function visitProjected(input,fields,consume,project=true){
+    if(!project){
+        const {header,rows}=parseCsv(input);
+        for(const row of rows)consume(k=>get(row,...fields[k]));
+        return header;
     }
+    let plan;
+    return visitCsv(input,{},header=>{plan=columnPlan(header,fields);},row=>consume(k=>projected(row,plan[k])));
+}
+export function parsePlaylist(name,input,project=true){
+    const tracks=[];
+    const header=visitProjected(input,aliases,f=>{
+        const uri=f("uri"),title=f("title");
+        if(!uri&&!title)return;
+        tracks.push({position:tracks.length,uri,title:title||"Unknown track",artist:f("artist"),album:f("album"),duration:number(f("duration")),added:addedAt(f("added")),release_date:f("release"),isrc:f("isrc"),album_uri:f("album_uri"),artist_uris:f("artist_uris"),artwork:safeArtwork(f("artwork"))});
+    },project);
+    if(!aliases.title.some(k=>header.includes(k)))throw Error("Unrecognized Exportify CSV");
     return {name:Array.from(name).slice(0,250).join(""),tracks};
 }
-export function parseAlbums(input) {
-    const {header,rows}=parseCsv(input), uri=["Album URI","URI de l’album","URI de l'album"];
-    if (!uri.some(k=>header.includes(k))) throw Error("Unrecognized album CSV");
+const albumAliases={uri:["Album URI","URI de l’album","URI de l'album"],name:["Album Name","Nom de l'album"],artist:["Album Artist Name(s)","Nom(s) de l'artiste de l'album"],added:["Added At","Ajouté le"]};
+export function parseAlbums(input,project=true){
     const albums=new Map();
-    for(const r of rows){
-        const id=get(r,...uri);
-        if(id) albums.set(id,{uri:id,name:get(r,"Album Name","Nom de l'album"),artist:get(r,"Album Artist Name(s)","Nom(s) de l'artiste de l'album"),added:addedAt(get(r,"Added At","Ajouté le"))});
-    }
+    const header=visitProjected(input,albumAliases,f=>{
+        const id=f("uri");
+        if(id)albums.set(id,{uri:id,name:f("name"),artist:f("artist"),added:addedAt(f("added"))});
+    },project);
+    if(!albumAliases.uri.some(k=>header.includes(k)))throw Error("Unrecognized album CSV");
     return [...albums.values()];
 }
 function historyArray(input){

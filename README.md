@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.51 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.52 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -386,3 +386,7 @@ Reuse local-day metadata for consecutive events without assuming chronology, cha
 ## DEV ZIP streaming (0.7.51)
 
 Raw DEFLATE reads bounded 64 KiB views of the worker-owned archive instead of creating a compressed Blob copy. CRC32 is accumulated during extraction and length and checksum still gate every member before import. Oversized, truncated, corrupt and unsupported members remain rejected. CI compares the previous Blob path and the streaming path on identical input.
+
+## DEV CSV row projection (0.7.52)
+
+Playlist and saved-album imports project directly from each parsed CSV row using a precomputed header-index plan. They no longer retain a complete intermediate raw table or allocate an object for every ignored column. Existing alias priority, duplicate-header behavior, quoting and malformed CSV rejection are preserved. CI compares 100,000-entry reference and projected paths.
