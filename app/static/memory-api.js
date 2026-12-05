@@ -100,7 +100,11 @@ async function importFile(filename,body,report){
 const cached=(path,fn)=>cache.getOrCompute(path,fn);
 function analysisKey(p){
     p.delete("_page_size");
-    const plan=researchBlock(p.get("kind"),p.get("offset"));
+    const kind=p.get("kind"),year=p.get("year"),tz=p.get("tz");
+    // Only journal queries that need a scan benefit from block caching.
+    // UTC range-only and unfiltered queries already read a page directly.
+    const journalScan=!!p.get("q")||!!(tz&&tz!=="UTC"&&((year&&year!=="all")||p.get("since")||p.get("until")));
+    const plan=kind==="journal"&&!journalScan?null:researchBlock(kind,p.get("offset"));
     if(plan){p.set("offset",String(plan.start));p.set("_page_size",String(plan.size));}
     p.sort();
     return {key:"analysis?"+p.toString(),plan,params:Object.fromEntries(p)};
@@ -211,7 +215,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
-            return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true,true);
+            return listeningJournal(historyOrder("journal"),params,true,true);
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes);

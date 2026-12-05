@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.62 — filtered journal page reuse
+
+- Cache bounded 200-row blocks for scanned journal queries, return exact 50-row public pages.
+- Keep fast UTC range-only queries on direct index access and preserve cache invalidation.
+- Test overlapping rows, arbitrary offsets, query scopes and imports; measure adjacent page latency at 5M events.
+
 ## 0.7.61 — indexed UTC journal
 
 - Resolve UTC date and year scopes by binary search on the existing journal index.
