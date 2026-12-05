@@ -7,6 +7,7 @@ import {parsePlaylist,parseAlbums,collectHistory,metadataPool,stats,playlistSumm
 import {analysis,listeningJournal} from "./analytics.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
+import {boundedCache} from "./bounded-cache.js";
 import {MAX_BYTES,zipEntries,extractEntry} from "./local-zip.js";
 let playlists=new Map(),events=new Map(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
@@ -20,7 +21,7 @@ function historyOrder(kind){
     orderedIndex=rows;orderKind=kind;return rows;
 }
 const versions=new Map(),wrappedDetails=new Map();
-const cache=new Map();let pool=metadataPool();
+const cache=boundedCache();let pool=metadataPool();
 const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
 export function clearMemory(){notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
@@ -62,12 +63,7 @@ async function importFile(filename,body,report){
     if(!accepted)throw Error(result.warnings.join("; ")||"No supported files");
     return result;
 }
-function cached(path,fn){
-    if(cache.has(path)){
-        const value=cache.get(path);cache.delete(path);cache.set(path,value);return value;
-    }
-    const value=fn();cache.set(path,value);while(cache.size>6)cache.delete(cache.keys().next().value);return value;
-}
+const cached=(path,fn)=>cache.getOrCompute(path,fn);
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="demo"&&options.method==="POST"){

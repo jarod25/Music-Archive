@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.34 — bounded DEV cache and read reuse
+
+- Bound retained DEV aggregate results by approximate serialized bytes as well as entry count.
+- Coalesce identical concurrent immutable PROD reads, without retaining completed promises or errors.
+- Remove unnecessary chronological ordering in order-independent SQLite statistics and unpack rows directly.
+- Test cache budget, concurrent read recovery and storage-order invariance.
+
 ## 0.7.33 — bounded research page-block caching
 
 - Cache up to four adjacent 50-row research pages per internal aggregate calculation in DEV and PROD.

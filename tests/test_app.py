@@ -757,3 +757,22 @@ def test_production_research_pagination_reuses_bounded_cache_blocks(client, monk
     assert calls[-1]==(200,200)
     assert get(-1)==a
     assert len(calls)==3
+
+
+def test_stats_independent_of_storage_order(client):
+    import sqlite3
+    records=[
+        event("2025-01-01T00:00:00Z",1000,title="Z",spotify_track_uri="spotify:track:shared",conn_country="JP",skipped=False),
+        event("2024-12-31T23:00:00Z",2000,title="A",spotify_track_uri="spotify:track:shared",conn_country="FR",skipped=True),
+        event("2024-03-31T01:30:00Z",0,title="Zero",skipped=False),
+    ]
+    assert upload(client,"history.json",json.dumps(records)).status_code==200
+    params=[dict(tz=tz,metric=metric,year=year) for tz in ("UTC","Asia/Tokyo","Europe/Paris") for metric in ("ms","plays") for year in ("all","2024")]
+    expected=[client.get("/api/stats",params=q).json() for q in params]
+    with sqlite3.connect(main.DB) as c:
+        columns=",".join(row[1] for row in c.execute("PRAGMA table_info(plays)"))
+        rows=c.execute(f"SELECT {columns} FROM plays ORDER BY ts DESC").fetchall()
+        c.execute("DELETE FROM plays")
+        c.executemany(f"INSERT INTO plays ({columns}) VALUES ({','.join('?' for _ in rows[0])})",rows)
+    actual=[client.get("/api/stats",params=q).json() for q in params]
+    assert actual==expected

@@ -35,7 +35,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.33", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.34", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -733,27 +733,28 @@ def _calculate_stats(year, tz, metric, until, since):
             x["ms"] += ms
             x["plays"] += 1
         day_cache = {}
-        for r in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause+" ORDER BY ts", args):
+        # Every aggregate here is order-independent (including deterministic tie breaks).
+        # Let SQLite choose a table scan for full history and an index for date ranges.
+        for ts, uri, title, artist, album, ms, skipped, country in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause, args):
             if tz == "UTC":
-                day, hour = r["ts"][:10], int(r["ts"][11:13])
+                day, hour = ts[:10], int(ts[11:13])
             else:
-                dt = datetime.fromisoformat(r["ts"]).astimezone(zone)
+                dt = datetime.fromisoformat(ts).astimezone(zone)
                 day, hour = dt.date().isoformat(), dt.hour
             if (start_day and day < start_day) or (end_day and day > end_day):
                 continue
             y = str(int(day[:4]))
-            ms = r["ms"]
             total += ms
             events += 1
-            if r["skipped"] is not None:
+            if skipped is not None:
                 skip_known += 1
-                skips += r["skipped"]
+                skips += skipped
             if ms <= 0:
                 continue
             positive += 1
-            artist, title, album = r["artist"] or "Unknown artist", r["title"], r["album"] or "Unknown album"
+            artist, album = artist or "Unknown artist", album or "Unknown album"
             add(artists, artist, artist, ms)
-            add(tracks, r["uri"] or (artist, title), title, ms, artist)
+            add(tracks, uri or (artist, title), title, ms, artist)
             add(albums, (artist, album), album, ms, artist)
             days[day] += ms
             months[day[:7]] += ms
@@ -765,7 +766,7 @@ def _calculate_stats(year, tz, metric, until, since):
                 clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", d.weekday())
             weeks[clock[0]] += ms
             heat[clock[1]][hour] += ms
-            countries[r["country"] or "??"] += ms
+            countries[country or "??"] += ms
         def top(d):
             return heapq.nsmallest(100, d.values(), key=lambda x: (-x[metric], utf16(x["name"]), utf16(x["key"])))
         def series(d):
