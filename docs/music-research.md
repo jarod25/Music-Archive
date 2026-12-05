@@ -83,3 +83,7 @@ The 0.7.26 annotation ceiling is superseded by 2,000 era/review records plus 60,
 ## Research pagination (0.7.33)
 
 Collection listening, archaeology, musical profiles, classifications, lifecycle and time machine use bounded 200-row cached blocks for 50-row public pages. A request that crosses a block boundary uses an exact 50-row calculation. No change in sort order, totals, filter semantics, or published page size. The server cache still enforces its byte budget; very large results may not be cached. DEV retains its bounded entry count and clears cache on mutation. Candidate groups remain fixed at 50 because of nested members.
+
+## Bulk classification CSV (0.7.35)
+
+An explicit owner-provided UTF-8 CSV may merge classification rows keyed by exact identity and dimension. The required columns are identity, dimension, label and source; duplicate keys, unknown dimensions, missing provenance, malformed CSV or limit violations reject the batch before any mutation. Existing matching records are replaced, unrelated annotations remain, no labels are inferred or propagated. Export the complete notes JSON for offline production publication if intended.

@@ -1,5 +1,11 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+"Download classification CSV template":"Télécharger le modèle CSV de classification",
+"Import classification CSV":"Importer un CSV de classification",
+"CSV columns: identity, dimension, label, source. Existing matching identity/dimension pairs are updated; other annotations are preserved.":"Colonnes CSV : identity, dimension, label, source. Les paires identité/dimension correspondantes sont mises à jour ; les autres annotations sont conservées.",
+"Import classifications and update matching identity/dimension pairs?":"Importer les classifications et mettre à jour les paires identité/dimension correspondantes ?",
+"Classifications imported: {added} added, {updated} updated, {unchanged} unchanged.":"Classifications importées : {added} ajoutées, {updated} mises à jour, {unchanged} inchangées.",
+"Invalid classification CSV. Expected unique identity, dimension, label and source records.":"CSV de classification invalide. Des enregistrements uniques avec identité, dimension, étiquette et source sont attendus.",
     "Download compressed backup":"Télécharger la sauvegarde compressée",
     "Compressed backups are unavailable in this browser.":"Les sauvegardes compressées ne sont pas disponibles dans ce navigateur.",
     "Expanded backup exceeds 2 GiB.":"La sauvegarde décompressée dépasse 2 Gio.",

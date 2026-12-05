@@ -1,3 +1,4 @@
+import {parseCsv} from "./local-core.js";
 // Owner annotations are explicit evidence, never instructions to merge tracks.
 export const NOTE_BYTES=16*1024*1024,MAX_MANUAL_NOTES=2000,MAX_CLASSIFICATIONS=60000;
 const FORMAT="music-archive-research-notes";
@@ -45,4 +46,29 @@ export function replaceReview(notes,record){
 export function replaceClassification(notes,record){
     const next={...notes,classifications:(notes.classifications||[]).filter(r=>classificationKey(r)!==classificationKey(record))};
     if(record.label)next.classifications.push(record);return validateNotes(next);
+}
+
+
+// CSV is an explicit owner-supplied mapping, never a genre inference.
+export const CLASSIFICATION_CSV_HEADER="identity,dimension,label,source";
+export function mergeClassificationCsv(notes,input){
+    try{
+        const {header,rows}=parseCsv(input,{strict:true,maxRows:MAX_CLASSIFICATIONS});
+        const expected=CLASSIFICATION_CSV_HEADER.split(",");
+        if(header.length!==expected.length||expected.some(k=>!header.includes(k))||!rows.length)fail();
+        const imported=validateNotes({...emptyNotes(),classifications:rows.map(r=>({
+            identity:r.identity,dimension:r.dimension,label:r.label.trim(),source:r.source.trim()
+        }))}).classifications;
+        const index=new Map(notes.classifications.map(r=>[classificationKey(r),r]));
+        let added=0,updated=0,unchanged=0;
+        for(const r of imported){
+            const key=classificationKey(r),old=index.get(key);
+            if(!old)added++;
+            else if(old.label===r.label&&old.source===r.source)unchanged++;
+            else updated++;
+            index.set(key,r);
+        }
+        const next=validateNotes({...notes,classifications:[...index.values()]});
+        return {notes:next,added,updated,unchanged,total:next.classifications.length};
+    }catch{throw Error("Invalid classification CSV. Expected unique identity, dimension, label and source records.");}
 }
