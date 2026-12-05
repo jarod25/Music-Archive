@@ -1252,3 +1252,16 @@ test("owned import row hashing preserves exact public fingerprints and caller in
         assert.ok([...owned.staged.values()].every(e=>!Object.hasOwn(e,"identity")));
     }
 });
+
+
+test("reused UTF-8 digest buffer preserves SHA-256 for concurrent mixed-length identities",async()=>{
+    const names=["A","日本語 🎵","é","\\\"","\ud800","\udfff","x".repeat(4090),"界".repeat(1400),"🎵".repeat(3000),"short"];
+    const rows=Array.from({length:1050},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:names[i%names.length],reason_start:"clickrow",platform:"windows"}));
+    const raw=JSON.stringify(rows),parsed=parseHistory(raw).events;
+    const expected=parsed.map(e=>createHash("sha256").update(e.identity).digest("hex"));
+    for(const store of [new Map(),new CompactEventStore()]){
+        const reused=await collectHistory(raw,store),fresh=await collectHistory(raw,store,undefined,undefined,undefined,true,false);
+        assert.deepEqual(reused,fresh);
+        assert.deepEqual([...reused.staged.keys()].map(id=>typeof store.getPacked==="function"?unpackDigest(id):id),expected);
+    }
+});
