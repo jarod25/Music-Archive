@@ -2,7 +2,7 @@
 // The Node process peak RSS includes fixture generation, parsing, hashing, storage and stats.
 import assert from "node:assert/strict";
 import {memoryApi,clearMemory} from "../app/static/memory-api.js";
-import {timestamp,collectHistory} from "../app/static/local-core.js";
+import {timestamp,collectHistory,statsForMetrics} from "../app/static/local-core.js";
 const count=Number(process.argv[2]||100000),chunkSize=25000,distinct=Number(process.argv[3]||3000);
 if(![3000,100000].includes(distinct))throw Error("Choose 3000 or 100000 track identities");
 const artistCount=distinct===3000?500:10000;
@@ -89,3 +89,17 @@ for(const modes of [[false,true],[true,false]]){
     (modes[1]?reusedTimes:freshTimes).push(b.ms);
 }
 console.log("History UTF-8 buffer benchmark "+JSON.stringify({events:25000,fresh_ms:freshTimes,reused_ms:reusedTimes}));
+
+
+const statsSample=Array.from({length:200000},(_,i)=>({ts:new Date(start+i*60000).toISOString(),uri:"spotify:track:"+i%distinct,title:"Song "+i%distinct,artist:"Artist "+i%artistCount,album:"Album",ms:1000,skipped:false,country:"FR"}));
+function dayTrial(reuseDay){
+    const t=performance.now(),value=statsForMetrics(statsSample,[],[],[],{tz:"UTC"},reuseDay);
+    return {ms:Math.round(performance.now()-t),value};
+}
+dayTrial(true);dayTrial(false);
+const noReuse=[],dayReuse=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=dayTrial(modes[0]),b=dayTrial(modes[1]);assert.deepEqual(a.value,b.value);
+    (modes[0]?dayReuse:noReuse).push(a.ms);(modes[1]?dayReuse:noReuse).push(b.ms);
+}
+console.log("Stats day reuse benchmark "+JSON.stringify({events:statsSample.length,previous_ms:noReuse,current_ms:dayReuse}));
