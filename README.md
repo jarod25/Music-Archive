@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.40 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.41 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -342,3 +342,7 @@ PROD loads only the exact playlist IDs needed by single-collection library/candi
 ## DEV-first calendar and metric reuse (0.7.40)
 
 General DEV statistics compute both duration and positive-event-count top lists in one scan, cache by identical filter scope and invalidate on archive mutation. Top 100 uses a bounded heap rather than sorting every identity, preserving deterministic ties. Hot-loop aggregation avoids redundant map writes and reuses the most recent composite album key. The shared clock uses a fixed UTC+09:00 conversion only for Asia/Tokyo in the historical interval 1970–2026 (IANA tzdb `asia`, Japan daylight-saving rules ended in 1951; source https://data.iana.org/time-zones/tzdb/asia). Runtime sample checks fall back to Intl if inconsistent; all other time zones, older and later dates use Intl. No change to stored UTC timestamps. DEV benchmark now includes Paris and a cached Tokyo metric switch, at 2M and 5M events. Results are measured in CI, not guaranteed device timings.
+
+## Cooperative DEV prefetch (0.7.41)
+
+After a successful eligible view has been displayed for one second, DEV can opportunistically warm up to three likely analysis requests in the existing worker. Quality, concentration, listening insights and unscoped listening history are the only supported speculative reducers. Work advances in slices of at most 2,048 events and a soft 6ms processing budget, yielding to queued foreground messages. Starting a foreground request or hiding/navigating the page cancels pending speculation. Initial/final reducer operations and message delivery are not hard real-time bounded. No extra event store, speculative sort, persistent storage, or network calls. Quality is allowed through 5M events with at most 50k playlist entries; other warmups are limited to 250k events. Chronological reducers reuse an existing sorted index or abandon speculation on unordered input. Speculation skips known low-memory/low-core devices, does not evict cached foreground results, and stores only completed results within the existing six-entry/8MiB estimated cache budget. Imports and edits invalidate the cache; current-page calculations take priority. These conservative limits intentionally trade hit rate for responsiveness. No guaranteed immediate navigation; a cold view may still calculate normally.

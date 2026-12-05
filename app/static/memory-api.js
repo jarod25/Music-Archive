@@ -4,7 +4,10 @@ import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
 import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail} from "./local-core.js";
-import {analysis,listeningJournal} from "./analytics.js";
+import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
+import {qualityReducer} from "./research.js";
+import {concentrationReducer} from "./concentration.js";
+import {incrementalTask} from "./prefetch.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
@@ -64,6 +67,36 @@ async function importFile(filename,body,report){
     return result;
 }
 const cached=(path,fn)=>cache.getOrCompute(path,fn);
+function analysisKey(p){
+    p.delete("_page_size");
+    const plan=researchBlock(p.get("kind"),p.get("offset"));
+    if(plan){p.set("offset",String(plan.start));p.set("_page_size",String(plan.size));}
+    p.sort();
+    return {key:"analysis?"+p.toString(),plan,params:Object.fromEntries(p)};
+}
+// Warm only a small, explicit allowlist. No second event store, no speculative
+// sorting, no mutation or persistence. More expensive maps are capped at 250k
+// events; quality is lightweight and can warm up through 5M events.
+export function createWarmTask(path){
+    if(typeof path!=="string"||path.length>1000||!path.startsWith("analysis?")||!cache.hasRoom()||!events.size)return null;
+    const p=new URLSearchParams(path.slice(9)),{key,params}=analysisKey(p);
+    if(cache.has(key))return null;
+    let reducer,ordered=false;
+    const kind=params.kind;
+    if(kind==="quality"){
+        if(events.size>5000000)return null;
+        let entries=0;for(const collection of playlists.values()){entries+=collection.tracks.length;if(entries>50000)return null;}
+        reducer=qualityReducer([...playlists.values()],params);
+    }else{
+        if(events.size>250000)return null;
+        if(kind==="concentration")reducer=concentrationReducer(params);
+        else if(kind==="insights"){reducer=insightsReducer(params);ordered=true;}
+        else if(kind==="history"&&!params.id){reducer=historyReducer([],params);ordered=true;}
+        else return null;
+    }
+    const input=ordered&&orderKind==="chronology"&&orderedIndex?orderedIndex:events.values();
+    return incrementalTask(reducer,input,result=>cache.storeIfRoom(key,result),{ordered});
+}
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="demo"&&options.method==="POST"){
@@ -136,18 +169,16 @@ export async function memoryApi(path,options={},report=()=>{}){
         return results[metric];
     }
     if(route==="analysis"){
-        // Internal size is never accepted from a caller, only set by the cache plan.
-        p.delete("_page_size");
-        const plan=researchBlock(p.get("kind"),p.get("offset"));
-        if(plan){p.set("offset",String(plan.start));p.set("_page_size",String(plan.size));p.sort();}
-        const result=cached("analysis?"+p.toString(),()=>{
+        // Internal page size is assigned by the cache plan; query order is canonical.
+        const {key,plan,params}=analysisKey(p);
+        const result=cached(key,()=>{
         const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
             return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true);
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],Object.fromEntries(p),notes);
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes);
         });
         return plan?projectResearchPage(result,plan):result;
     }

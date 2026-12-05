@@ -950,3 +950,54 @@ test("DEV reuses metric-independent aggregates, normalizes filter order and inva
         assert.equal(next.events,4);assert.notStrictEqual(next.days,b.days);
     }finally{clearMemory();}
 });
+
+
+import {prefetchQueue,incrementalTask} from "../app/static/prefetch.js";
+import {createWarmTask} from "../app/static/memory-api.js";
+test("speculative cache insertions never evict demanded results",()=>{
+    const c=boundedCache(2,90),a=c.getOrCompute("a",()=>({x:1}));
+    assert.equal(c.storeIfRoom("big",{x:"x".repeat(100)}),false);
+    assert.equal(c.storeIfRoom("b",{x:2}),true);
+    assert.equal(c.storeIfRoom("c",{x:3}),false);
+    assert.strictEqual(c.getOrCompute("a",()=>null),a);
+    assert.equal(c.hasRoom(),false);
+});
+test("cooperative prefetch cancels and closes before foreground, ignores old callbacks",()=>{
+    let callbacks=[],closed=0,steps=0,created=[];
+    const queue=prefetchQueue(path=>{created.push(path);return {step(){steps++;return false;},close(){closed++;}};},{defer:fn=>{callbacks.push(fn);return callbacks.length;},cancel:()=>{}});
+    queue.start(["a","a","b"]);callbacks.shift()();
+    assert.equal(steps,1);
+    queue.stop();assert.equal(closed,1);
+    callbacks.shift()();assert.equal(steps,1);
+    queue.start(["c"]);callbacks.shift()();assert.deepEqual(created,["a","c"]);
+    queue.stop();assert.equal(closed,2);
+});
+test("incremental reducer checks chronological order and never publishes partial results",()=>{
+    function* reducer(){let n=0;for(let e=yield;e!==null;e=yield)n++;return n;}
+    let result=null;
+    const task=incrementalTask(reducer(),[{ts:"2024-01-01"},{ts:"2024-01-02"},{ts:"2024-01-03"}],n=>result=n,{batch:2,now:()=>0});
+    assert.equal(task.step(),false);assert.equal(result,null);
+    assert.equal(task.step(),true);assert.equal(result,3);task.close();
+    result=null;
+    const invalid=incrementalTask(reducer(),[{ts:"2024-01-02"},{ts:"2024-01-01"}],n=>result=n,{ordered:true});
+    assert.equal(invalid.step(),true);invalid.close();assert.equal(result,null);
+});
+test("DEV warmed analysis shares exact foreground cache and import invalidates it",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:5000},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a"}));
+        const put=r=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(r)])});
+        await put(rows);
+        const path="analysis?kind=quality&offset=0&tz=UTC";
+        const task=createWarmTask(path);assert.ok(task);assert.equal(task.step(),false);
+        while(!task.step()){}task.close();
+        assert.equal(createWarmTask(path),null);
+        const a=await memoryApi("analysis?tz=UTC&offset=0&kind=quality");assert.equal(a.history.events,5000);
+        await put([{...rows[0],ts:"2025-01-01T00:00:00Z"}]);
+        const next=await memoryApi(path);assert.equal(next.history.events,5001);assert.notStrictEqual(a,next);
+        const cancelled=createWarmTask("analysis?kind=concentration&offset=0&mode=tracks&metric=ms&tz=UTC");
+        assert.ok(cancelled);cancelled.step();cancelled.close();
+        assert.ok(createWarmTask("analysis?kind=concentration&offset=0&mode=tracks&metric=ms&tz=UTC"));
+        assert.equal(createWarmTask("backup"),null);
+    }finally{clearMemory();}
+});
