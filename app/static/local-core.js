@@ -140,7 +140,18 @@ export function metadataPool(){
     };
     return {intern,clear:()=>strings.clear()};
 }
-function historyEvent(r,intern=v=>v,identities=null,compactRows=false){
+// Reuse only the last short platform string within a member. Raw device
+// metadata is never interned, written to the archive or shared across imports.
+function memberPlatform(){
+    let previous,category=null;
+    return raw=>{
+        if(typeof raw!=="string")return null;
+        if(raw.length>256){previous=undefined;return classifyPlatform(raw);}
+        if(raw!==previous){previous=raw;category=classifyPlatform(raw);}
+        return category;
+    };
+}
+function historyEvent(r,intern=v=>v,identities=null,compactRows=false,platformOf=classifyPlatform){
     if(!r||typeof r!=="object")return null;
     const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
     if(!ts||!title)return null;
@@ -151,10 +162,10 @@ function historyEvent(r,intern=v=>v,identities=null,compactRows=false){
     if(identities){
         // Only these freshly allocated import rows can be updated by hashing.
         identities.push(identity);
-        if(compactRows)return stagedCompactEvent(ts,intern(uri),intern(title),intern(artist),intern(album),ms,skipped,shuffle,intern(country),classifyPlatform(r.platform));
-        return {ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform),id:null};
+        if(compactRows)return stagedCompactEvent(ts,intern(uri),intern(title),intern(artist),intern(album),ms,skipped,shuffle,intern(country),platformOf(r.platform));
+        return {ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:platformOf(r.platform),id:null};
     }
-    return {identity,ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:classifyPlatform(r.platform)};
+    return {identity,ts,uri:intern(uri),title:intern(title),artist:intern(artist),album:intern(album),ms,skipped,shuffle,country:intern(country),platform:platformOf(r.platform)};
 }
 export function parseHistory(input){
     const data=historyArray(input),events=[];let excluded=0;
@@ -269,7 +280,7 @@ function historySource(input,nativeLimit,batchSize){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true}={}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true,cachePlatform=true}={}){
     // Diagnostic knobs are bounded, internal-only; the production default stays 512.
     if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
     const now=profile?()=>performance.now():null;
@@ -281,6 +292,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
     const {total,batches}=historySource(input,nativeLimit,batchSize),staged=new Map(),enriched=new Map(),enc=new TextEncoder();
     if(profile){const t=now();profile.source_ms=t-phase;phase=t;}
     const scratch=reuseBuffer&&typeof enc.encodeInto==="function"?new Uint8Array(4096):null;
+    const platformOf=cachePlatform?memberPlatform():classifyPlatform;
     let excluded=0,duplicates=0,done=0,recognized=false;
     report({stage:"history",done:0,total});
     if(profile)phase=now();
@@ -289,7 +301,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         const batch=[],identities=reuseRows?[]:null;
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
-            const e=historyEvent(r,intern,identities,compactRows);
+            const e=historyEvent(r,intern,identities,compactRows,platformOf);
             if(e)batch.push(e);else excluded++;
         }
         done+=data.length;
