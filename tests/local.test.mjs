@@ -895,3 +895,18 @@ test("concentration measures observed identity weights and preserves unknown art
     assert.equal(listeningConcentration(rows,{mode:"tracks"}).coverage,1);
     assert.deepEqual(listeningConcentration(rows,{mode:"tracks"}),listeningConcentration([...rows].reverse(),{mode:"tracks"}));
 });
+
+
+import {playlistDiversity} from "../app/static/playlist-diversity.js";
+test("playlist diversity counts repeated entries, excludes unknown credits and validates release dates",()=>{
+    const a={uri:"spotify:track:a",title:"A",artist:"Artist A",release_date:"1999"};
+    const b={uri:"spotify:local:b",title:"B",artist:"Artist B",release_date:"2024-02-30"};
+    const c={title:"C",release_date:"2020-02-29"};
+    const playlists=[{id:1,name:"Mixed",tracks:[a,a,b,c,{uri:"spotify:episode:x",title:"Episode"}]},{id:2,name:"Empty",tracks:[]}];
+    const x=playlistDiversity(playlists),r=x.rows[0];
+    assert.equal(r.entries,4);assert.equal(r.unique,3);assert.equal(r.duplicates,1);assert.equal(r.local,1);assert.equal(r.metadata_only,1);
+    assert.equal(r.artist_coverage,.75);assert.equal(r.artist_credits,2);assert.ok(Math.abs(r.effective_artists-1/(5/9))<1e-12);
+    assert.equal(r.top_artist.name,"Artist A");assert.equal(r.release_coverage,.75);assert.equal(r.decades,2);
+    assert.equal(x.rows[1].evenness,null);assert.equal(playlistDiversity(playlists,{q:"MIXED"}).collections,1);
+    assert.equal(playlistDiversity(playlists,{mode:"evenness"}).rows[0].id,1);
+});

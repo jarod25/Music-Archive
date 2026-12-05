@@ -133,7 +133,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const plan=researchBlock(p.get("kind"),p.get("offset"));
         if(plan){p.set("offset",String(plan.start));p.set("_page_size",String(plan.size));p.sort();}
         const result=cached("analysis?"+p.toString(),()=>{
-        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
+        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
             return listeningJournal(historyOrder("journal"),Object.fromEntries(p),true);
