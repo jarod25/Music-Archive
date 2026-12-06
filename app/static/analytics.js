@@ -332,7 +332,7 @@ export function* insightsReducer(params={}){
 // Private DEV journal only; never exposed by the public server.
 // The DEV journal owns a descending index of canonical UTC timestamps.
 // Find date boundaries without scanning or copying the entire history.
-function journalRange(rows,{year="all",since="",until=""}){
+function journalRange(rows,{year="all",since="",until=""},pad=false){
     let lower=since,upper=until;
     if(year!=="all"){
         const y=String(Number(year)).padStart(4,"0"),first=y+"-01-01",last=y+"-12-31";
@@ -340,6 +340,13 @@ function journalRange(rows,{year="all",since="",until=""}){
         if(!upper||upper>last)upper=last;
     }
     if(lower&&upper&&lower>upper)return [0,0];
+    // IANA offsets are less than 24 hours. Expand the UTC candidate range
+    // by a day on either side; the caller still applies exact local filters.
+    // Avoid extended-year strings at the limits of the supported calendar.
+    if(pad){
+        if(lower)lower=lower==="0001-01-01"?"":new Date(Date.parse(lower+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+        if(upper)upper=upper==="9999-12-31"?"":new Date(Date.parse(upper+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+    }
     function boundary(day,strict){
         let lo=0,hi=rows.length;
         while(lo<hi){
@@ -359,7 +366,8 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     // Time zone validation above still applies. With no filters, every event
     // qualifies, so page access needs no full history scan.
     const hasPeriod=(params.year!==undefined&&params.year!=="all")||!!params.since||!!params.until;
-    const indexed=indexedUTC&&presorted&&Array.isArray(ordered)&&(!params.tz||params.tz==="UTC");
+    const archiveIndex=indexedUTC&&presorted&&Array.isArray(ordered);
+    const indexed=archiveIndex&&(!params.tz||params.tz==="UTC");
     if(Array.isArray(ordered)&&(!hasPeriod||indexed)){
         const [start,end]=hasPeriod?journalRange(ordered,params):[0,ordered.length];
         if(!q)return {total:end-start,offset,page_size:pageSize,rows:ordered.slice(Math.min(end,start+offset),Math.min(end,start+offset+pageSize)).map(project)};
@@ -373,7 +381,16 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
         return {total,offset,page_size:pageSize,rows};
     }
     const rows=[];let total=0;
-    for(const e of ordered){
+    // At calendar extremes Intl may emit an era or a year beyond four digits.
+    // Retain the full scan there to preserve the established public semantics.
+    const safeBounds=archiveIndex&&(!ordered.length||(ordered[0].ts<"9999-01-01"&&ordered.at(-1).ts>="0002-01-01"));
+    function* candidates(){
+        if(safeBounds&&hasPeriod){
+            const [start,end]=journalRange(ordered,params,true);
+            for(let i=start;i<end;i++)yield ordered[i];
+        }else yield* ordered;
+    }
+    for(const e of candidates()){
         if((hasPeriod&&!inPeriod(dayOf(e.ts),params))||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
         if(total>=offset&&rows.length<pageSize)rows.push(project(e));
         total++;
