@@ -1791,3 +1791,36 @@ test("single-pass library counts preserve exact prefixes, duplicates and members
     const result=stats([],playlists);
     for(const [k,v] of Object.entries(libraryCounts(playlists)))assert.equal(result[k],v);
 });
+
+
+test("DEV library scalar reuse survives scope and history changes but invalidates on playlist replacement, restore, demo and clear",async()=>{
+    clearMemory();
+    try{
+        const get=path=>memoryApi(path),put=(name,raw)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([raw])});
+        const fields=["playlists","library_tracks","local_tracks","library_entries"];
+        const pick=d=>Object.fromEntries(fields.map(k=>[k,d[k]]));
+        assert.deepEqual(pick(await get("stats")),{playlists:0,library_tracks:0,local_tracks:0,library_entries:0});
+        await put("one.csv","Track URI,Track Name\nspotify:track:A,Song A\nspotify:local:x,Local");
+        await put("liked.csv","Track URI,Track Name\nspotify:track:A,Song A");
+        const expected={playlists:1,library_tracks:1,local_tracks:1,library_entries:3};
+        assert.deepEqual(pick(await get("stats?year=2024")),expected);
+        await put("history.json",JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Song A"}]));
+        assert.deepEqual(pick(await get("stats?tz=Asia%2FTokyo")),expected);
+        const snapshot=await get("backup");
+        await put("one.csv","Track URI,Track Name\nspotify:track:B,Song B");
+        assert.deepEqual(pick(await get("stats?metric=plays")),{playlists:1,library_tracks:2,local_tracks:0,library_entries:2});
+        await memoryApi("restore",{method:"POST",body:snapshot});
+        assert.deepEqual(pick(await get("stats?tz=Europe%2FParis")),expected);
+        clearMemory();assert.deepEqual(pick(await get("stats")),{playlists:0,library_tracks:0,local_tracks:0,library_entries:0});
+        await memoryApi("demo",{method:"POST"});
+        assert.equal((await get("stats")).library_entries,24);
+    }finally{clearMemory();}
+});
+test("precomputed library counters match ordinary metric aggregation",()=>{
+    const playlists=[{name:"All",tracks:[{uri:"spotify:track:A"},{uri:"spotify:local:B"},{uri:null}]}];
+    const events=[{ts:"2024-01-01T00:00:00.000Z",title:"A",artist:"Artist",uri:"spotify:track:A",ms:200,skipped:false}];
+    const counts=libraryCounts(playlists);
+    for(const params of [{},{year:"2024",tz:"Asia/Tokyo"},{year:"2025",tz:"Europe/Paris"}]){
+        assert.deepEqual(statsForMetrics(events,[],[],[],params,true,true,counts),statsForMetrics(events,playlists,[],[],params,true,true));
+    }
+});
