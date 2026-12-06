@@ -6,15 +6,23 @@ export function prefetchQueue(createTask,{defer=fn=>setTimeout(fn,0),cancel=clea
     let generation=0,timer=null,task=null,activeKey=null,paths=[];
     function stop(){
         generation++;
-        if(timer!==null){cancel(timer);timer=null;}
-        task?.close();task=null;activeKey=null;paths=[];
+        const oldTimer=timer,oldTask=task;
+        // Detach state before invoking any callback. Speculation cleanup must
+        // never throw into a foreground request or leave a stale active task.
+        timer=null;task=null;activeKey=null;paths=[];
+        if(oldTimer!==null)try{cancel(oldTimer);}catch{}
+        try{oldTask?.close();}catch{}
     }
     function take(path){
-        const requested=key(path);
-        if(task&&requested!==null&&requested!==undefined&&requested===activeKey){
-            const owned=task;task=null;
-            stop(); // Cancel queued timers and other paths without closing owned task.
-            return owned;
+        // No active task means there is nothing to canonicalize or promote.
+        if(task){
+            let requested;
+            try{requested=key(path);}catch{stop();return null;}
+            if(requested!==null&&requested!==undefined&&requested===activeKey){
+                const owned=task;task=null;
+                stop(); // Cancel queued timers and other paths without closing owned task.
+                return owned;
+            }
         }
         stop();return null;
     }
@@ -31,7 +39,10 @@ export function prefetchQueue(createTask,{defer=fn=>setTimeout(fn,0),cancel=clea
                     const path=paths.shift();
                     activeKey=key(path);task=createTask(path);
                 }
-                if(task&&task.step()){task.close();task=null;activeKey=null;}
+                if(task&&task.step()){
+                    const complete=task;task=null;activeKey=null;
+                    try{complete.close();}catch{}
+                }
                 if(task||paths.length)timer=defer(tick);
             }catch{stop();} // speculation must never cause a visible request failure
         }
