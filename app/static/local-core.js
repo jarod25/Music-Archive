@@ -130,15 +130,19 @@ function historyArray(input){
 }
 // Intern repeated metadata, never timestamps, fingerprints or raw device identifiers.
 // Bound the pool so unusually diverse archives do not create an unbounded second index.
-export function metadataPool(){
-    const strings=new Map();
+// Bound both entry overhead and retained string payload. A full pool simply
+// stops admitting new strings; the archive always retains the original value.
+export function metadataPool({maxEntries=200000,maxChars=16*1024*1024,maxStringChars=2048}={}){
+    const strings=new Map();let chars=0;
     const intern=v=>{
-        if(typeof v!=="string")return v;
+        if(typeof v!=="string"||v.length>maxStringChars)return v;
         const old=strings.get(v);if(old!==undefined)return old;
-        if(strings.size<200000&&v.length<=2048)strings.set(v,v);
+        if(strings.size<maxEntries&&v.length<=maxChars-chars){
+            strings.set(v,v);chars+=v.length;
+        }
         return v;
     };
-    return {intern,clear:()=>strings.clear()};
+    return {intern,clear(){strings.clear();chars=0;},usage:()=>({entries:strings.size,chars})};
 }
 // Reuse only the last short platform string within a member. Raw device
 // metadata is never interned, written to the archive or shared across imports.
