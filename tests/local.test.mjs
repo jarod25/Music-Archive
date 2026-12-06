@@ -1231,9 +1231,12 @@ test("history member summary cache is bounded and eviction retains exact results
         const first=await memoryApi("stats");
         await put(0);assert.strictEqual(await memoryApi("stats"),first);
         for(let i=1;i<=256;i++)assert.equal((await put(i)).duplicates,1);
-        const before=await memoryApi("stats");
-        assert.equal((await put(0)).duplicates,1);
-        assert.notStrictEqual(await memoryApi("stats"),before);
+        const before=await memoryApi("stats"),progress=[];
+        const raw=JSON.stringify([{...row,private_field:0}]);
+        assert.equal((await memoryApi("import?filename=one.json",{method:"POST",body:new Blob([raw])},p=>progress.push(p))).duplicates,1);
+        // Result caching is independent of the bounded raw-member index.
+        assert.strictEqual(await memoryApi("stats"),before);
+        assert.equal((await memoryApi("stats")).events,1);
         assert.equal((await memoryApi("stats")).events,1);
     }finally{clearMemory();}
 });
@@ -1682,5 +1685,22 @@ test("byte-different history no-op keeps cached analysis, but enrichment and new
         await put(JSON.stringify([{...row,ts:"2024-01-02T00:00:00Z"}]));
         assert.notStrictEqual(await memoryApi("stats"),first);
         assert.equal((await memoryApi("stats")).events,2);
+    }finally{clearMemory();}
+});
+
+test("evicted raw-member summaries still validate and preserve semantic caches",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A"};
+        const many=JSON.stringify(Array.from({length:8193},()=>row));
+        const put=(body,report)=>memoryApi("import?filename=one.json",{method:"POST",body:new Blob([body])},report);
+        await put(many);
+        let messages=[];await put(many,p=>messages.push(p));
+        assert.deepEqual(messages.filter(p=>p.stage==="history").map(p=>p.done),[0,8193]);
+        for(let i=0;i<256;i++)await put(JSON.stringify([{...row,ignored:i}]));
+        const before=await memoryApi("stats");messages=[];
+        assert.equal((await put(many,p=>messages.push(p))).duplicates,8193);
+        assert.deepEqual(messages.filter(p=>p.stage==="history").map(p=>p.done),[0,8192,8193]);
+        assert.strictEqual(await memoryApi("stats"),before);
     }finally{clearMemory();}
 });
