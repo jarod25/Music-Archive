@@ -3,7 +3,7 @@ import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./rese
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,importBudget} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,importBudget,libraryCounts} from "./local-core.js";
 import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
 import {qualityReducer,chronologicalView} from "./research.js";
 import {concentrationReducer} from "./concentration.js";
@@ -14,7 +14,10 @@ import {boundedCache} from "./bounded-cache.js";
 import {CompactEventStore,compareEventIds} from "./event-store.js";
 import {MAX_BYTES,zipEntries,zipLookahead} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
-let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
+let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),librarySummary=null;
+// Only four scalar counts, not a second archive or a retained URI set.
+function invalidateLibrary(){librarySummary=null;}
+function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
 function historyOrder(kind){
     // Already ordered imports need neither a reference array nor a sort.
@@ -42,7 +45,7 @@ function rememberHistory(key,summary){
     if(recentHistory.size>RECENT_HISTORY_LIMIT)recentHistory.delete(recentHistory.keys().next().value);
 }
 const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){recentHistory.clear();notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+export function clearMemory(){recentHistory.clear();notes=emptyNotes();invalidateOrder();pool.clear();playlists.clear();invalidateLibrary();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -61,7 +64,7 @@ async function importFile(filename,body,report){
                 p.id=old?.id??nextId++;if(old?.display_name)p.display_name=old.display_name;
                 const history=versions.get(p.id)||[];
                 if(old&&!history.length)captureSnapshot(history,old.tracks,null);
-                captureSnapshot(history,p.tracks);versions.set(p.id,history);playlists.set(p.name,p);
+                captureSnapshot(history,p.tracks);versions.set(p.id,history);playlists.set(p.name,p);invalidateLibrary();
                 result.entries+=p.tracks.length;if(name.toLowerCase()!=="liked")result.playlists++;
             }
         }else if(/\.json$/i.test(path)){
@@ -156,7 +159,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         const csv=["Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At",...Array.from({length:24},(_,i)=>"spotify:track:demo"+i%6+"-"+i+",Demo song "+(i+1)+","+names[i%6]+",Demo album "+(i%6+1)+",180000,2024-01-01T00:00:00Z")].join("\n");
         const p=parsePlaylist("demo_collection",csv);p.id=nextId++;
         const history=[];captureSnapshot(history,p.tracks.slice(0,18),"2023-12-31T12:00:00.000Z");captureSnapshot(history,p.tracks,"2024-12-31T12:00:00.000Z");versions.set(p.id,history);
-        playlists.set(p.name,p);invalidateOrder();for(const [id,e] of parsed.staged)events.setPacked(id,e);demoActive=true;cache.clear();return {ok:true};
+        playlists.set(p.name,p);invalidateLibrary();invalidateOrder();for(const [id,e] of parsed.staged)events.setPacked(id,e);demoActive=true;cache.clear();return {ok:true};
     }
     if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
     if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);
@@ -211,7 +214,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         // Both ranking metrics are computed from the same aggregates. Only
         // small top lists and common output are cached, never identity maps.
         const scope={year:params.year??"all",tz:params.tz??"UTC",until:params.until??"",since:params.since??""};
-        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[...playlists.values()],[...wrapped.values()],albums,scope,true,true));
+        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary()));
         return results[metric];
     }
     if(route==="analysis"){

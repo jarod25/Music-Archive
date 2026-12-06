@@ -285,3 +285,19 @@ for(const order of [[legacyLibrary,libraryCounts],[libraryCounts,legacyLibrary]]
     assert.deepEqual(got,expectedLibrary);(fn===legacyLibrary?legacyLibraryMs:newLibraryMs).push(ms);
 }
 console.log("Library counts benchmark "+JSON.stringify({entries:250000,legacy_ms:legacyLibraryMs,new_ms:newLibraryMs}));
+
+
+const scalarLibrary=libraryCounts(libraryFixture);
+function libraryScopeTrial(reuse){
+    const t=performance.now(),results=[];
+    for(const year of ["all","2020","2021","2022","2023","2024","2025","2026"]){
+        results.push(statsForMetrics([],reuse?[]:libraryFixture,[],[],{year},true,true,reuse?scalarLibrary:null));
+    }
+    return {ms:performance.now()-t,results};
+}
+const repeatedLibrary=[],cachedLibrary=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=libraryScopeTrial(modes[0]),b=libraryScopeTrial(modes[1]);assert.deepEqual(a.results,b.results);
+    (modes[0]?cachedLibrary:repeatedLibrary).push(a.ms);(modes[1]?cachedLibrary:repeatedLibrary).push(b.ms);
+}
+console.log("Library scope reuse benchmark "+JSON.stringify({entries:250000,scopes:8,repeated_ms:repeatedLibrary,reused_ms:cachedLibrary}));

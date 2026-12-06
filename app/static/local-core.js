@@ -386,8 +386,8 @@ export function playlistDetail(p,q="",limit=100,offset=0){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -424,7 +424,7 @@ export function libraryCounts(playlists){
     }
     return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -470,7 +470,7 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
     }
     const top=(m,rank)=>bestRows(m.values(),(a,b)=>b[rank]-a[rank]||codeSort(a.name,b.name)||codeSort(a.key,b.key));
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
-    const library=libraryCounts(playlists);
+    const library=knownLibrary??libraryCounts(playlists);
     const common={wrapped:[...wrapped].sort((a,b)=>a.year-b.year),available_years:[...allYears].sort((a,b)=>Number(a)-Number(b)),
         events:count,positive_events:positive,total_ms:total,unique_tracks:tracks.size,unique_artists:artists.size,
         ...library,saved_albums:savedAlbums.length,

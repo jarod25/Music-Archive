@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.76 — library scalar reuse
+
+- Reuse four library counts across DEV history and scope changes without retaining a URI set.
+- Invalidate on playlist import/replacement, demo, clear and restore; preserve independent saved-album and listening aggregates.
+- Test mutation boundaries and compare repeated scope computation on 250k entries.
+
 ## 0.7.75 — shared library counters
 
 - Count track/local URI identities and playlist memberships in a single DEV traversal.
