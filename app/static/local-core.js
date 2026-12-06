@@ -410,6 +410,20 @@ function bestRows(values,compare,k=100){
     }
     return heap.sort(compare);
 }
+// Membership count includes every row; only exact Spotify track/local
+// prefixes participate in the unique URI counts. No temporary filtered arrays.
+export function libraryCounts(playlists){
+    const tracks=new Set(),locals=new Set();let entries=0,playlistCount=0;
+    for(const p of playlists){
+        if(p.name.toLowerCase()!=="liked")playlistCount++;
+        for(const t of p.tracks){
+            entries++;
+            if(t.uri?.startsWith("spotify:track:"))tracks.add(t.uri);
+            else if(t.uri?.startsWith("spotify:local:"))locals.add(t.uri);
+        }
+    }
+    return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
+}
 function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
@@ -456,12 +470,10 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
     }
     const top=(m,rank)=>bestRows(m.values(),(a,b)=>b[rank]-a[rank]||codeSort(a.name,b.name)||codeSort(a.key,b.key));
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
-    const uris=new Set();let entries=0;
-    for(const p of playlists)for(const t of p.tracks){entries++;if(t.uri)uris.add(t.uri);}
+    const library=libraryCounts(playlists);
     const common={wrapped:[...wrapped].sort((a,b)=>a.year-b.year),available_years:[...allYears].sort((a,b)=>Number(a)-Number(b)),
         events:count,positive_events:positive,total_ms:total,unique_tracks:tracks.size,unique_artists:artists.size,
-        playlists:playlists.filter(p=>p.name.toLowerCase()!=="liked").length,library_tracks:[...uris].filter(x=>x.startsWith("spotify:track:")).length,
-        local_tracks:[...uris].filter(x=>x.startsWith("spotify:local:")).length,library_entries:entries,saved_albums:savedAlbums.length,
+        ...library,saved_albums:savedAlbums.length,
         history_start:start,history_end:end,until,since,days:sortedSeries(days),
         months:sortedSeries(months),years:sortedSeries(years),countries:sortedSeries(countries),records:{day:record(days),week:record(weeks),month:record(months),year:record(years)},
         skip_rate:known?skips/known:null,heat,tz};
