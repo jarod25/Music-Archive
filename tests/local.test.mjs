@@ -1601,3 +1601,19 @@ test("normalized Tokyo hourly reuse agrees with the checked clock and Intl",()=>
         assert.deepEqual(statsForMetrics(input,[],[],[],p,true,true),statsForMetrics(input,[],[],[],p));
     }
 });
+
+
+test("local journal coarse UTC index preserves exact IANA filters around DST and calendar boundaries",()=>{
+    const rows=[];
+    for(const day of ["2023-12-31","2024-01-01","2024-02-29","2024-03-30","2024-03-31","2024-04-01","2024-10-26","2024-10-27","2024-10-28","2024-12-31","2025-01-01"]){
+        for(let i=0;i<96;i++)rows.push({id:String(rows.length).padStart(64,"0"),ts:new Date(Date.parse(day+"T00:00:00Z")+i*900000).toISOString(),title:i%2?"Song":"音楽",artist:"Artist",album:"Album",ms:i,skipped:null,shuffle:false});
+    }
+    rows.reverse();
+    const scopes=[{year:"2024"},{since:"2024-03-31",until:"2024-03-31"},{since:"2024-10-27",until:"2024-10-27"},{since:"2024-01-01"},{until:"2024-02-29"},{year:"2023",since:"2024-01-01"},{year:"0001"},{year:"9999"}];
+    for(const tz of ["Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns","Pacific/Kiritimati","Pacific/Pago_Pago"])for(const scope of scopes)for(const q of ["","音楽"])for(const offset of [0,49,10000]){
+        const p={...scope,tz,q,offset};
+        assert.deepEqual(listeningJournal(rows,p,true,true),listeningJournal(rows,p,true,false));
+    }
+    const extreme=[{...rows[0],ts:"9999-12-31T23:59:59.999Z"},...rows,{...rows.at(-1),ts:"0001-01-01T00:00:00.000Z"}];
+    for(const p of [{tz:"Asia/Tokyo",until:"2024-01-01"},{tz:"America/St_Johns",year:"0001"}])assert.deepEqual(listeningJournal(extreme,p,true,true),listeningJournal(extreme,p,true,false));
+});
