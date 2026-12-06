@@ -301,3 +301,15 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?cachedLibrary:repeatedLibrary).push(a.ms);(modes[1]?cachedLibrary:repeatedLibrary).push(b.ms);
 }
 console.log("Library scope reuse benchmark "+JSON.stringify({entries:250000,scopes:8,repeated_ms:repeatedLibrary,reused_ms:cachedLibrary}));
+
+
+const scopedFixture=Array.from({length:250000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),title:"Track "+i%1000,artist:"Artist",album:"Album",uri:"spotify:track:"+i%1000,ms:1000,skipped:false}));
+const scopeParams={tz:"Europe/Paris",since:"2015-05-01",until:"2015-05-05"};
+const historySummary=statsForMetrics(scopedFixture,[],[],[],{tz:scopeParams.tz},true,true).ms;
+function scopeTrial(reuse){const t=performance.now(),result=statsForMetrics(scopedFixture,[],[],[],scopeParams,true,true,null,reuse?historySummary:null);return {ms:performance.now()-t,result};}
+const scopeScan=[],scopeReuse=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=scopeTrial(modes[0]),b=scopeTrial(modes[1]);assert.deepEqual(a.result,b.result);
+    (modes[0]?scopeReuse:scopeScan).push(a.ms);(modes[1]?scopeReuse:scopeScan).push(b.ms);
+}
+console.log("History scope summary benchmark "+JSON.stringify({events:scopedFixture.length,scan_ms:scopeScan,reused_ms:scopeReuse}));
