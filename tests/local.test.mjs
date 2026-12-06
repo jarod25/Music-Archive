@@ -1859,3 +1859,16 @@ test("history summary is invalidated by new rows, clear and restore",async()=>{
         clearMemory();assert.deepEqual((await memoryApi("stats?tz=Asia%2FTokyo")).available_years,[]);
     }finally{clearMemory();}
 });
+
+
+test("day selection reuse preserves scoped zero-duration, skips, heatmaps and unordered history",()=>{
+    const rows=Array.from({length:4000},(_,i)=>({ts:new Date(Date.UTC(2024,2,30,14)+i*900000).toISOString(),title:"Track "+i%47,artist:i%2?"Artist":"Other",album:"Album",uri:i%7?"spotify:track:"+i%47:null,ms:i%3?1000:0,skipped:i%5===0?null:i%2===0,country:i%2?"JP":null}));
+    for(const events of [rows,[...rows].reverse(),rows.filter((_,i)=>i%2).concat(rows.filter((_,i)=>i%2===0))])
+        for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu"]){
+            const summary=statsForMetrics(events,[],[],[],{tz},false,true).ms;
+            for(const scope of [{},{year:"2024"},{year:"2023"},{since:"2024-03-31",until:"2024-03-31"},{since:"2024-04-01"},{year:"2024",until:"2023-12-31"}]){
+                const p={tz,...scope};
+                for(const known of [null,summary])assert.deepEqual(statsForMetrics(events,[],[],[],p,true,true,null,known),statsForMetrics(events,[],[],[],p,false,true,null,known));
+            }
+        }
+});
