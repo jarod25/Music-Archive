@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.74 — adaptive import resource budget
+
+- Select bounded native digest batches and JSON thresholds from conservative browser capability hints.
+- Disable ZIP lookahead on low-resource profiles; retain the existing default without hints.
+- Verify exact IDs, counts, progress and malformed-input rejection across profiles; measure synthetic profile timings.
+
 ## 0.7.73 — strict security report validation
 
 - Reject unrecognized scanner severity/fix-state labels and malformed fix-version lists.
