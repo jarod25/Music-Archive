@@ -940,3 +940,19 @@ def test_member_platform_cache_keeps_legacy_fingerprints_and_categories(client):
     with sqlite3.connect(main.DB) as c:
         assert dict(c.execute("SELECT id, platform FROM plays")) == expected
     assert b"SECRET-DEVICE" not in main.DB.read_bytes()
+
+
+def test_library_counts_single_scan_preserves_distinct_and_membership_semantics(client):
+    import sqlite3
+    uris = [None, "", "spotify:track:", "spotify:track:A", "spotify:track:a", "spotify:local:x", "spotify:local:日本語", "Spotify:track:A", "spotify:episode:x", "spotify:track", "other"]
+    with sqlite3.connect(main.DB) as c:
+        assert tuple(main.library_counts(c)) == (0, 0, 0)
+        c.executemany("INSERT INTO entries(playlist_id,position,uri,title) VALUES(?,?,?,?)", [(p, i, uri, "Song") for p in (1, 2) for i, uri in enumerate(uris)])
+        assert tuple(main.library_counts(c)) == (3, 2, 22)
+        legacy = tuple(c.execute(sql).fetchone()[0] for sql in (
+            "SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:track:'",
+            "SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'",
+            "SELECT count(*) FROM entries"))
+        assert tuple(main.library_counts(c)) == legacy
+    data = client.get("/api/stats").json()
+    assert (data["library_tracks"], data["local_tracks"], data["library_entries"]) == (3, 2, 22)
