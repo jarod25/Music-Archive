@@ -18,7 +18,15 @@ let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),library
 // Only four scalar counts, not a second archive or a retained URI set.
 function invalidateLibrary(){librarySummary=null;}
 function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
-function invalidateOrder(){orderedIndex=null;orderKind=null;}
+// At most four time-zone summaries; never retain an extra history index.
+const historySummaries=new Map();
+function invalidateOrder(){orderedIndex=null;orderKind=null;historySummaries.clear();}
+function historySummary(tz){const v=historySummaries.get(tz);if(v){historySummaries.delete(tz);historySummaries.set(tz,v);}return v??null;}
+function rememberSummary(tz,v){
+    historySummaries.delete(tz);
+    historySummaries.set(tz,{history_start:v.history_start,history_end:v.history_end,available_years:[...v.available_years]});
+    if(historySummaries.size>4)historySummaries.delete(historySummaries.keys().next().value);
+}
 function historyOrder(kind){
     // Already ordered imports need neither a reference array nor a sort.
     if(kind==="chronology"&&events.chronological)return chronologicalView(events.values());
@@ -214,7 +222,11 @@ export async function memoryApi(path,options={},report=()=>{}){
         // Both ranking metrics are computed from the same aggregates. Only
         // small top lists and common output are cached, never identity maps.
         const scope={year:params.year??"all",tz:params.tz??"UTC",until:params.until??"",since:params.since??""};
-        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary()));
+        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>{
+            const result=statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary(),historySummary(scope.tz));
+            rememberSummary(scope.tz,result.ms);
+            return result;
+        });
         return results[metric];
     }
     if(route==="analysis"){
