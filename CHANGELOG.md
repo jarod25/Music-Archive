@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.69 — prefetch failure isolation
+
+- Avoid needless key canonicalization when there is no active speculative task.
+- Isolate invalid keys and cleanup failures from foreground navigation; detach state first.
+- Cover failure recovery and later task promotion; expand scale CI triggers to worker/cache modules.
+
 ## 0.7.68 — direct digest decoding
 
 - Decode canonical SHA-256 hexadecimal IDs directly with numeric nibbles.
