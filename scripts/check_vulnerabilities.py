@@ -4,6 +4,11 @@ import sys
 from collections import Counter
 
 
+SEVERITIES = frozenset(("unknown", "negligible", "low", "medium", "high", "critical"))
+# Keep the legacy spelling accepted by existing inventory fixtures.
+FIX_STATES = frozenset(("unknown", "fixed", "not-fixed", "wont-fix", "won't fix"))
+
+
 def inspect(report):
     if not isinstance(report, dict) or not isinstance(report.get("matches"), list):
         raise ValueError("Invalid Grype report: missing matches array")
@@ -22,6 +27,14 @@ def inspect(report):
         if not isinstance(state, str):
             raise ValueError("Invalid Grype fix state")
         severity, state = severity.lower(), state.lower()
+        if severity not in SEVERITIES:
+            raise ValueError("Unrecognized Grype severity")
+        if state not in FIX_STATES:
+            raise ValueError("Unrecognized Grype fix state")
+        versions = fix.get("versions", [])
+        # Grype may serialize an absent list as null. Other shapes are invalid.
+        if versions is not None and (not isinstance(versions, list) or not all(isinstance(v, str) and v for v in versions)):
+            raise ValueError("Invalid Grype fix versions")
         counts[severity] += 1
         finding = (severity, state, name, identifier)
         findings.append(finding)
@@ -41,7 +54,8 @@ def main(path):
             print("Fix available:", json.dumps({"package": artifact["name"], "installed": artifact.get("version"), "cve": vulnerability["id"], "fixed_versions": vulnerability.get("fix", {}).get("versions", [])}, ensure_ascii=True))
     for severity, state, name, identifier in findings:
         if severity in ("critical", "high"):
-            print(f"{severity} {state} {name} {identifier}")
+            # Scanner-controlled metadata must remain on one log line.
+            print("Finding:", json.dumps({"severity": severity, "state": state, "package": name, "id": identifier}, ensure_ascii=True))
     print("Container vulnerability counts:", dict(sorted(counts.items())))
     print("Blocking critical or fixable high findings:", len(blocked))
     if blocked:
