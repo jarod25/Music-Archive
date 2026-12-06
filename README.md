@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.69 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.70 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -458,3 +458,7 @@ Decode validated lowercase hexadecimal SHA-256 IDs directly into their 32 Latin-
 ## DEV prefetch failure isolation (0.7.69)
 
 Speculative task keys are resolved only when a task actually exists. Key resolution and cancellation/cleanup failures cannot escape into the foreground request; state is detached before cleanup and stale scheduled callbacks are ignored. The ordinary request remains responsible for validation and errors. Deterministic failure and subsequent-promotion tests cover recovery. High-cardinality CI also triggers on worker, prefetch and cache changes.
+
+## DEV semantic no-op import cache reuse (0.7.70)
+
+A fully validated history member that adds no event and enriches no metadata preserves existing analytics caches even when its bytes differ from previous files. New rows and platform enrichment still invalidate results. Counts and warnings remain exact. Tests cover formatting, ignored fields, empty/excluded history, legacy metadata enrichment and new records; scale CI checks cached stats after a no-op import.

@@ -81,6 +81,9 @@ async function importFile(filename,body,report){
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
             rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded});
+            // Byte-different files may normalize to exactly the same events.
+            // Preserve completed analytics when neither rows nor metadata changed.
+            if(!parsed.staged.size&&!parsed.enriched.size){accepted++;return;}
         }else throw Error("Unsupported format");
         accepted++;cache.clear();
     }

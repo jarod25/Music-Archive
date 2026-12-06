@@ -1231,9 +1231,12 @@ test("history member summary cache is bounded and eviction retains exact results
         const first=await memoryApi("stats");
         await put(0);assert.strictEqual(await memoryApi("stats"),first);
         for(let i=1;i<=256;i++)assert.equal((await put(i)).duplicates,1);
-        const before=await memoryApi("stats");
-        assert.equal((await put(0)).duplicates,1);
-        assert.notStrictEqual(await memoryApi("stats"),before);
+        const before=await memoryApi("stats"),progress=[];
+        const raw=JSON.stringify([{...row,private_field:0}]);
+        assert.equal((await memoryApi("import?filename=one.json",{method:"POST",body:new Blob([raw])},p=>progress.push(p))).duplicates,1);
+        // Result caching is independent of the bounded raw-member index.
+        assert.strictEqual(await memoryApi("stats"),before);
+        assert.equal((await memoryApi("stats")).events,1);
         assert.equal((await memoryApi("stats")).events,1);
     }finally{clearMemory();}
 });
@@ -1656,4 +1659,48 @@ test("prefetch key and cleanup failures never escape into foreground work",()=>{
     queue.start(["invalid"]);assert.doesNotThrow(()=>callbacks.shift()());
     queue.start(["new"]);callbacks.shift()();assert.equal(steps,4);
     assert.doesNotThrow(()=>queue.stop());assert.equal(closed,3);
+});
+
+
+test("byte-different history no-op keeps cached analysis, but enrichment and new rows invalidate it",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Track",platform:"windows"};
+        const put=body=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([body])});
+        await put(JSON.stringify([row]));
+        let first=await memoryApi("stats"),insights=await memoryApi("analysis?kind=insights");
+        for(const raw of [JSON.stringify([{...row,ignored_private_field:"changed"}],null,2),"[]",JSON.stringify([{ts:row.ts,ms_played:1,episode_name:"excluded"}])]){
+            const result=await put(raw);assert.equal(result.plays,0);
+            assert.strictEqual(await memoryApi("stats"),first);
+            assert.strictEqual(await memoryApi("analysis?kind=insights"),insights);
+        }
+        const old=JSON.parse(await (await memoryApi("backup")).text());delete old.events[0].platform;
+        await memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(old)])});
+        insights=await memoryApi("analysis?kind=insights");
+        assert.equal(insights.platforms[0].platform,"unknown");
+        assert.equal((await put(JSON.stringify([row]))).duplicates,1);
+        const enriched=await memoryApi("analysis?kind=insights");
+        assert.notStrictEqual(enriched,insights);assert.equal(enriched.platforms[0].platform,"windows");
+        first=await memoryApi("stats");
+        await put(JSON.stringify([{...row,ts:"2024-01-02T00:00:00Z"}]));
+        assert.notStrictEqual(await memoryApi("stats"),first);
+        assert.equal((await memoryApi("stats")).events,2);
+    }finally{clearMemory();}
+});
+
+test("evicted raw-member summaries still validate and preserve semantic caches",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A"};
+        const many=JSON.stringify(Array.from({length:8193},()=>row));
+        const put=(body,report)=>memoryApi("import?filename=one.json",{method:"POST",body:new Blob([body])},report);
+        await put(many);
+        let messages=[];await put(many,p=>messages.push(p));
+        assert.deepEqual(messages.filter(p=>p.stage==="history").map(p=>p.done),[0,8193]);
+        for(let i=0;i<256;i++)await put(JSON.stringify([{...row,ignored:i}]));
+        const before=await memoryApi("stats");messages=[];
+        assert.equal((await put(many,p=>messages.push(p))).duplicates,8193);
+        assert.deepEqual(messages.filter(p=>p.stage==="history").map(p=>p.done),[0,8192,8193]);
+        assert.strictEqual(await memoryApi("stats"),before);
+    }finally{clearMemory();}
 });

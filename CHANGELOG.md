@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.70 — semantic no-op import cache reuse
+
+- Preserve cached DEV analytics after validated history imports that change neither rows nor metadata.
+- Keep invalidation for new rows and legacy platform enrichment; preserve import counts and validation.
+- Test byte-different duplicates, excluded-only/empty members, enrichment and new rows; measure cache reuse at scale.
+
 ## 0.7.69 — prefetch failure isolation
 
 - Avoid needless key canonicalization when there is no active speculative task.

@@ -40,6 +40,13 @@ const before=performance.now(),stats=await memoryApi("stats"),statsMs=performanc
 assert.equal(imported,count);assert.equal(stats.events,count);assert.equal(stats.total_ms,count*1000);
 const importPeak=Math.round(process.resourceUsage().maxRSS/1024),importRetained=Math.round(process.memoryUsage().rss/1048576);
 async function timed(path,check){const t=performance.now(),value=await memoryApi(path);check(value);return Math.round(performance.now()-t);}
+// Reimport changed bytes with identical normalized events after computing stats.
+const noOpBefore=await memoryApi("stats");
+const noOpStart=performance.now();
+const noOpResult=await memoryApi("import?filename=empty.json",{method:"POST",body:new Blob(["[ ]"])});
+assert.equal(noOpResult.plays,0);
+const noOpImportMs=performance.now()-noOpStart;
+const noOpStatsMs=await timed("stats",v=>assert.strictEqual(v,noOpBefore));
 const tokyoMs=await timed("stats?tz=Asia%2FTokyo",v=>assert.equal(v.total_ms,count*1000));
 const metricSwitchMs=await timed("stats?metric=plays&tz=Asia%2FTokyo",v=>assert.equal(v.total_ms,count*1000));
 const parisMs=await timed("stats?tz=Europe%2FParis",v=>assert.equal(v.total_ms,count*1000));
@@ -63,7 +70,7 @@ const profileMs=await timed("analysis?kind=musical-profile&mode=eras",v=>assert.
 const chaosMs=await timed("analysis?kind=musical-chaos&mode=listening",v=>{assert.equal(v.entries,count);assert.equal(v.transitions,count-1);});
 const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
 const concentrationMs=await timed("analysis?kind=concentration&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
-console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),first_chunk_changed_bytes_reimport_ms:Math.round(changedDuplicateMs),stats_ms:Math.round(statsMs),tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,journal_year_ms:journalYearMs,journal_year_page_ms:journalYearPageMs,journal_day_ms:journalDayMs,journal_search_ms:journalSearchMs,journal_search_page_ms:journalSearchPageMs,journal_tokyo_ms:journalTokyoMs,journal_tokyo_page_ms:journalTokyoPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),first_chunk_changed_bytes_reimport_ms:Math.round(changedDuplicateMs),stats_ms:Math.round(statsMs),noop_import_ms:noOpImportMs,noop_stats_ms:noOpStatsMs,tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,journal_year_ms:journalYearMs,journal_year_page_ms:journalYearPageMs,journal_day_ms:journalDayMs,journal_search_ms:journalSearchMs,journal_search_page_ms:journalSearchPageMs,journal_tokyo_ms:journalTokyoMs,journal_tokyo_page_ms:journalTokyoPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
 
 // Compare the two parser paths on the same input after reporting full-import RSS.
