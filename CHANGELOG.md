@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.75 — shared library counters
+
+- Count track/local URI identities and playlist memberships in a single DEV traversal.
+- Combine PROD membership and distinct-prefix counts into one SQLite aggregate query.
+- Add exact count parity tests and 250k-entry same-run benchmarks for both editions.
+
 ## 0.7.74 — adaptive import resource budget
 
 - Select bounded native digest batches and JSON thresholds from conservative browser capability hints.
