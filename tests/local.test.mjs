@@ -1727,3 +1727,27 @@ test("a saturated metadata pool never changes stored values or fingerprints",asy
     assert.deepEqual(a,b);
     assert.ok(pool.usage().entries<=5&&pool.usage().chars<=32);
 });
+
+
+test("adjacent exact identity reuse preserves IDs, duplicate counts and source ordering",async()=>{
+    const a={ts:"2024-01-01T00:00:00Z",ms_played:1,master_metadata_track_name:"日本語 🎵",platform:"windows"};
+    const b={...a,reason_start:"clickrow"},other={...a,ms_played:2},excluded={ts:a.ts,ms_played:1,episode_name:"Ignored"};
+    const input=Array.from({length:133},()=>[a,a,{...a,ignored:"private"},excluded,b,b,a,other,other]).flat();
+    const raw=JSON.stringify(input);
+    const reference=await fingerprint(parseHistory(raw).events);
+    for(const compactRows of [false,true]){
+        const store=compactRows?new CompactEventStore():new Map();
+        const profile={},legacyProfile={};
+        const actual=await collectHistory(raw,store,undefined,undefined,0,true,true,{compactRows,profile,reuseAdjacent:true});
+        const legacy=await collectHistory(raw,store,undefined,undefined,0,true,true,{compactRows,profile:legacyProfile,reuseAdjacent:false});
+        assert.deepEqual(actual,legacy);
+        const expected=[...new Set(reference.map(e=>e.id))];
+        assert.deepEqual([...actual.staged.keys()].map(id=>compactRows?unpackDigest(id):id),expected);
+        assert.equal(actual.excluded,133);
+        assert.equal(actual.duplicates,reference.length-expected.length);
+        assert.ok(profile.digest_reuses>0);
+        assert.equal(profile.digest_calls+profile.digest_reuses,reference.length);
+        assert.equal(legacyProfile.digest_calls,reference.length);
+        assert.equal(legacyProfile.digest_reuses,0);
+    }
+});

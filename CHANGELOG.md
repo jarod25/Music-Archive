@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.72 — adjacent exact identity reuse
+
+- Reuse a full SHA-256 computation only for exactly equal consecutive canonical identities within a bounded batch.
+- Preserve event IDs, ordering, duplicate/excluded counts and privacy boundaries.
+- Add digest call diagnostics and separate unique/repeated same-run benchmarks.
+
 ## 0.7.71 — bounded metadata interning
 
 - Bound retained metadata string payload as well as the number and length of interned entries.

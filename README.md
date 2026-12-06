@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.71 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.72 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -466,3 +466,7 @@ A fully validated history member that adds no event and enriches no metadata pre
 ## DEV bounded metadata interning (0.7.71)
 
 In addition to the existing 200,000-entry and 2,048-code-unit per-string limits, the metadata interning pool now admits at most 16 Mi UTF-16 code units of distinct string payload (up to about 32 MiB of UTF-16 character data, excluding JS object/map overhead). Values beyond the limit remain unchanged in their event rows. This limits extra retained metadata from diverse or rejected imports; it is not a cap on the entire archive heap. Tests cover independent budgets, Unicode, reset and exact fingerprint parity.
+
+## DEV adjacent exact identity reuse (0.7.72)
+
+Within an owned digest batch, consecutive events whose complete canonical identity strings are exactly equal share the same Web Crypto SHA-256 promise and packed output. Each input record still contributes to the original duplicate/excluded counts and ordering. No raw identity cache persists across batches. CI checks reference digest parity and compares unique and repeated fixtures separately; internal diagnostics count actual digest calls and reuses.
