@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.80 — DEV playlist page reuse
+
+- Reuse bounded monthly growth results across playlist pages and history imports.
+- Count filtered matches without allocating a full match array; retain exact page semantics.
+- Test search, offsets, replacement and restore; benchmark 20 pages on a 100k-entry playlist.
+
 ## 0.7.79 — preproduction deployment rehearsal
 
 - Exercise owner CLI preparation, legacy migration, deduplication and persistent data through the real Compose service.
