@@ -1704,3 +1704,26 @@ test("evicted raw-member summaries still validate and preserve semantic caches",
         assert.strictEqual(await memoryApi("stats"),before);
     }finally{clearMemory();}
 });
+
+
+import {metadataPool} from "../app/static/local-core.js";
+test("metadata interning has independent entry, character and per-string budgets",()=>{
+    const pool=metadataPool({maxEntries:3,maxChars:8,maxStringChars:5});
+    assert.equal(pool.intern(null),null);assert.equal(pool.intern("abcdef"),"abcdef");
+    assert.deepEqual(pool.usage(),{entries:0,chars:0});
+    for(const v of ["音楽🎵","音楽🎵","abc","xyz","a","b","a"])assert.equal(pool.intern(v),v);
+    assert.deepEqual(pool.usage(),{entries:3,chars:8});
+    pool.clear();assert.deepEqual(pool.usage(),{entries:0,chars:0});
+    pool.intern("");pool.intern("a");pool.intern("b");pool.intern("c");
+    assert.deepEqual(pool.usage(),{entries:3,chars:2});
+    const chars=metadataPool({maxChars:4});
+    chars.intern("abc");chars.intern("xy");chars.intern("z");chars.intern("abc");
+    assert.deepEqual(chars.usage(),{entries:2,chars:4});
+});
+test("a saturated metadata pool never changes stored values or fingerprints",async()=>{
+    const rows=Array.from({length:100},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:"日本語🎵 "+i,master_metadata_album_artist_name:"Artist "+i,master_metadata_album_album_name:"Long "+"x".repeat(2100),spotify_track_uri:"spotify:track:"+i,conn_country:"JP"}));
+    const raw=JSON.stringify(rows),pool=metadataPool({maxEntries:5,maxChars:32});
+    const a=await collectHistory(raw,new Map(),undefined,pool.intern),b=await collectHistory(raw,new Map(),undefined,v=>v);
+    assert.deepEqual(a,b);
+    assert.ok(pool.usage().entries<=5&&pool.usage().chars<=32);
+});

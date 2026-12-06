@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.71 — bounded metadata interning
+
+- Bound retained metadata string payload as well as the number and length of interned entries.
+- Preserve every original row value and fingerprint when the pool is full.
+- Test independent admission limits, Unicode, reset and normalized import parity.
+
 ## 0.7.70 — semantic no-op import cache reuse
 
 - Preserve cached DEV analytics after validated history imports that change neither rows nor metadata.
