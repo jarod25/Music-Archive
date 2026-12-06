@@ -256,3 +256,16 @@ for(const [fixture,raw] of [["unique",sample],["repeated",repeatedSample]]){
     }
     console.log("Adjacent digest reuse benchmark "+JSON.stringify({fixture,events:25000,legacy,reused}));
 }
+
+
+import {importBudget} from "../app/static/local-core.js";
+const budgetResults=[];
+let budgetIds=null;
+for(const hints of [{hardwareConcurrency:2,deviceMemory:1},{hardwareConcurrency:4,deviceMemory:2},{hardwareConcurrency:8,deviceMemory:8}]){
+    const {batchSize,nativeLimit,zipAhead}=importBudget(hints),profile={},t=performance.now();
+    const r=await collectHistory(sample,new CompactEventStore(),undefined,undefined,nativeLimit,true,true,{compactRows:true,batchSize,profile});
+    const ids=[...r.staged.keys()];assert.equal(ids.length,25000);
+    if(budgetIds)assert.deepEqual(ids,budgetIds);else budgetIds=ids;
+    budgetResults.push({hints,batch_size:batchSize,native_limit:nativeLimit,zip_ahead:zipAhead,ms:performance.now()-t,digest_calls:profile.digest_calls});
+}
+console.log("Adaptive import budget benchmark "+JSON.stringify({events:25000,trials:budgetResults}));
