@@ -276,6 +276,18 @@ function historyBatches(input,size=512){
 // and repeated JSON parsing. The cap bounds transient raw records independently
 // of the size of the whole archive. Large members retain the bounded scanner.
 const NATIVE_HISTORY_CHARS=8*1024*1024;
+// Browser capability hints are deliberately conservative. They are advisory,
+// not measurements of available RAM or of the Web Crypto thread pool.
+// Keep the previously tested default when hints are missing or unreliable.
+export function importBudget({hardwareConcurrency,deviceMemory}={}){
+    const cores=Number.isFinite(hardwareConcurrency)&&hardwareConcurrency>=1?Math.floor(hardwareConcurrency):null;
+    const memory=Number.isFinite(deviceMemory)&&deviceMemory>0?deviceMemory:null;
+    if((cores!==null&&cores<=2)||(memory!==null&&memory<=1))
+        return {batchSize:128,nativeLimit:1024*1024,zipAhead:false};
+    if((cores!==null&&cores<=4)||(memory!==null&&memory<=2))
+        return {batchSize:256,nativeLimit:4*1024*1024,zipAhead:false};
+    return {batchSize:512,nativeLimit:NATIVE_HISTORY_CHARS,zipAhead:true};
+}
 function historySource(input,nativeLimit,batchSize){
     if(input.length<=nativeLimit){
         const data=historyArray(input);

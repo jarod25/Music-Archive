@@ -3,7 +3,7 @@ import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./rese
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,importBudget} from "./local-core.js";
 import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
 import {qualityReducer,chronologicalView} from "./research.js";
 import {concentrationReducer} from "./concentration.js";
@@ -47,6 +47,9 @@ async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
     const result={playlists:0,entries:0,saved_albums:0,plays:0,excluded:0,duplicates:0,warnings:[]};let accepted=0;
+    // Use one stable resource budget for this entire import; no mid-file
+    // batch boundary changes or changes to progress and commit semantics.
+    const budget=importBudget(globalThis.navigator);
     const basename=p=>p.replace(/\\/g,"/").split("/").pop();
     async function process(path,bytes,entry,totalEntries){
         const name=basename(path).replace(/\.[^.]*$/,"");
@@ -76,7 +79,7 @@ async function importFile(filename,body,report){
                 return; // No mutation: keep demanded analytics cached.
             }
             const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-            const parsed=await collectHistory(input,events,progress,pool.intern,undefined,true,true,{compactRows:true});
+            const parsed=await collectHistory(input,events,progress,pool.intern,budget.nativeLimit,true,true,{compactRows:true,batchSize:budget.batchSize});
             if(parsed.staged.size){invalidateOrder();events.commitStaged(parsed.staged,progress);}
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
@@ -88,7 +91,7 @@ async function importFile(filename,body,report){
         accepted++;cache.clear();
     }
     if(/\.zip$/i.test(filename)){
-        const entries=zipEntries(new Uint8Array(await blob.arrayBuffer())),reader=zipLookahead(entries);
+        const entries=zipEntries(new Uint8Array(await blob.arrayBuffer())),reader=zipLookahead(entries,{enabled:budget.zipAhead});
         for(const [i,entry] of entries.entries()){
             report({stage:"entry",entry:i+1,totalEntries:entries.length,name:basename(entry.name)});
             try{await process(entry.name,await reader.take(i),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
