@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.73 — strict security report validation
+
+- Reject unrecognized scanner severity/fix-state labels and malformed fix-version lists.
+- Escape scanner-controlled metadata in audit logs; retain the existing blocking policy and residual inventory.
+- Add malformed report, recognized state and log injection regression tests.
+
 ## 0.7.72 — adjacent exact identity reuse
 
 - Reuse a full SHA-256 computation only for exactly equal consecutive canonical identities within a bounded batch.
