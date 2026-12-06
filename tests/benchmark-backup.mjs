@@ -51,3 +51,22 @@ insertionTrial(false);insertionTrial(true);
 const doublePack=[],singlePack=[];
 for(const modes of [[false,true],[true,false]])for(const direct of modes)(direct?singlePack:doublePack).push(insertionTrial(direct));
 console.log("Restore packed insertion benchmark "+JSON.stringify({events:restoreSample.length,double_pack_ms:doublePack,single_pack_ms:singlePack}));
+
+
+const oldHex=Object.fromEntries(Array.from({length:256},(_,i)=>[i.toString(16).padStart(2,"0"),String.fromCharCode(i)]));
+function referencePack(id){
+    if(typeof id!=="string"||id.length!==64||!/^[0-9a-f]{64}$/.test(id))throw Error("Invalid event identity");
+    const result=new Array(32);
+    for(let i=0;i<32;i++)result[i]=oldHex[id.slice(i*2,i*2+2)];
+    return result.join("");
+}
+const digestSample=restoreSample.map(r=>r.id);
+function packTrial(fn){const t=performance.now(),keys=digestSample.map(fn);return {ms:performance.now()-t,keys};}
+packTrial(referencePack);packTrial(packDigest);
+const legacyPack=[],directPack=[];
+for(const modes of [[referencePack,packDigest],[packDigest,referencePack]]){
+    const a=packTrial(modes[0]),b=packTrial(modes[1]);assert.deepEqual(a.keys,b.keys);
+    (modes[0]===packDigest?directPack:legacyPack).push(a.ms);
+    (modes[1]===packDigest?directPack:legacyPack).push(b.ms);
+}
+console.log("Digest hex decoding benchmark "+JSON.stringify({events:digestSample.length,legacy_ms:legacyPack,direct_ms:directPack}));

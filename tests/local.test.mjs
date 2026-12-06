@@ -1617,3 +1617,18 @@ test("local journal coarse UTC index preserves exact IANA filters around DST and
     const extreme=[{...rows[0],ts:"9999-12-31T23:59:59.999Z"},...rows,{...rows.at(-1),ts:"0001-01-01T00:00:00.000Z"}];
     for(const p of [{tz:"Asia/Tokyo",until:"2024-01-01"},{tz:"America/St_Johns",year:"0001"}])assert.deepEqual(listeningJournal(extreme,p,true,true),listeningJournal(extreme,p,true,false));
 });
+
+
+test("direct hex decoding preserves all digest bits and rejects noncanonical lengths",async()=>{
+    for(let i=0;i<256;i++){
+        const bytes=Uint8Array.from({length:32},(_,j)=>(i+j*17)&255);
+        const id=Buffer.from(bytes).toString("hex");
+        assert.equal(packDigest(id),String.fromCharCode(...bytes));
+        assert.equal(unpackDigest(packDigest(id)),id);
+    }
+    const ids=["0".repeat(64)+"\n","0".repeat(64)+"\r","0".repeat(64)+"\u2028","0".repeat(63),"0".repeat(65),"A".repeat(64),"g".repeat(64),null,{}];
+    for(const id of ids)assert.throws(()=>packDigest(id),/Invalid event identity/);
+    const row={id:"0".repeat(64)+"\n",ts:"2024-01-01T00:00:00.000Z",title:"A",ms:1};
+    const blob=new Blob([JSON.stringify({format:"music-archive-backup",version:2,playlists:[],events:[row],wrapped:[],albums:[]})]);
+    for(const eventStore of [new Map(),new CompactEventStore()])await assert.rejects(()=>validateBackup(blob,{eventStore}),/Invalid/);
+});
