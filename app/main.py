@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.74", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.75", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -740,6 +740,15 @@ def _cached_stats(revision, year, tz, until, since):
     # Only small top lists and common output are retained, never the identity maps.
     return _calculate_stats(year, tz, "both", until, since)
 
+def library_counts(c):
+    # FILTER excludes irrelevant rows before each DISTINCT operation, unlike
+    # CASE which feeds redundant NULLs into the distinct temporary structures.
+    # Preserve exact prefix matching and count every membership.
+    return c.execute("""SELECT count(DISTINCT uri) FILTER (WHERE substr(uri,1,14)='spotify:track:'),
+        count(DISTINCT uri) FILTER (WHERE substr(uri,1,14)='spotify:local:'),
+        count(*) FROM entries""").fetchone()
+
+
 def _calculate_stats(year, tz, metric, until, since):
     try:
         zone = ZoneInfo(tz)
@@ -827,10 +836,8 @@ def _calculate_stats(year, tz, metric, until, since):
         def record(d):
             return dict(label=min(d, key=lambda k: (-d[k], k)), ms=max(d.values())) if d else None
         pcount = c.execute("SELECT count(*) FROM playlists WHERE lower(name)!='liked'").fetchone()[0]
-        ecount = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:track:'").fetchone()[0]
-        local = c.execute("SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'").fetchone()[0]
+        ecount, local, memberships = library_counts(c)
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
-        memberships = c.execute("SELECT count(*) FROM entries").fetchone()[0]
         common = dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
         if metric == "both":
             return dict(common=common, ms=rankings("ms"), plays=rankings("plays"))

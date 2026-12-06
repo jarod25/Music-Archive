@@ -269,3 +269,19 @@ for(const hints of [{hardwareConcurrency:2,deviceMemory:1},{hardwareConcurrency:
     budgetResults.push({hints,batch_size:batchSize,native_limit:nativeLimit,zip_ahead:zipAhead,ms:performance.now()-t,digest_calls:profile.digest_calls});
 }
 console.log("Adaptive import budget benchmark "+JSON.stringify({events:25000,trials:budgetResults}));
+
+
+import {libraryCounts} from "../app/static/local-core.js";
+const libraryFixture=[{name:"All",tracks:Array.from({length:250000},(_,i)=>({uri:i%17===0?null:i%11===0?"spotify:local:"+i%10000:i%5===0?"other:"+i:"spotify:track:"+i%100000}))}];
+function legacyLibrary(playlists){
+    const uris=new Set();let entries=0;
+    for(const p of playlists)for(const t of p.tracks){entries++;if(t.uri)uris.add(t.uri);}
+    return {playlists:playlists.filter(p=>p.name.toLowerCase()!=="liked").length,library_tracks:[...uris].filter(x=>x.startsWith("spotify:track:")).length,local_tracks:[...uris].filter(x=>x.startsWith("spotify:local:")).length,library_entries:entries};
+}
+const legacyLibraryMs=[],newLibraryMs=[];
+const expectedLibrary=legacyLibrary(libraryFixture);
+for(const order of [[legacyLibrary,libraryCounts],[libraryCounts,legacyLibrary]])for(const fn of order){
+    const t=performance.now(),got=fn(libraryFixture),ms=performance.now()-t;
+    assert.deepEqual(got,expectedLibrary);(fn===legacyLibrary?legacyLibraryMs:newLibraryMs).push(ms);
+}
+console.log("Library counts benchmark "+JSON.stringify({entries:250000,legacy_ms:legacyLibraryMs,new_ms:newLibraryMs}));

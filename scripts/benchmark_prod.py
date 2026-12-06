@@ -12,7 +12,29 @@ from fastapi.testclient import TestClient
 from app import main
 
 
+def benchmark_library_counts():
+    with sqlite3.connect(":memory:") as c:
+        c.execute("CREATE TABLE entries(uri TEXT)")
+        c.executemany("INSERT INTO entries VALUES (?)", ((None if i%17==0 else f"spotify:local:{i%10000}" if i%11==0 else f"other:{i}" if i%5==0 else f"spotify:track:{i%100000}",) for i in range(250000)))
+        def legacy():
+            return tuple(c.execute(sql).fetchone()[0] for sql in (
+                "SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:track:'",
+                "SELECT count(DISTINCT uri) FROM entries WHERE substr(uri,1,14)='spotify:local:'",
+                "SELECT count(*) FROM entries"))
+        def current():
+            return tuple(main.library_counts(c))
+        assert legacy() == current()
+        old_ms, new_ms = [], []
+        for order in ((legacy, current), (current, legacy)):
+            for fn in order:
+                t = perf_counter()
+                fn()
+                (old_ms if fn is legacy else new_ms).append((perf_counter()-t)*1000)
+        print("Production library counts benchmark " + json.dumps(dict(entries=250000, legacy_ms=old_ms, new_ms=new_ms)))
+
+
 def run(count, distinct=3000):
+    benchmark_library_counts()
     if distinct not in (3000, 100000):
         raise ValueError("Choose 3000 or 100000 track identities")
     artist_count = 500 if distinct == 3000 else 10000

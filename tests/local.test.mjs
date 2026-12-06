@@ -1780,3 +1780,14 @@ test("all adaptive import budgets preserve exact events, duplicate counts and pr
         await assert.rejects(()=>collectHistory(raw.slice(0,-1)+",]",new CompactEventStore(),undefined,undefined,nativeLimit,true,true,{compactRows:true,batchSize}));
     }
 });
+
+
+import {libraryCounts} from "../app/static/local-core.js";
+test("single-pass library counts preserve exact prefixes, duplicates and membership totals",()=>{
+    const uris=[null,"","spotify:track:","spotify:track:A","spotify:track:a","spotify:local:x","spotify:local:日本語","Spotify:track:A","spotify:episode:x","spotify:track","other"];
+    const playlists=[{name:"One",tracks:uris.map(uri=>({uri}))},{name:"LiKeD",tracks:uris.map(uri=>({uri}))},{name:"Empty",tracks:[]}];
+    assert.deepEqual(libraryCounts(playlists),{playlists:2,library_tracks:3,local_tracks:2,library_entries:22});
+    assert.deepEqual(libraryCounts([]),{playlists:0,library_tracks:0,local_tracks:0,library_entries:0});
+    const result=stats([],playlists);
+    for(const [k,v] of Object.entries(libraryCounts(playlists)))assert.equal(result[k],v);
+});
