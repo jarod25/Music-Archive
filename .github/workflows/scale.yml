@@ -11,6 +11,7 @@ on:
       - 'app/static/event-store.js'
       - 'app/static/memory-api.js'
       - 'app/static/local-core.js'
+      - 'app/static/clock.js'
       - 'app/static/analytics.js'
       - 'app/main.py'
       - 'app/static/local-zip.js'
