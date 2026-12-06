@@ -741,10 +741,11 @@ def _cached_stats(revision, year, tz, until, since):
     return _calculate_stats(year, tz, "both", until, since)
 
 def library_counts(c):
-    # CASE preserves the former exact BINARY prefix comparisons; DISTINCT
-    # ignores NULL while count(*) still includes every playlist membership.
-    return c.execute("""SELECT count(DISTINCT CASE WHEN substr(uri,1,14)='spotify:track:' THEN uri END),
-        count(DISTINCT CASE WHEN substr(uri,1,14)='spotify:local:' THEN uri END),
+    # FILTER excludes irrelevant rows before each DISTINCT operation, unlike
+    # CASE which feeds redundant NULLs into the distinct temporary structures.
+    # Preserve exact prefix matching and count every membership.
+    return c.execute("""SELECT count(DISTINCT uri) FILTER (WHERE substr(uri,1,14)='spotify:track:'),
+        count(DISTINCT uri) FILTER (WHERE substr(uri,1,14)='spotify:local:'),
         count(*) FROM entries""").fetchone()
 
 
