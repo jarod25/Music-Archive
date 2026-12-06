@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.67 — indexed local-date journal
+
+- Narrow non-UTC date filters using the existing UTC index plus a conservative day on either side.
+- Retain exact IANA conversion and full scan at calendar extremes.
+- Add DST, offset, leap-day and pagination parity tests; compare complete filtered responses.
+
 ## 0.7.66 — normalized Tokyo clock
 
 - Reuse the last UTC hour's Tokyo day/hour on validated DEV statistics rows only.
