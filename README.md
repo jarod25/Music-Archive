@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.73 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.74 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -474,3 +474,7 @@ Within an owned digest batch, consecutive events whose complete canonical identi
 ## Strict security report validation (0.7.73)
 
 The container audit rejects unknown severity/fix-state labels and malformed fix-version lists rather than silently accepting a malformed report. Documented unknown values remain distinct from unrecognized labels; the existing policy still blocks critical and fixable high findings and reports residual findings. Scanner-controlled package and ID strings are JSON-escaped in logs. Tests cover malformed reports, recognized inventory states and control characters. The actual scanner must pass CI before merge.
+
+## DEV adaptive import resource budget (0.7.74)
+
+Browser capability hints select bounded native Web Crypto batches of 128, 256 or 512 records and native JSON thresholds of 1, 4 or 8 Mi UTF-16 code units. Low-resource hints disable ZIP lookahead, and missing hints retain the previous default. These are conservative resource choices, not a measured free-memory limit or guaranteed worker thread count. Imports retain a fixed budget for the full file, exact fingerprints, progress and member-level atomicity. CI compares the three profiles on identical fixtures; real low-resource browser performance still needs validation.
