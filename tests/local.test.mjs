@@ -1584,3 +1584,20 @@ test("member-local platform reuse preserves categories and exact private identit
         assert.equal(JSON.stringify([...b.staged.values()]).includes("SECRET-DEVICE"),false);
     }
 });
+
+
+test("normalized Tokyo hourly reuse agrees with the checked clock and Intl",()=>{
+    const times=["1969-12-31T23:59:59.999Z","1970-01-01T00:00:00.000Z","2026-12-31T23:59:59.999Z","2027-01-01T00:00:00.000Z","2036-06-01T15:00:00.000Z"];
+    for(let y=1970;y<=2026;y++)for(let m=0;m<12;m++)for(const h of [0,14,15,23])for(const minute of [0,30,59])times.push(new Date(Date.UTC(y,m,1,h,minute,59,999)).toISOString());
+    for(const input of [times,[...times].reverse(),times.filter((_,i)=>i%2===0).concat(times.filter((_,i)=>i%2))]){
+        for(const tz of ["Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns","UTC"])for(const hour of [true,false]){
+            const reference=localClock(tz,hour),fast=localClock(tz,hour,true);
+            for(const ts of input)assert.equal(fast(ts),reference(ts));
+        }
+    }
+    const rows=times.map((ts,i)=>({ts,uri:"spotify:track:"+i%123,title:"Track "+i%123,artist:"Artist",album:"Album",ms:i,skipped:null,country:"JP"}));
+    for(const input of [rows,[...rows].reverse()])for(const scope of [{},{year:"2024"},{since:"2024-01-01",until:"2026-12-31"}]){
+        const p={...scope,tz:"Asia/Tokyo"};
+        assert.deepEqual(statsForMetrics(input,[],[],[],p,true,true),statsForMetrics(input,[],[],[],p));
+    }
+});

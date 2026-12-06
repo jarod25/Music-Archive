@@ -207,3 +207,18 @@ for(const modes of [[false,true],[true,false]]){
     (modes[1]?cachedPlatform:rawPlatform).push({ms:y.ms,normalize_ms:y.normalize_ms});
 }
 console.log("Platform normalization benchmark "+JSON.stringify({events:25000,uncached:rawPlatform,cached:cachedPlatform}));
+
+
+import {localClock} from "../app/static/clock.js";
+const clockSample=Array.from({length:250000},(_,i)=>new Date(start+i*600000).toISOString());
+function clockTrial(normalized){
+    const clock=localClock("Asia/Tokyo",true,normalized),t=performance.now(),results=clockSample.map(clock);
+    return {ms:performance.now()-t,results};
+}
+clockTrial(false);clockTrial(true);
+const checkedClock=[],trustedClock=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=clockTrial(modes[0]),b=clockTrial(modes[1]);assert.deepEqual(a.results,b.results);
+    (modes[0]?trustedClock:checkedClock).push(a.ms);(modes[1]?trustedClock:checkedClock).push(b.ms);
+}
+console.log("Tokyo normalized clock benchmark "+JSON.stringify({events:clockSample.length,checked_ms:checkedClock,normalized_ms:trustedClock}));

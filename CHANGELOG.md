@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.66 — normalized Tokyo clock
+
+- Reuse the last UTC hour's Tokyo day/hour on validated DEV statistics rows only.
+- Preserve the existing verified interval, checked raw-input path and general IANA conversion.
+- Add boundary, unordered and full statistics parity tests and clock benchmark.
+
 ## 0.7.65 — member-local platform normalization
 
 - Reuse the last short platform classification within one DEV or PROD history member.

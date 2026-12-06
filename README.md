@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.65 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.66 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -442,3 +442,7 @@ While an eligible JSON member is being hashed, the worker may decompress at most
 ## DEV and PROD member-local platform normalization (0.7.65)
 
 Repeated short platform strings reuse their last derived category within a history member. The full fingerprint input stays unchanged, raw strings are never interned into the archive, and long/non-string inputs retain the original classification semantics. Tests compare exact digests and categories in both editions, including mixed types and private fixture metadata. DEV CI measures the normalization phase with repeated platforms.
+
+## DEV normalized Tokyo clock (0.7.66)
+
+Statistics over validated archive rows reuse the last UTC hour's Tokyo day/hour within the existing verified 1970–2026 interval. Raw-input callers and all other time zones retain the checked conversion, including historical/future fallback. No change to import or restore validation. Same-run clock benchmarks and exact stats parity tests cover nonchronological data and interval boundaries.

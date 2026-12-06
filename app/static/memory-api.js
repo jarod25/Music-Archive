@@ -205,7 +205,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         // Both ranking metrics are computed from the same aggregates. Only
         // small top lists and common output are cached, never identity maps.
         const scope={year:params.year??"all",tz:params.tz??"UTC",until:params.until??"",since:params.since??""};
-        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[...playlists.values()],[...wrapped.values()],albums,scope));
+        const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>statsForMetrics(events.values(),[...playlists.values()],[...wrapped.values()],albums,scope,true,true));
         return results[metric];
     }
     if(route==="analysis"){
