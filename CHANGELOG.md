@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.61 — indexed UTC journal
+
+- Resolve UTC date and year scopes by binary search on the existing journal index.
+- Avoid time-zone conversion in unfiltered text searches; preserve exact non-UTC filtering and pagination.
+- Measure filtered journal latency at 5M events; expand scale triggers to analytics and server changes.
+
 ## 0.7.60 — accurate finalization progress
 
 - Show real history, validation and insertion progress, phase-local percentages and measured history throughput.

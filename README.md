@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.60 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.61 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -422,3 +422,7 @@ Backup array elements contained in the current decoded UTF-8 chunk are parsed sy
 ## DEV accurate finalization progress (0.7.60)
 
 Imports now report actual validation and insertion counts after history parsing, an explicitly phase-local percentage, and measured average history records per second when at least one second has elapsed. The global elapsed clock remains independent. Cached no-op reimports do not invent insertion work. Progress observers cannot interrupt atomic store publication; there is no fabricated global ETA.
+
+## DEV indexed UTC journal (0.7.61)
+
+The existing descending canonical UTC history index now resolves date and year filters by binary search, then reads only the selected range. Unfiltered text search skips redundant time-zone conversion; non-UTC date filters retain exact IANA conversion. No extra index or retained search-result array. Parity tests cover ties, leap days, empty ranges and arbitrary pages; scale CI measures filtered journal navigation.

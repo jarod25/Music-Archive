@@ -1477,3 +1477,21 @@ test("import reports actual validation and commit phases without observer-induce
         assert.ok(!repeated.some(p=>["validate","commit"].includes(p.stage)));
     }finally{clearMemory();}
 });
+
+
+test("indexed UTC journal range matches full scan across ties, years, filters and offsets",()=>{
+    const rows=Array.from({length:800},(_,i)=>({id:String(i).padStart(64,"0"),ts:new Date(Date.UTC(2023,11,25)+Math.floor(i/3)*86400000).toISOString(),title:i%7?"Song":"日本語",artist:"Artist",album:"Album",ms:i,skipped:false,shuffle:null}));
+    rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:a.id<b.id?-1:a.id>b.id?1:0);
+    for(const scope of [{},{year:"2024"},{year:"2023"},{year:"2025"},{year:"0001"},{year:"9999"},{since:"2024-01-01",until:"2024-01-01"},{since:"2024-02-29",until:"2024-03-02"},{year:"2023",since:"2024-01-01"},{year:"2024",until:"2023-12-31"},{until:"2023-12-31"}]){
+        for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"])for(const q of ["","日本語","Song Artist","missing"])for(const offset of [0,49,10000]){
+            const params={...scope,tz,q,offset};
+            // Independent reference: use the original full scan semantics.
+            const dayOf=localClock(tz);
+            const matched=rows.filter(r=>{const day=dayOf(r.ts);return (!scope.since||day>=scope.since)&&(!scope.until||day<=scope.until)&&(!scope.year||Number(scope.year)===Number(day.slice(0,4)))&&(!q||(r.title+" "+r.artist+" "+r.album).toLowerCase().includes(q.toLowerCase()));});
+            const expected={total:matched.length,offset,page_size:50,rows:matched.slice(offset,offset+50).map(({id,...r})=>r)};
+            assert.deepEqual(listeningJournal(rows,params,true,true),expected);
+        }
+    }
+    assert.throws(()=>listeningJournal(rows,{year:"0"},true,true),/Invalid year/);
+    assert.throws(()=>listeningJournal(rows,{tz:"Invalid/Zone"},true,true));
+});

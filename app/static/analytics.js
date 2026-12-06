@@ -330,18 +330,50 @@ export function* insightsReducer(params={}){
         most_replayed:[...tracks.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name)).slice(0,25)};
 }
 // Private DEV journal only; never exposed by the public server.
-export function listeningJournal(events,params={},presorted=false){
+// The DEV journal owns a descending index of canonical UTC timestamps.
+// Find date boundaries without scanning or copying the entire history.
+function journalRange(rows,{year="all",since="",until=""}){
+    let lower=since,upper=until;
+    if(year!=="all"){
+        const y=String(Number(year)).padStart(4,"0"),first=y+"-01-01",last=y+"-12-31";
+        if(!lower||lower<first)lower=first;
+        if(!upper||upper>last)upper=last;
+    }
+    if(lower&&upper&&lower>upper)return [0,0];
+    function boundary(day,strict){
+        let lo=0,hi=rows.length;
+        while(lo<hi){
+            const mid=lo+Math.floor((hi-lo)/2),d=rows[mid].ts.slice(0,10);
+            if(strict?d>=day:d>day)lo=mid+1;else hi=mid;
+        }
+        return lo;
+    }
+    return [upper?boundary(upper,false):0,lower?boundary(lower,true):rows.length];
+}
+export function listeningJournal(events,params={},presorted=false,indexedUTC=false){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
     const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
     const project=e=>({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle});
     // Time zone validation above still applies. With no filters, every event
     // qualifies, so page access needs no full history scan.
-    if(Array.isArray(ordered)&&!q&&(!params.year||params.year==="all")&&!params.since&&!params.until)
-        return {total:ordered.length,offset,page_size:50,rows:ordered.slice(offset,offset+50).map(project)};
+    const hasPeriod=(params.year!==undefined&&params.year!=="all")||!!params.since||!!params.until;
+    const indexed=indexedUTC&&presorted&&Array.isArray(ordered)&&(!params.tz||params.tz==="UTC");
+    if(Array.isArray(ordered)&&(!hasPeriod||indexed)){
+        const [start,end]=hasPeriod?journalRange(ordered,params):[0,ordered.length];
+        if(!q)return {total:end-start,offset,page_size:50,rows:ordered.slice(Math.min(end,start+offset),Math.min(end,start+offset+50)).map(project)};
+        const rows=[];let total=0;
+        for(let i=start;i<end;i++){
+            const e=ordered[i];
+            if(!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q))continue;
+            if(total>=offset&&rows.length<50)rows.push(project(e));
+            total++;
+        }
+        return {total,offset,page_size:50,rows};
+    }
     const rows=[];let total=0;
     for(const e of ordered){
-        if(!inPeriod(dayOf(e.ts),params)||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
+        if((hasPeriod&&!inPeriod(dayOf(e.ts),params))||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
         if(total>=offset&&rows.length<50)rows.push(project(e));
         total++;
     }
