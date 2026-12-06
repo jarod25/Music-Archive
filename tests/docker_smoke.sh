@@ -2,27 +2,50 @@
 set -euo pipefail
 tmp="$(mktemp -d)"
 name="music-archive-ci-$$"
-cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+root="$(pwd)"
+project="musicarchiveci$$"
+# Use the actual Compose configuration, with a local image and a disposable
+# project directory. No registry push, secrets, production host or real data.
+compose() {
+  docker compose --project-directory "$tmp" --project-name "$project" -f "$root/compose.yaml" -f "$tmp/image.yaml" "$@"
+}
+cleanup() {
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  compose down --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
-printf 'Track Name\nDocker test\n' > "$tmp/demo.csv"
-python -m app.admin --db "$tmp/archive.sqlite3" "$tmp/demo.csv"
-chmod 755 "$tmp"
-chmod 644 "$tmp/archive.sqlite3"
+python tests/preprod_fixture.py prepare "$tmp"
+printf 'services:\n  music-archive:\n    image: music-archive:ci\n' > "$tmp/image.yaml"
+compose config --quiet
 # Always test current base layers and package updates, not a stale cached apt layer.
 docker build --pull --no-cache -t music-archive:ci .
 docker run --rm --entrypoint dpkg-query music-archive:ci -W openssl libssl3t64 openssl-provider-legacy
-docker run -d --name "$name" --read-only --tmpfs /tmp:rw,noexec,nosuid,nodev,size=512m --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 128 -p 127.0.0.1::8000 -v "$tmp:/data:ro" music-archive:ci
-port="$(docker port "$name" 8000/tcp | head -1 | cut -d: -f2)"
-for i in $(seq 1 30); do
-  if curl -fsS "http://127.0.0.1:$port/api/stats" >/dev/null; then break; fi
-  sleep 1
-done
-curl -fsS "http://127.0.0.1:$port/api/analysis?kind=library" >/dev/null
-curl -fsS -D "$tmp/headers" -o /dev/null "http://127.0.0.1:$port/"
-if grep -qi '^server:' "$tmp/headers"; then
-  echo "Unexpected server identification header"; exit 1
-fi
-test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/wrapped")" = 405
+start() {
+  compose run -d --no-deps --name "$name" --publish 127.0.0.1::8000 "$@" music-archive
+  port="$(docker port "$name" 8000/tcp | head -1 | cut -d: -f2)"
+  base="http://127.0.0.1:$port"
+  for i in $(seq 1 45); do
+    if curl -fsS "$base/" >/dev/null; then return; fi
+    sleep 1
+  done
+  docker logs "$name"
+  return 1
+}
+start
 test "$(docker exec "$name" id -u)" = 10001
-docker exec "$name" sh -c 'test ! -w /app && test ! -w /data'
-echo "Read-only non-root container smoke passed"
+docker exec "$name" sh -c 'test ! -w /app && test ! -w /data && test ! -w /data/archive.sqlite3'
+test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$name")" = true
+python tests/preprod_fixture.py probe "$tmp" "$base"
+docker rm -f "$name" >/dev/null
+python tests/preprod_fixture.py verify "$tmp"
+# A fresh container has no in-memory state and must recover every result from DB.
+start
+python tests/preprod_fixture.py probe "$tmp" "$base"
+docker rm -f "$name" >/dev/null
+python tests/preprod_fixture.py verify "$tmp"
+start -e MUSIC_ARCHIVE_DB=/data/missing.sqlite3
+python tests/preprod_fixture.py missing "$tmp" "$base"
+docker rm -f "$name" >/dev/null
+python tests/preprod_fixture.py verify "$tmp"
+echo "Read-only non-root Compose preproduction rehearsal passed"
