@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.64 — bounded ZIP lookahead
+
+- Overlap hashing with extraction of one small next deflated member; keep large members sequential.
+- Preserve CRC validation, member order, failure recovery and extraction bounds.
+- Test bounded scheduling and actual decompression; compare full import paths on identical ZIP members.
+
 ## 0.7.63 — packed restore insertion
 
 - Convert each validated backup identity once and construct the final compact row directly.

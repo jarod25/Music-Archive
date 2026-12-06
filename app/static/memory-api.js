@@ -12,7 +12,7 @@ import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
 import {CompactEventStore,compareEventIds} from "./event-store.js";
-import {MAX_BYTES,zipEntries,extractEntryBytes} from "./local-zip.js";
+import {MAX_BYTES,zipEntries,zipLookahead} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes();
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
@@ -85,10 +85,10 @@ async function importFile(filename,body,report){
         accepted++;cache.clear();
     }
     if(/\.zip$/i.test(filename)){
-        const entries=zipEntries(new Uint8Array(await blob.arrayBuffer()));
+        const entries=zipEntries(new Uint8Array(await blob.arrayBuffer())),reader=zipLookahead(entries);
         for(const [i,entry] of entries.entries()){
             report({stage:"entry",entry:i+1,totalEntries:entries.length,name:basename(entry.name)});
-            try{await process(entry.name,await extractEntryBytes(entry),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
+            try{await process(entry.name,await reader.take(i),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
         }
     }else {
         report({stage:"entry",entry:1,totalEntries:1,name:basename(filename)});
