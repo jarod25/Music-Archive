@@ -945,6 +945,8 @@ def test_member_platform_cache_keeps_legacy_fingerprints_and_categories(client):
 def test_library_counts_single_scan_preserves_distinct_and_membership_semantics(client):
     import sqlite3
     uris = [None, "", "spotify:track:", "spotify:track:A", "spotify:track:a", "spotify:local:x", "spotify:local:日本語", "Spotify:track:A", "spotify:episode:x", "spotify:track", "other"]
+    # The API initializes an empty ADMIN archive lazily.
+    assert client.get("/api/stats").status_code == 200
     with sqlite3.connect(main.DB) as c:
         assert tuple(main.library_counts(c)) == (0, 0, 0)
         c.executemany("INSERT INTO entries(playlist_id,position,uri,title) VALUES(?,?,?,?)", [(p, i, uri, "Song") for p in (1, 2) for i, uri in enumerate(uris)])
