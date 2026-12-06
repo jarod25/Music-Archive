@@ -354,6 +354,7 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
     const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
+    const pageSize=Number(params._page_size)===200?200:50;
     const project=e=>({ts:e.ts,title:e.title,artist:e.artist,album:e.album,ms:e.ms,skipped:e.skipped,shuffle:e.shuffle});
     // Time zone validation above still applies. With no filters, every event
     // qualifies, so page access needs no full history scan.
@@ -361,23 +362,23 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     const indexed=indexedUTC&&presorted&&Array.isArray(ordered)&&(!params.tz||params.tz==="UTC");
     if(Array.isArray(ordered)&&(!hasPeriod||indexed)){
         const [start,end]=hasPeriod?journalRange(ordered,params):[0,ordered.length];
-        if(!q)return {total:end-start,offset,page_size:50,rows:ordered.slice(Math.min(end,start+offset),Math.min(end,start+offset+50)).map(project)};
+        if(!q)return {total:end-start,offset,page_size:pageSize,rows:ordered.slice(Math.min(end,start+offset),Math.min(end,start+offset+pageSize)).map(project)};
         const rows=[];let total=0;
         for(let i=start;i<end;i++){
             const e=ordered[i];
             if(!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q))continue;
-            if(total>=offset&&rows.length<50)rows.push(project(e));
+            if(total>=offset&&rows.length<pageSize)rows.push(project(e));
             total++;
         }
-        return {total,offset,page_size:50,rows};
+        return {total,offset,page_size:pageSize,rows};
     }
     const rows=[];let total=0;
     for(const e of ordered){
         if((hasPeriod&&!inPeriod(dayOf(e.ts),params))||(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q)))continue;
-        if(total>=offset&&rows.length<50)rows.push(project(e));
+        if(total>=offset&&rows.length<pageSize)rows.push(project(e));
         total++;
     }
-    return {total,offset,page_size:50,rows};
+    return {total,offset,page_size:pageSize,rows};
 }
 
 export function analysis(playlists,events,params={},notes={}){
