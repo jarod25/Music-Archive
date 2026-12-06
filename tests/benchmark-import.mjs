@@ -237,3 +237,22 @@ localJournalTrial(false);localJournalTrial(true);
 const localScan=[],localIndex=[];
 for(let i=0;i<3;i++){const x=localJournalTrial(false),y=localJournalTrial(true);assert.deepEqual(x.value,y.value);localScan.push(x.ms);localIndex.push(y.ms);}
 console.log("Local journal range benchmark "+JSON.stringify({events:journalSample.length,scan_ms:localScan,index_ms:localIndex}));
+
+
+const repeatedSample=JSON.stringify(Array.from({length:25000},(_,i)=>({ts:new Date(start+Math.floor(i/8)*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+Math.floor(i/8)%1000,platform:"windows"})));
+async function adjacentTrial(raw,reuseAdjacent){
+    const profile={},t=performance.now(),r=await collectHistory(raw,new CompactEventStore(),undefined,undefined,undefined,true,true,{compactRows:true,reuseAdjacent,profile});
+    const ms=performance.now()-t;
+    return {ms,digest_calls:profile.digest_calls,digest_reuses:profile.digest_reuses,ids:[...r.staged.keys()],duplicates:r.duplicates};
+}
+for(const [fixture,raw] of [["unique",sample],["repeated",repeatedSample]]){
+    const legacy=[],reused=[];
+    for(const modes of [[false,true],[true,false]]){
+        const a=await adjacentTrial(raw,modes[0]),b=await adjacentTrial(raw,modes[1]);
+        assert.deepEqual(a.ids,b.ids);assert.equal(a.duplicates,b.duplicates);
+        for(const [mode,value] of [[modes[0],a],[modes[1],b]]){
+            const {ids,...summary}=value;(mode?reused:legacy).push(summary);
+        }
+    }
+    console.log("Adjacent digest reuse benchmark "+JSON.stringify({fixture,events:25000,legacy,reused}));
+}
