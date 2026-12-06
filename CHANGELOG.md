@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.79 — preproduction deployment rehearsal
+
+- Exercise owner CLI preparation, legacy migration, deduplication and persistent data through the real Compose service.
+- Replace the container and compare public responses, assert byte-for-byte DB preservation, blocked writes and missing-DB behavior.
+- Run on synthetic fixtures and loopback only; no public deployment or image publication.
+
 ## 0.7.78 — local-day selection reuse
 
 - Reuse the exact date/year filter decision across consecutive local-day events.
