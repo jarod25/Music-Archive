@@ -360,8 +360,8 @@ export function playlistDetail(p,q="",limit=100,offset=0){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -384,13 +384,13 @@ function bestRows(values,compare,k=100){
     }
     return heap.sort(compare);
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
     if(until&&(!/^\d{4}-\d{2}-\d{2}$/.test(until)||!timestamp(until)))throw Error("Invalid cutoff");
     if(since&&(!/^\d{4}-\d{2}-\d{2}$/.test(since)||!timestamp(since))||since&&until&&since>until)throw Error("Invalid start date");
-    const clockOf=localClock(tz,true);
+    const clockOf=localClock(tz,true,normalized);
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map(),months=new Map(),years=new Map(),weeks=new Map(),countries=new Map(),allYears=new Set();
     const heat=Array.from({length:7},()=>Array(24).fill(0));
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
