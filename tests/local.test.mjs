@@ -1657,3 +1657,30 @@ test("prefetch key and cleanup failures never escape into foreground work",()=>{
     queue.start(["new"]);callbacks.shift()();assert.equal(steps,4);
     assert.doesNotThrow(()=>queue.stop());assert.equal(closed,3);
 });
+
+
+test("byte-different history no-op keeps cached analysis, but enrichment and new rows invalidate it",async()=>{
+    clearMemory();
+    try{
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Track",platform:"windows"};
+        const put=body=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([body])});
+        await put(JSON.stringify([row]));
+        let first=await memoryApi("stats"),insights=await memoryApi("analysis?kind=insights");
+        for(const raw of [JSON.stringify([{...row,ignored_private_field:"changed"}],null,2),"[]",JSON.stringify([{ts:row.ts,ms_played:1,episode_name:"excluded"}])]){
+            const result=await put(raw);assert.equal(result.plays,0);
+            assert.strictEqual(await memoryApi("stats"),first);
+            assert.strictEqual(await memoryApi("analysis?kind=insights"),insights);
+        }
+        const old=JSON.parse(await (await memoryApi("backup")).text());delete old.events[0].platform;
+        await memoryApi("restore",{method:"POST",body:new Blob([JSON.stringify(old)])});
+        insights=await memoryApi("analysis?kind=insights");
+        assert.equal(insights.platforms[0].platform,"unknown");
+        assert.equal((await put(JSON.stringify([row]))).duplicates,1);
+        const enriched=await memoryApi("analysis?kind=insights");
+        assert.notStrictEqual(enriched,insights);assert.equal(enriched.platforms[0].platform,"windows");
+        first=await memoryApi("stats");
+        await put(JSON.stringify([{...row,ts:"2024-01-02T00:00:00Z"}]));
+        assert.notStrictEqual(await memoryApi("stats"),first);
+        assert.equal((await memoryApi("stats")).events,2);
+    }finally{clearMemory();}
+});
