@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.68 — direct digest decoding
+
+- Decode canonical SHA-256 hexadecimal IDs directly with numeric nibbles.
+- Require exactly 64 lowercase hexadecimal characters in compact and plain backup validation.
+- Add all-byte parity, malformed-ID tests and same-run conversion timings.
+
 ## 0.7.67 — indexed local-date journal
 
 - Narrow non-UTC date filters using the existing UTC index plus a conservative day on either side.
