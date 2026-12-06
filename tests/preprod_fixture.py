@@ -116,8 +116,8 @@ def probe(root, base, missing=False):
     insights = get("/api/analysis?kind=insights")
     assert insights["plays"] == 2
     assert {r["platform"] for r in insights["platforms"]} == {"windows","android"}
-    journal = get("/api/analysis?kind=journal")
-    assert journal["total"] == 2 and journal["rows"][0]["title"] == "Fixture B"
+    # Individual listening events are intentionally DEV-only.
+    request(base, "/api/analysis?kind=journal", 400)
     library = get("/api/analysis?kind=library")
     for path in ("/api/import","/api/wrapped","/api/wrapped-details","/api/research-notes","/api/playlists/"+pid+"/label","/api/restore"):
         request(base,path,405,"POST")
@@ -125,7 +125,7 @@ def probe(root, base, missing=False):
         request(base,path,404)
     # Compare full public payloads before/after replacing the container.
     results = dict(stats=stats,tokyo=tokyo,playlists=playlists,detail=detail,snapshots=snapshots,
-                   wrapped=wrapped,wrapped_details=wrapped_details,research=research,insights=insights,journal=journal,library=library)
+                   wrapped=wrapped,wrapped_details=wrapped_details,research=research,insights=insights,library=library)
     expected = root / "expected.json"
     if expected.exists():
         assert json.loads(expected.read_text(encoding="utf-8")) == results
