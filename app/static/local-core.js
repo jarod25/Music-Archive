@@ -386,8 +386,8 @@ export function playlistDetail(p,q="",limit=100,offset=0){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -424,7 +424,7 @@ export function libraryCounts(playlists){
     }
     return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -446,12 +446,35 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
         else if((name!==v.name&&codeSort(name,v.name)<0)||(name===v.name&&artist!==v.artist&&codeSort(artist||"",v.artist||"")<0)){v.name=name;v.artist=artist;}
         v.ms+=ms;v.plays++;
     }
+    // Global bounds and local years are independent of the requested scope.
+    // With a trusted revision summary, skip irrelevant UTC dates before
+    // converting them; keep original iteration order and exact local filters.
+    const summary=normalized?knownHistory:null;
+    let coarseStart="",coarseEnd="";
+    if(summary){
+        start=summary.history_start;end=summary.history_end;
+        for(const y of summary.available_years)allYears.add(y);
+        if(tz==="UTC"||(start&&end&&start>="0002-01-01"&&end<"9999-01-01")){
+            coarseStart=since;coarseEnd=until;
+            if(yearFilter!==null){
+                const y=String(yearFilter).padStart(4,"0"),first=y+"-01-01",last=y+"-12-31";
+                if(!coarseStart||coarseStart<first)coarseStart=first;
+                if(!coarseEnd||coarseEnd>last)coarseEnd=last;
+            }
+            if(tz!=="UTC"){
+                if(coarseStart)coarseStart=coarseStart==="0001-01-01"?"":new Date(Date.parse(coarseStart+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+                if(coarseEnd)coarseEnd=coarseEnd==="9999-12-31"?"":new Date(Date.parse(coarseEnd+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+            }
+        }
+    }
     for(const r of events){
-        if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
+        if(!summary){
+            if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
+        }else if((coarseStart&&r.ts.slice(0,10)<coarseStart)||(coarseEnd&&r.ts.slice(0,10)>coarseEnd))continue;
         const local=clockOf(r.ts),day=local.slice(0,10),hour=Number(local.slice(11,13));
         if(!reuseDay||day!==previousDay){
             previousDay=day;previousYear=String(Number(day.slice(0,4)));previousClock=undefined;
-            allYears.add(previousYear);
+            if(!summary)allYears.add(previousYear);
         }
         const y=previousYear;
         if((yearFilter!==null&&yearFilter!==Number(y))||(until&&day>until)||(since&&day<since))continue;

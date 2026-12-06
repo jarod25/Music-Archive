@@ -1824,3 +1824,40 @@ test("precomputed library counters match ordinary metric aggregation",()=>{
         assert.deepEqual(statsForMetrics(events,[],[],[],params,true,true,counts),statsForMetrics(events,playlists,[],[],params,true,true));
     }
 });
+
+
+test("trusted history summary preserves exact scoped stats, including zero-duration years and unordered rows",()=>{
+    const times=["2023-12-31T15:00:00.000Z","2024-01-01T00:00:00.000Z","2024-03-31T00:59:59.000Z","2024-03-31T01:00:00.000Z","2024-10-27T01:00:00.000Z","2024-12-31T23:00:00.000Z","2025-01-01T00:00:00.000Z","2026-01-01T00:00:00.000Z"];
+    const rows=times.map((ts,i)=>({ts,title:"Track "+i,artist:"Artist",album:"Album",uri:"spotify:track:"+i,ms:i===7?0:i*1000,skipped:i%2===0,country:"JP"}));
+    for(const input of [rows,[...rows].reverse(),[rows[5],...rows.slice(0,5),...rows.slice(6)]])
+        for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu","Pacific/Kiritimati","America/St_Johns"]){
+            const summary=statsForMetrics(input,[],[],[],{tz},true,true).ms;
+            for(const scope of [{year:"2024"},{year:"2026"},{year:"2022"},{since:"2024-03-31",until:"2024-03-31"},{year:"2023",since:"2024-01-01"},{until:"2024-01-01"},{since:"2025-01-01"},{}]){
+                const p={tz,...scope};
+                assert.deepEqual(statsForMetrics(input,[],[],[],p,true,true,null,summary),statsForMetrics(input,[],[],[],p,true,true));
+            }
+        }
+    // Exercise conservative full-scan fallback near calendar extremes without
+    // crossing the existing four-digit local-calendar representable range.
+    const extremes=[{...rows[0],ts:"0001-01-02T12:00:00.000Z"},{...rows[1],ts:"9999-12-30T12:00:00.000Z"}];
+    for(const tz of ["UTC","Asia/Tokyo","America/St_Johns"]){
+        const summary=statsForMetrics(extremes,[],[],[],{tz},true,true).ms,p={tz,year:"0001"};
+        assert.deepEqual(statsForMetrics(extremes,[],[],[],p,true,true,null,summary),statsForMetrics(extremes,[],[],[],p,true,true));
+    }
+});
+test("history summary is invalidated by new rows, clear and restore",async()=>{
+    clearMemory();
+    try{
+        const put=rows=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        const row={ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Track"};
+        await put([row]);const first=await memoryApi("stats?tz=Asia%2FTokyo");
+        const backup=await memoryApi("backup");
+        await put([{...row,ts:"2023-01-01T00:00:00Z"},{...row,ts:"2025-01-01T00:00:00Z"}]);
+        const filtered=await memoryApi("stats?tz=Asia%2FTokyo&year=2024");
+        assert.deepEqual(filtered.available_years,["2023","2024","2025"]);
+        assert.equal(filtered.history_start,"2023-01-01T00:00:00.000Z");assert.equal(filtered.events,1);
+        await memoryApi("restore",{method:"POST",body:backup});
+        assert.deepEqual(await memoryApi("stats?tz=Asia%2FTokyo"),first);
+        clearMemory();assert.deepEqual((await memoryApi("stats?tz=Asia%2FTokyo")).available_years,[]);
+    }finally{clearMemory();}
+});

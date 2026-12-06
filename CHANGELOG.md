@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.77 — history scope summaries
+
+- Reuse global bounds and available local years across scoped DEV statistics.
+- Skip irrelevant UTC candidates before exact local conversion without changing aggregation order.
+- Bound summaries to four zones and invalidate on history changes; add boundary and mutation parity tests.
+
 ## 0.7.76 — library scalar reuse
 
 - Reuse four library counts across DEV history and scope changes without retaining a URI set.
