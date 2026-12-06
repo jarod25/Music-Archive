@@ -1632,3 +1632,28 @@ test("direct hex decoding preserves all digest bits and rejects noncanonical len
     const blob=new Blob([JSON.stringify({format:"music-archive-backup",version:2,playlists:[],events:[row],wrapped:[],albums:[]})]);
     for(const eventStore of [new Map(),new CompactEventStore()])await assert.rejects(()=>validateBackup(blob,{eventStore}),/Invalid/);
 });
+
+
+test("prefetch key and cleanup failures never escape into foreground work",()=>{
+    let callbacks=[],closed=0,keyCalls=0,steps=0;
+    const queue=prefetchQueue(()=>({step(){steps++;return false;},close(){closed++;throw Error("cleanup");}}),{
+        key(path){keyCalls++;if(path==="invalid")throw Error("invalid key");return path;},
+        defer:fn=>{callbacks.push(fn);return callbacks.length;},
+        cancel:()=>{throw Error("cancel");}
+    });
+    assert.equal(queue.take("invalid"),null);assert.equal(keyCalls,0);
+    queue.start(["valid"]);callbacks.shift()();
+    assert.equal(steps,1);
+    assert.equal(queue.take("invalid"),null);assert.equal(closed,1);
+    callbacks.shift()();assert.equal(steps,1);
+    assert.doesNotThrow(()=>queue.stop());
+    queue.start(["next"]);callbacks.shift()();
+    const promoted=queue.take("next");assert.ok(promoted);assert.equal(closed,1);
+    assert.equal(promoted.step(),false);assert.equal(steps,3);
+    assert.throws(()=>promoted.close(),/cleanup/); // foreground owns this task
+    assert.equal(queue.take("invalid"),null);
+    callbacks.shift()();assert.equal(steps,3);
+    queue.start(["invalid"]);assert.doesNotThrow(()=>callbacks.shift()());
+    queue.start(["new"]);callbacks.shift()();assert.equal(steps,4);
+    assert.doesNotThrow(()=>queue.stop());assert.equal(closed,3);
+});
