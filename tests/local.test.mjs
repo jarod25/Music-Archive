@@ -1751,3 +1751,32 @@ test("adjacent exact identity reuse preserves IDs, duplicate counts and source o
         assert.equal(legacyProfile.digest_reuses,0);
     }
 });
+
+
+import {importBudget} from "../app/static/local-core.js";
+test("adaptive import budgets are bounded and use conservative capability hints",()=>{
+    const normal={batchSize:512,nativeLimit:8*1024*1024,zipAhead:true};
+    const small={batchSize:128,nativeLimit:1024*1024,zipAhead:false};
+    const medium={batchSize:256,nativeLimit:4*1024*1024,zipAhead:false};
+    assert.deepEqual(importBudget(),normal);
+    assert.deepEqual(importBudget({hardwareConcurrency:16,deviceMemory:8}),normal);
+    assert.deepEqual(importBudget({hardwareConcurrency:NaN,deviceMemory:Infinity}),normal);
+    assert.deepEqual(importBudget({hardwareConcurrency:0,deviceMemory:-1}),normal);
+    assert.deepEqual(importBudget({hardwareConcurrency:2,deviceMemory:16}),small);
+    assert.deepEqual(importBudget({hardwareConcurrency:16,deviceMemory:0.5}),small);
+    assert.deepEqual(importBudget({hardwareConcurrency:4}),medium);
+    assert.deepEqual(importBudget({hardwareConcurrency:16,deviceMemory:2}),medium);
+    assert.deepEqual(importBudget({hardwareConcurrency:2,deviceMemory:2}),small);
+});
+test("all adaptive import budgets preserve exact events, duplicate counts and progress",async()=>{
+    const rows=Array.from({length:8500},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+Math.floor(i/2)*1000).toISOString(),ms_played:1000,master_metadata_track_name:"日本語 🎵 "+Math.floor(i/2),platform:"windows",extra:"x".repeat(150)}));
+    const raw=JSON.stringify(rows),reference=await collectHistory(raw,new CompactEventStore(),undefined,undefined,undefined,true,true,{compactRows:true});
+    for(const hints of [{hardwareConcurrency:1},{deviceMemory:2},{hardwareConcurrency:16}]){
+        const {batchSize,nativeLimit}=importBudget(hints),messages=[],profile={};
+        const actual=await collectHistory(raw,new CompactEventStore(),p=>messages.push(p),undefined,nativeLimit,true,true,{compactRows:true,batchSize,profile});
+        assert.deepEqual(actual,reference);
+        assert.equal(profile.batches,Math.ceil(rows.length/batchSize));
+        assert.deepEqual(messages.map(p=>p.done),[0,8192,8500]);
+        await assert.rejects(()=>collectHistory(raw.slice(0,-1)+",]",new CompactEventStore(),undefined,undefined,nativeLimit,true,true,{compactRows:true,batchSize}));
+    }
+});
