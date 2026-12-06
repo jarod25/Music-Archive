@@ -96,7 +96,7 @@ export async function validateBackup(body,{asMap=false,intern=v=>v,eventStore=ne
             })});
         },
         events(r){
-            if(!object(r)||typeof r.id!=="string"||!/^[0-9a-f]{64}$/.test(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
+            if(!object(r)||typeof r.id!=="string"||r.id.length!==64||!/^[0-9a-f]{64}$/.test(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
             if(r.platform!=null&&!platformCategories.includes(r.platform))fail();
             if(compact){
                 // Pack once; append rejects duplicates before mutating the staging store.
