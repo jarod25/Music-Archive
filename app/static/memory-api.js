@@ -3,7 +3,7 @@ import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./rese
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,importBudget,libraryCounts} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,playlistGrowth,importBudget,libraryCounts} from "./local-core.js";
 import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
 import {qualityReducer,chronologicalView} from "./research.js";
 import {concentrationReducer} from "./concentration.js";
@@ -16,7 +16,9 @@ import {MAX_BYTES,zipEntries,zipLookahead} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),librarySummary=null;
 // Only four scalar counts, not a second archive or a retained URI set.
-function invalidateLibrary(){librarySummary=null;}
+// Cache only monthly growth arrays, not full playlists or search matches.
+const growthCache=boundedCache(16,1024*1024);
+function invalidateLibrary(){librarySummary=null;growthCache.clear();}
 function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
 // At most four time-zone summaries; never retain an extra history index.
 const historySummaries=new Map();
@@ -215,7 +217,8 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route.startsWith("playlists/")){
         const id=Number(route.split("/")[1]),playlist=[...playlists.values()].find(x=>x.id===id);
         if(!playlist)throw Error("Playlist not found");
-        return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)));
+        const growth=growthCache.getOrCompute(id,()=>playlistGrowth(playlist));
+        return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)),growth);
     }
     if(route==="stats"){
         const params=Object.fromEntries(p),metric=params.metric??"ms";
