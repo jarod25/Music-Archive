@@ -222,3 +222,11 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?trustedClock:checkedClock).push(a.ms);(modes[1]?trustedClock:checkedClock).push(b.ms);
 }
 console.log("Tokyo normalized clock benchmark "+JSON.stringify({events:clockSample.length,checked_ms:checkedClock,normalized_ms:trustedClock}));
+
+
+const localJournalParams={tz:"Asia/Tokyo",since:"2015-05-01",until:"2015-05-05",offset:50};
+function localJournalTrial(indexed){const t=performance.now(),value=listeningJournal(journalSample,localJournalParams,true,indexed);return {ms:performance.now()-t,value};}
+localJournalTrial(false);localJournalTrial(true);
+const localScan=[],localIndex=[];
+for(let i=0;i<3;i++){const x=localJournalTrial(false),y=localJournalTrial(true);assert.deepEqual(x.value,y.value);localScan.push(x.ms);localIndex.push(y.ms);}
+console.log("Local journal range benchmark "+JSON.stringify({events:journalSample.length,scan_ms:localScan,index_ms:localIndex}));
