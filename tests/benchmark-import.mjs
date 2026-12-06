@@ -313,3 +313,15 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?scopeReuse:scopeScan).push(a.ms);(modes[1]?scopeReuse:scopeScan).push(b.ms);
 }
 console.log("History scope summary benchmark "+JSON.stringify({events:scopedFixture.length,scan_ms:scopeScan,reused_ms:scopeReuse}));
+
+
+// Compare repeated day selection with per-event selection; same history and scopes.
+const dailyParams={tz:"UTC",year:"2015",since:"2015-01-01",until:"2015-06-30"};
+function dailyTrial(reuseDay){const t=performance.now(),result=statsForMetrics(scopedFixture,[],[],[],dailyParams,reuseDay,true);return {ms:performance.now()-t,result};}
+dailyTrial(false);dailyTrial(true);
+const dailyOld=[],dailyNew=[];
+for(const modes of [[false,true],[true,false]]){
+    const a= dailyTrial(modes[0]),b=dailyTrial(modes[1]);assert.deepEqual(a.result,b.result);
+    (modes[0]?dailyNew:dailyOld).push(a.ms);(modes[1]?dailyNew:dailyOld).push(b.ms);
+}
+console.log("Daily selection reuse benchmark "+JSON.stringify({events:scopedFixture.length,per_event_ms:dailyOld,reused_ms:dailyNew}));
