@@ -1571,3 +1571,16 @@ test("ZIP lookahead real deflate preserves bytes and CRC failure recovery",async
         assert.deepEqual(await reader.take(2),entries[2].raw);
     }
 });
+
+
+test("member-local platform reuse preserves categories and exact private identities",async()=>{
+    const platforms=["Windows 11 SECRET-DEVICE","Windows 11 SECRET-DEVICE","android 14","android 14","  ","",null,{},["android"],"web player","Windows "+"x".repeat(300),"Windows 11 SECRET-DEVICE","ios","ios"];
+    const raw=JSON.stringify(Array.from({length:1000},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:i,master_metadata_track_name:"Track",platform:platforms[i%platforms.length]})));
+    for(const compactRows of [false,true]){
+        const make=cachePlatform=>collectHistory(raw,compactRows?new CompactEventStore():new Map(),undefined,undefined,undefined,true,true,{compactRows,cachePlatform});
+        const a=await make(false),b=await make(true);
+        assert.deepEqual([...b.staged.keys()],[...a.staged.keys()]);
+        assert.deepEqual([...b.staged.values()].map(r=>r.platform),[...a.staged.values()].map(r=>r.platform));
+        assert.equal(JSON.stringify([...b.staged.values()]).includes("SECRET-DEVICE"),false);
+    }
+});
