@@ -195,22 +195,32 @@ function digestId(buffer,packed){
     for(let i=0;i<bytes.length;i++)parts[i]=hex[bytes[i]];
     return parts.join("");
 }
-async function hashBatch(batch,enc,packed=false,identities=null,scratch=null,compactRows=false,joinDigests=true){
+async function hashBatch(batch,enc,packed=false,identities=null,scratch=null,compactRows=false,joinDigests=true,reuseAdjacent=true,profile=null){
     if(identities&&joinDigests){
         // Owned rows already exist. Join the Web Crypto promises once, then fill
         // their exact IDs synchronously instead of allocating an async wrapper
         // promise and continuation for every event.
+        let previousIdentity=null,previousPromise=null,reused=0;
         const pending=identities.map(identity=>{
-            try{return hashIdentity(identity,enc,scratch);}
-            catch(error){return Promise.reject(error);}
+            // Compare the complete canonical identity, never a truncated hash,
+            // and keep the reuse confined to this bounded batch.
+            if(reuseAdjacent&&identity===previousIdentity){reused++;return previousPromise;}
+            previousIdentity=identity;
+            try{previousPromise=hashIdentity(identity,enc,scratch);}
+            catch(error){previousPromise=Promise.reject(error);}
+            return previousPromise;
         });
+        if(profile){profile.digest_calls+=pending.length-reused;profile.digest_reuses+=reused;}
         const digests=await Promise.all(pending);
+        let previousBuffer=null,previousId=null;
         for(let i=0;i<batch.length;i++){
-            const id=digestId(digests[i],packed);
+            const buffer=digests[i],id=buffer===previousBuffer?previousId:digestId(buffer,packed);
+            previousBuffer=buffer;previousId=id;
             if(compactRows)batch[i].digest=id;else batch[i].id=id;
         }
         return batch;
     }
+    if(profile)profile.digest_calls+=batch.length;
     return Promise.all(batch.map(async (e,i)=>{
         const id=digestId(await hashIdentity(identities?identities[i]:e.identity,enc,scratch),packed);
         if(identities){if(compactRows)e.digest=id;else e.id=id;return e;}
@@ -284,12 +294,12 @@ function historySource(input,nativeLimit,batchSize){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true,cachePlatform=true}={}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true,cachePlatform=true,reuseAdjacent=true}={}){
     // Diagnostic knobs are bounded, internal-only; the production default stays 512.
     if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
     const now=profile?()=>performance.now():null;
     let phase=now?now():0;
-    if(profile)Object.assign(profile,{source_ms:0,parse_ms:0,normalize_ms:0,hash_ms:0,stage_ms:0,batches:0});
+    if(profile)Object.assign(profile,{source_ms:0,parse_ms:0,normalize_ms:0,hash_ms:0,stage_ms:0,batches:0,digest_calls:0,digest_reuses:0});
     const packed=typeof existing.getPacked==="function";
     if(compactRows&&(!packed||!reuseRows))throw Error("Compact staging requires an owned packed event store");
     const lookup=packed?id=>existing.getPacked(id):id=>existing.get(id);
@@ -310,7 +320,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         }
         done+=data.length;
         if(profile){const t=now();profile.normalize_ms+=t-phase;phase=t;}
-        const hashed=await hashBatch(batch,enc,packed,identities,scratch,compactRows,joinDigests);
+        const hashed=await hashBatch(batch,enc,packed,identities,scratch,compactRows,joinDigests,reuseAdjacent,profile);
         if(profile){const t=now();profile.hash_ms+=t-phase;phase=t;}
         for(const e of hashed){
             const id=compactRows?e.digest:e.id,previous=lookup(id);
