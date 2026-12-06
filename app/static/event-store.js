@@ -57,6 +57,15 @@ export class CompactEventStore{
         this.#rows.set(digest,new CompactEvent(digest,event.ts,event.uri,event.title,event.artist,event.album,event.ms,event.skipped,event.shuffle,event.country,event.platform));
         return this;
     }
+    // The backup reader has validated all public fields. This staging-only
+    // append checks the packed key once and builds the final row directly.
+    appendRestored(digest,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform){
+        if(!validPacked(digest)||this.#rows.has(digest))throw Error("Invalid or duplicate restored event identity");
+        if(this.#last!==null&&ts<this.#last)this.#chronological=false;
+        this.#last=ts;
+        this.#rows.set(digest,new CompactEvent(digest,ts,uri,title,artist,album,ms,skipped,shuffle,country,platform));
+        return this;
+    }
     // Consume a private, already normalized staging map. Validate the entire
     // batch before changing the store; no duplicate is ever overwritten.
     commitStaged(staged,report=null){

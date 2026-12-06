@@ -1,3 +1,4 @@
+import {CompactEventStore,packDigest} from "./event-store.js";
 import {validateWrappedDetails} from "./wrapped.js";
 import {platformCategories} from "./platform.js";
 import {sameSequence} from "./snapshots.js";
@@ -83,6 +84,7 @@ export async function validateBackup(body,{asMap=false,intern=v=>v,eventStore=ne
     const names=new Set(),ids=new Set(),years=new Set(),albumIds=new Set(),snapshotIds=new Set(),detailYears=new Set();
     const playlists=[],eventMap=eventStore,wrapped=[],albums=[],history=[],wrapped_details=[];
     const metadata=Object.create(null),present=new Set();
+    const compact=eventMap instanceof CompactEventStore;
     const handlers={
         playlists(p){
             if(!object(p)||!integer(p.id)||p.id>=Number.MAX_SAFE_INTEGER||p.id<1||ids.has(p.id)||!string(p.name)||!p.name||Array.from(p.name).length>250||names.has(p.name)||!Array.isArray(p.tracks))fail();
@@ -94,9 +96,15 @@ export async function validateBackup(body,{asMap=false,intern=v=>v,eventStore=ne
             })});
         },
         events(r){
-            if(!object(r)||typeof r.id!=="string"||!/^[0-9a-f]{64}$/.test(r.id)||eventMap.has(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
+            if(!object(r)||typeof r.id!=="string"||!/^[0-9a-f]{64}$/.test(r.id)||!validDate(r.ts)||!string(r.title)||!r.title||!integer(r.ms)||!["uri","artist","album","country"].every(k=>maybe(r[k]))||!["skipped","shuffle"].every(k=>r[k]==null||typeof r[k]==="boolean"))fail();
             if(r.platform!=null&&!platformCategories.includes(r.platform))fail();
-            eventMap.set(r.id,{id:r.id,ts:r.ts,uri:intern(r.uri??null),title:intern(r.title),artist:intern(r.artist??null),album:intern(r.album??null),ms:r.ms,skipped:r.skipped??null,shuffle:r.shuffle??null,country:intern(r.country??null),platform:r.platform??null});
+            if(compact){
+                // Pack once; append rejects duplicates before mutating the staging store.
+                eventMap.appendRestored(packDigest(r.id),r.ts,intern(r.uri??null),intern(r.title),intern(r.artist??null),intern(r.album??null),r.ms,r.skipped??null,r.shuffle??null,intern(r.country??null),r.platform??null);
+            }else{
+                if(eventMap.has(r.id))fail();
+                eventMap.set(r.id,{id:r.id,ts:r.ts,uri:intern(r.uri??null),title:intern(r.title),artist:intern(r.artist??null),album:intern(r.album??null),ms:r.ms,skipped:r.skipped??null,shuffle:r.shuffle??null,country:intern(r.country??null),platform:r.platform??null});
+            }
         },
         wrapped(r){
             if(!object(r)||!integer(r.year)||r.year<1||r.year>9999||years.has(r.year)||!integer(r.minutes)||r.minutes>600000)fail();

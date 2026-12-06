@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.63 — packed restore insertion
+
+- Convert each validated backup identity once and construct the final compact row directly.
+- Preserve duplicate rejection, chronological tracking, public JSON and atomic restore.
+- Compare plain and compact restore across all byte values; benchmark direct insertion.
+
 ## 0.7.62 — filtered journal page reuse
 
 - Cache bounded 200-row blocks for scanned journal queries, return exact 50-row public pages.

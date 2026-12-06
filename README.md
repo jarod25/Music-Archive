@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.62 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.63 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -430,3 +430,7 @@ The existing descending canonical UTC history index now resolves date and year f
 ## DEV filtered journal page reuse (0.7.62)
 
 Text searches and non-UTC date filters reuse a bounded 200-row result block across adjacent 50-row pages. UTC date-only and unfiltered queries retain direct index access. The ordinary result-cache byte ceiling and import invalidation remain in place; arbitrary crossing offsets get an exact page. No persistent search index or raw-data copy is introduced. Scale CI measures first and next filtered pages.
+
+## DEV packed restore insertion (0.7.63)
+
+Restore validates the public event schema and packs each full SHA-256 identity once for duplicate detection and direct compact-row insertion. No intermediate normalized event object or second hex conversion is needed. Plain-map restore remains compatible; malformed or duplicate backups still fail without replacing the active archive. Same-run insertion timings and complete 5M restore tests verify the change.
