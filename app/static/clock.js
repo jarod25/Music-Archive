@@ -1,6 +1,6 @@
 // Exact IANA time-zone conversion using Intl. Use the compact locale formatting
 // fast path only if its structure is verified; fall back to formatToParts.
-export function localClock(tz="UTC",withHour=false){
+export function localClock(tz="UTC",withHour=false,normalized=false){
     if(tz==="UTC")return ts=>ts.slice(0,withHour?13:10);
     const formatter=new Intl.DateTimeFormat("sv-SE-u-ca-gregory-nu-latn",{
         timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit",
@@ -35,6 +35,28 @@ export function localClock(tz="UTC",withHour=false){
             let previousDay="",nextDay="",validDay="",dayValid=false;
             const hours=Array.from({length:24},(_,h)=>String((h+9)%24).padStart(2,"0"));
             const canonicalUTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+            // Only archive rows validated during import/restore may opt in.
+            // Within the same previously verified Tokyo interval, every UTC
+            // hour maps to exactly one local day/hour, regardless of row order.
+            if(normalized){
+                let lastHour=null,lastResult=null;
+                return ts=>{
+                    if(ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
+                    const utcHour=ts.slice(0,13);
+                    if(utcHour===lastHour)return lastResult;
+                    const day=ts.slice(0,10),hour=Number(ts.slice(11,13));
+                    let localDay=day;
+                    if(hour>=15){
+                        if(previousDay!==day){
+                            previousDay=day;
+                            nextDay=new Date(Date.parse(day+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+                        }
+                        localDay=nextDay;
+                    }
+                    lastHour=utcHour;lastResult=withHour?localDay+" "+hours[hour]:localDay;
+                    return lastResult;
+                };
+            }
             return ts=>{
                 // Only canonical normalized timestamps in the same documented
                 // interval use the string path. Preserve the general fallback.
