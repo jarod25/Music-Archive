@@ -1837,7 +1837,9 @@ test("trusted history summary preserves exact scoped stats, including zero-durat
                 assert.deepEqual(statsForMetrics(input,[],[],[],p,true,true,null,summary),statsForMetrics(input,[],[],[],p,true,true));
             }
         }
-    const extremes=[{...rows[0],ts:"0001-01-01T00:00:00.000Z"},{...rows[1],ts:"9999-12-31T23:59:59.999Z"}];
+    // Exercise conservative full-scan fallback near calendar extremes without
+    // crossing the existing four-digit local-calendar representable range.
+    const extremes=[{...rows[0],ts:"0001-01-02T12:00:00.000Z"},{...rows[1],ts:"9999-12-30T12:00:00.000Z"}];
     for(const tz of ["UTC","Asia/Tokyo","America/St_Johns"]){
         const summary=statsForMetrics(extremes,[],[],[],{tz},true,true).ms,p={tz,year:"0001"};
         assert.deepEqual(statsForMetrics(extremes,[],[],[],p,true,true,null,summary),statsForMetrics(extremes,[],[],[],p,true,true));
