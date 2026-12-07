@@ -448,3 +448,14 @@ for(const kind of ["history","insights","quality","concentration","musical-profi
     }
     console.log("Research normalized clock benchmark "+JSON.stringify({kind,events:clockResearchFixture.length,legacy_ms:legacy,trusted_ms:trusted}));
 }
+
+
+import {annualRankingHistory} from "../app/static/analytics.js";
+const scopedAnnualFixture=Array.from({length:250000},(_,i)=>({ts:new Date(Date.UTC(2015+Math.floor(i/25000),0,1)+i%25000*600000).toISOString(),uri:"spotify:track:"+i%25000,title:"Track "+i%25000,artist:"Artist "+i%2500,album:"Album "+i%2500,ms:1000}));
+const annualOld=[],annualScoped=[],annualParams={type:"tracks",from_year:"2022",to_year:"2023",scope:"all",limit:25};
+for(const order of [[false,true],[true,false]]){
+    const values=[];
+    for(const enabled of order){const t=performance.now();values.push(annualRankingHistory(scopedAnnualFixture,annualParams,enabled));(enabled?annualScoped:annualOld).push(performance.now()-t);}
+    assert.deepEqual(values[0],values[1]);
+}
+console.log("Annual scoped aggregation benchmark "+JSON.stringify({events:scopedAnnualFixture.length,legacy_ms:annualOld,scoped_ms:annualScoped,selected_years:2,fixture_years:10}));
