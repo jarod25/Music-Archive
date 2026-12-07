@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis
 from .result_cache import bounded_result_cache
+from .analysis_key import semantic_analysis_params
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
 from .collection_scope import collection_scope
@@ -36,7 +37,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.97", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.98", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -664,7 +665,7 @@ def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str
             plan = plan_page(kind, offset)
             if plan:
                 params["offset"], params["_page_size"] = plan[1:]
-            result = _cached_analysis(_db_revision(), tuple(sorted(params.items())))
+            result = _cached_analysis(_db_revision(), tuple(sorted(semantic_analysis_params(params).items())))
             return project_page(result, plan) if plan else result
         return _calculate_analysis(params)
     except subprocess.TimeoutExpired as exc:
