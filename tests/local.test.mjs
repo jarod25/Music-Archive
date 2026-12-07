@@ -2034,3 +2034,34 @@ test("speculative resource profiles protect smaller devices without limiting dem
         assert.deepEqual(await memoryApi(path),actual);
     }finally{clearMemory();}
 });
+
+
+import {sortJournalRows} from "../app/static/event-store.js";
+test("chronological journal construction preserves full digest tie order with bounded fallback",()=>{
+    for(const groupSize of [1,2,16,17,100,4097]){
+        const store=new CompactEventStore();
+        const count=groupSize>4000?groupSize+3:groupSize*7;
+        for(let i=0;i<count;i++){
+            const id=((i*7919)%100003).toString(16).padStart(64,"0");
+            const row={ts:new Date(Date.UTC(2024,0,1)+Math.floor(i/groupSize)*1000).toISOString(),title:"Track "+i,ms:1};
+            store.set(id,row);
+        }
+        assert.equal(store.chronological,true);
+        const rows=[...store.values()];
+        const expected=[...rows].sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:compareEventIds(a,b));
+        assert.deepEqual(sortJournalRows([...rows],true),expected);
+        assert.deepEqual(sortJournalRows([...rows].reverse(),false),expected);
+        assert.deepEqual([...store.values()],rows);
+    }
+});
+test("unordered journal append uses exact ordering rather than reverse-only shortcut",async()=>{
+    clearMemory();
+    try{
+        const put=rows=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        const event=(ts,title)=>({ts,ms_played:1000,master_metadata_track_name:title});
+        await put([event("2024-01-02T00:00:00Z","B"),event("2024-01-03T00:00:00Z","C")]);
+        await memoryApi("analysis?kind=journal");
+        await put([event("2024-01-01T00:00:00Z","A")]);
+        assert.deepEqual((await memoryApi("analysis?kind=journal")).rows.map(r=>r.title),["C","B","A"]);
+    }finally{clearMemory();}
+});
