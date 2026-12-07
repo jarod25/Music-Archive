@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.95 — normalized DEV research clocks
+
+- Use the existing trusted normalized clock in history, listening insights, quality, concentration and musical profiles for validated DEV events.
+- Match warmed and demanded calculations and retain the general default for other callers.
+- Add exact full-result DST, restored-session and fallback parity tests plus same-run analysis benchmarks.
+
 ## 0.7.94 — experimental columnar event blocks
 
 - Add opt-in typed numeric columns and metadata dictionary over the segmented digest index; default DEV storage remains unchanged.

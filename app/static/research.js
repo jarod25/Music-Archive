@@ -32,8 +32,8 @@ function catalog(p){
 // Generator reducers share exactly the same calculation in synchronous DEV and streamed PROD.
 // null is an internal end-of-input sentinel, never an archive event.
 export function consumeResearch(reducer,events){reducer.next();for(const e of events)reducer.next(e);return reducer.next(null).value;}
-export function quality(p,events,s={}){return consumeResearch(qualityReducer(p,s),events);}
-export function* qualityReducer(p,s={}){
+export function quality(p,events,s={},normalized=false){return consumeResearch(qualityReducer(p,s,normalized),events);}
+export function* qualityReducer(p,s={},normalized=false){
     const c={entries:0,spotify_uri:0,local_uri:0,fallback:0,artist:0,album:0,isrc:0,release:0,addition:0,duration:0};
     for(const a of p)for(const t of a.tracks)if(music(t)){
         c.entries++;c[t.uri?.startsWith("spotify:track:")?"spotify_uri":t.uri?.startsWith("spotify:local:")?"local_uri":"fallback"]++;
@@ -42,7 +42,7 @@ export function* qualityReducer(p,s={}){
         if(addition(t))c.addition++;if(t.duration>0)c.duration++;
     }
     const h={events:0,positive:0,spotify_uri:0,local_uri:0,artist:0,album:0,shuffle:0,platform:0,first:null,last:null};
-    const months=new Set(),dayOf=localClock(s.tz||"UTC");
+    const months=new Set(),dayOf=localClock(s.tz||"UTC",false,normalized);
     for(let e=yield;e!==null;e=yield)if(music(e)){
         h.events++;if(e.ms>0)h.positive++;if(e.uri?.startsWith("spotify:track:"))h.spotify_uri++;if(e.uri?.startsWith("spotify:local:"))h.local_uri++;
         if(e.artist)h.artist++;if(e.album)h.album++;if(e.shuffle!=null)h.shuffle++;if(e.platform)h.platform++;

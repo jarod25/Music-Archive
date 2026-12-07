@@ -434,3 +434,17 @@ for(const modes of [[false,true],[true,false]]){
 console.log("Insights hot aggregate benchmark "+JSON.stringify({events:scopedFixture.length,legacy_ms:insightsLegacy,reused_ms:insightsReuse}));
 
 import {chronologicalView} from "../app/static/research.js";
+
+
+import {analysis as researchAnalysis} from "../app/static/analytics.js";
+const clockResearchFixture=Array.from({length:250000},(_,i)=>({ts:new Date(Date.UTC(2024,2,25)+i*30000).toISOString(),title:"Track "+i%1000,artist:"Artist "+i%100,album:"Album "+i%100,uri:"spotify:track:"+i%1000,ms:1000,skipped:false,shuffle:null,platform:"windows"}));
+for(const kind of ["history","insights","quality","concentration","musical-profile"]){
+    const p={kind,tz:"Europe/Paris",...(kind==="musical-profile"?{mode:"eras"}:{})},legacy=[],trusted=[];
+    function trial(normalized){const t=performance.now(),value=researchAnalysis([],chronologicalView(clockResearchFixture),p,{},normalized);return {ms:performance.now()-t,value};}
+    assert.deepEqual(trial(false).value,trial(true).value);
+    for(const order of [[false,true],[true,false]]){
+        const a=trial(order[0]),b=trial(order[1]);assert.deepEqual(a.value,b.value);
+        (order[0]?trusted:legacy).push(a.ms);(order[1]?trusted:legacy).push(b.ms);
+    }
+    console.log("Research normalized clock benchmark "+JSON.stringify({kind,events:clockResearchFixture.length,legacy_ms:legacy,trusted_ms:trusted}));
+}

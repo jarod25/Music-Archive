@@ -26,13 +26,13 @@ export function concentrationSummary(b){
         top10_share:n?top10/total:null,effective_identities:n?1/hhi:null,entropy_evenness:n?(n===1?1:unit(entropy/Math.log(n))):null,
         gini:n?unit((n+1)/n-2*weightedRank):null,half_identities:half,eighty_identities:eighty};
 }
-export function listeningConcentration(events,params={}){
-    return consumeResearch(concentrationReducer(params),events);
+export function listeningConcentration(events,params={},normalized=false){
+    return consumeResearch(concentrationReducer(params,normalized),events);
 }
-export function* concentrationReducer(params={}){
+export function* concentrationReducer(params={},normalized=false){
     const mode=params.mode||"tracks",metric=params.metric||"ms";
     if(!["tracks","artists"].includes(mode)||!["ms","plays"].includes(metric))throw Error("Invalid research selection.");
-    const dayOf=localClock(params.tz||"UTC"),all=bucket(),years=new Map();
+    const dayOf=localClock(params.tz||"UTC",false,normalized),all=bucket(),years=new Map();
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         const id=mode==="artists"?e.artist:identity(e),weight=metric==="plays"?1:e.ms,year=dayOf(e.ts).slice(0,4);
         let b=years.get(year);if(!b){b=bucket();years.set(year,b);}

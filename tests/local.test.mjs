@@ -2291,3 +2291,33 @@ test("columnar staged import, platform enrichment, stats, journal and portable b
     const dup=await collectHistory(JSON.stringify(source),restored.events,undefined,undefined,undefined,true,true,{compactRows:true});
     assert.equal(dup.duplicates,source.length);assert.equal(dup.staged.size,0);
 });
+
+
+import {analysis as researchAnalysis} from "../app/static/analytics.js";
+test("trusted DEV research clocks match general results and warmed results across DST and fallbacks",async()=>{
+    const timestamps=["1969-12-31T23:59:59.999Z",...Array.from({length:3600},(_,i)=>new Date(Date.UTC(2024,2,30,12)+i*30000).toISOString()),...Array.from({length:3600},(_,i)=>new Date(Date.UTC(2024,9,26,12)+i*30000).toISOString()),"2027-01-01T00:00:00.000Z"];
+    const source=timestamps.map((ts,i)=>({ts,ms_played:i%13===0?0:1000+i%101,master_metadata_track_name:"Track "+i%37,master_metadata_album_artist_name:i%17?"Artist "+i%11:null,master_metadata_album_album_name:"Album "+i%13,spotify_track_uri:"spotify:track:"+i%37,skipped:i%7===0,shuffle:i%5===0?null:i%3===0,platform:i%3?"windows":"android"}));
+    const raw=JSON.stringify(source),put=()=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])});
+    clearMemory();
+    try{
+        await put();
+        const backup=await memoryApi("backup?format=gzip"),normalized=(await validateBackup(backup)).events;
+        const queries=[{kind:"history",year:"2024"},{kind:"insights",year:"2024"},{kind:"quality"},{kind:"concentration",mode:"tracks",metric:"ms"},{kind:"musical-profile",mode:"eras"},{kind:"musical-profile",mode:"dna",type:"persistent"}];
+        for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","America/St_Johns","Asia/Kathmandu"]){
+            for(const q of queries){
+                const p={tz,...q},expected=researchAnalysis([],normalized,p,{},false);
+                assert.deepEqual(researchAnalysis([],normalized,p,{},true),expected);
+                if(tz==="Asia/Tokyo"||tz==="Europe/Paris")assert.deepEqual(await memoryApi("analysis?"+new URLSearchParams(p)),expected);
+            }
+        }
+        for(const tz of ["Asia/Tokyo","Europe/Paris"]){
+            clearMemory();await memoryApi("restore",{method:"POST",body:backup});
+            for(const q of queries.slice(0,4)){
+                const p={tz,...q},path="analysis?"+new URLSearchParams(p),expected=researchAnalysis([],normalized,p,{},false);
+                const task=createWarmTask(path,{hardwareConcurrency:8,deviceMemory:8});
+                assert.ok(task,path);while(!task.step()){}task.close();
+                assert.deepEqual(await memoryApi(path),expected);
+            }
+        }
+    }finally{clearMemory();}
+});

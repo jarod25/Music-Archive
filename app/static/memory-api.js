@@ -161,12 +161,12 @@ export function createWarmTask(path,hints={}){
     if(kind==="quality"){
         if(events.size>limits.qualityEvents)return null;
         let entries=0;for(const collection of playlists.values()){entries+=collection.tracks.length;if(entries>limits.qualityEntries)return null;}
-        reducer=qualityReducer([...playlists.values()],params);
+        reducer=qualityReducer([...playlists.values()],params,true);
     }else{
         if(events.size>limits.otherEvents)return null;
-        if(kind==="concentration")reducer=concentrationReducer(params);
-        else if(kind==="insights"){reducer=insightsReducer(params);ordered=true;}
-        else if(kind==="history"&&!params.id){reducer=historyReducer([],params);ordered=true;}
+        if(kind==="concentration")reducer=concentrationReducer(params,true);
+        else if(kind==="insights"){reducer=insightsReducer(params,true,true);ordered=true;}
+        else if(kind==="history"&&!params.id){reducer=historyReducer([],params,true);ordered=true;}
         else return null;
     }
     const indexed=ordered&&orderKind==="chronology"&&orderedIndex;
@@ -275,7 +275,7 @@ export async function memoryApi(path,options={},report=()=>{}){
             return listeningJournal(historyOrder("journal"),params,true,true);
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes);
+        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes,true);
         });
         return plan?projectResearchPage(result,plan):result;
     }

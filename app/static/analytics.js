@@ -78,9 +78,9 @@ export function similarPlaylists(playlists,params={}){
 }
 // Preserve stable ordering for equal timestamps. Already sorted arrays can be
 // reused without a second million-element array.
-export function historyAnalysis(events,playlists=[],params={}){return consumeResearch(historyReducer(playlists,params),chronological(events));}
-export function* historyReducer(playlists=[],params={}){
-    const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz);
+export function historyAnalysis(events,playlists=[],params={},normalized=false){return consumeResearch(historyReducer(playlists,params,normalized),chronological(events));}
+export function* historyReducer(playlists=[],params={},normalized=false){
+    const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz,false,normalized);
     checkPeriod(params);
     const firstTrack=new Map(),firstArtist=new Map(),seen=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
     const selected=pick(playlists,id),member=new Set(selected?selected.tracks.filter(t=>t.uri?.startsWith("spotify:track:")).map(t=>t.uri):[]);
@@ -298,10 +298,10 @@ function checkPeriod({year="all",since="",until=""}={}){
 function inPeriod(day,{year="all",since="",until=""}){
     return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
 }
-export function listeningInsights(events,params={},reuseAggregates=true){return consumeResearch(insightsReducer(params,reuseAggregates),chronological(events));}
-export function* insightsReducer(params={},reuseAggregates=true){
+export function listeningInsights(events,params={},reuseAggregates=true,normalized=false){return consumeResearch(insightsReducer(params,reuseAggregates,normalized),chronological(events));}
+export function* insightsReducer(params={},reuseAggregates=true,normalized=false){
     checkPeriod(params);
-    const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
+    const dayOf=localClock(params.tz||"UTC",false,normalized),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
     const platforms=new Map();
     let lastDay,lastSelected,lastMonth,lastMonthRow,lastActiveDay;
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
@@ -429,12 +429,12 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     return {total,offset,page_size:pageSize,rows};
 }
 
-export function analysis(playlists,events,params={},notes={}){
+export function analysis(playlists,events,params={},notes={},normalized=false){
     switch(params.kind){
         case "library":return libraryAnalysis(playlists,params);
         case "compare":return comparePlaylists(playlists,params);
         case "similar":return similarPlaylists(playlists,params);
-        case "history":return historyAnalysis(events,playlists,params);
+        case "history":return historyAnalysis(events,playlists,params,normalized);
         case "entity":return entityAnalysis(events,params);
         case "ranking-comparison":return rankingComparison(events,params);
         case "ranking-history":return annualRankingHistory(events,params);
@@ -442,19 +442,19 @@ export function analysis(playlists,events,params={},notes={}){
         case "search":return archiveSearch(playlists,events,params);
         case "recap":return recap(events,params);
         case "decades":return listeningDecades(playlists,events,params);
-        case "insights":return listeningInsights(events,params);
+        case "insights":return listeningInsights(events,params,true,normalized);
         case "journal":return listeningJournal(events,params);
-        case "quality":return quality(playlists,events,params);
+        case "quality":return quality(playlists,events,params,normalized);
         case "collection-listening":return collectionListening(playlists,events,params);
         case "genealogy":return genealogy(playlists,params);
         case "track-candidates":return candidates(playlists,params);
         case "archaeology":return archaeology(events,params);
         case "time-machine":return timeMachine(events,params);
-        case "musical-profile":return musicalProfile(events,params);
+        case "musical-profile":return musicalProfile(events,params,true,normalized);
         case "musical-chaos":return musicalChaos(playlists,events,params);
         case "classifications":return classify(playlists,events,params,notes);
         case "lifecycle":return listeningLifecycle(events,params);
-        case "concentration":return listeningConcentration(events,params);
+        case "concentration":return listeningConcentration(events,params,normalized);
         case "playlist-diversity":return playlistDiversity(playlists,params);
         default:throw Error("Unknown analysis");
     }
