@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.98 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.99 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -576,3 +576,7 @@ For UTC-normalized stored timestamps in Tokyo and Paris in 1970–2026, reuse a 
 ## PROD semantic research cache keys (0.7.98)
 
 After public validation and page planning, five audited research kinds ignore parameters that their reducers never read. Explicit and implicit equivalent defaults share the same bounded revision-aware cache and in-flight duplicate protection. Other kinds retain their entire parameter set. Real timezone, mode, metric, text, limit and page distinctions remain where applicable. Endpoint tests count actual calculation calls and verify unchanged output and error handling.
+
+## Scoped history collections (0.7.99)
+
+Listening history needs no playlist catalog unless a specific playlist is selected. PROD skips collection loading for unselected history and reads only the exact selected ID otherwise; DEV passes only the matching in-memory collection. Unknown and noncanonical IDs still produce an unselected result. Tests compare complete outputs with full collection input and count actual database collection loads.
