@@ -63,8 +63,11 @@ jobs:
         run: python -c 'from scripts.benchmark_prod import benchmark_hour_projection; benchmark_hour_projection()'
       - name: Large-event production import and analysis benchmark
         run: |
-          if [ "$BENCHMARK_EVENTS" = 5000000 ]; then export MUSIC_ARCHIVE_NODE_HEAP_MIB=3072; fi
+          export MUSIC_ARCHIVE_ANALYSIS_SLOTS=1
+          export MUSIC_ARCHIVE_NODE_HEAP_MIB=1024
           python -m scripts.benchmark_prod "$BENCHMARK_EVENTS"
+      - name: Validate shared-host Compose configuration
+        run: docker compose -f compose.yaml -f compose.shared.yaml config --quiet
       - run: python scripts/build_static.py
       - name: Browser smoke
         run: |
