@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.111 — compact snapshot version summaries
+
+- Calculate adjacent snapshot change counts without allocating full comparison rows.
+- Reuse occurrence keys across adjacent versions and preserve exact duplicate and relative-order semantics.
+- Add randomized parity and a 20-version, 20,000-track benchmark.
+
 ## 0.7.110 — bounded archive search
 
 - Normalize ranking scores once per matching result and keep only a bounded prefix for shallow search pages.

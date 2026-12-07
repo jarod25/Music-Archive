@@ -2464,3 +2464,18 @@ test("bounded search scoring and lazy collection maps preserve exact result and 
         assert.deepEqual(archiveSearch(playlists,rows,params,true),archiveSearch(playlists,rows,params,false));
     }
 });
+
+
+test("compact snapshot version summaries preserve duplicate occurrence counts, order and selected comparison",()=>{
+    let seed=129;
+    const rand=n=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return Math.floor(seed/4294967296*n);};
+    const pool=Array.from({length:50},(_,i)=>({uri:i%3?"spotify:track:"+i:null,title:'音楽 "'+i,artist:i%7?"A":null}));
+    for(let i=0;i<500;i++){
+        const versions=Array.from({length:rand(12)},(_,j)=>({version:j+1,observed_at:null,tracks:Array.from({length:rand(100)},()=>pool[rand(pool.length)])}));
+        for(const mode of ["added","removed","reordered","shared"]){
+            const p={mode,q:i%2?"音楽":"",offset:i%3?0:100};
+            if(versions.length&&i%2){p.a=String(versions.at(-1).version);p.b="1";}
+            assert.deepEqual(snapshotView(versions,p,true),snapshotView(versions,p,false));
+        }
+    }
+});

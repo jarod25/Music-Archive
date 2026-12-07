@@ -40,12 +40,41 @@ export function snapshotRetention(versions,params={}){
     rows.sort((a,b)=>b.observations-a.observations||b.returns-a.returns||(a.id<b.id?-1:a.id>b.id?1:0));const offset=Math.max(0,Math.floor(Number(params.offset)||0));
     return {versions:versions.length,distinct:seen.size,retained,removed,returned,total:rows.length,offset,page_size:50,rows:rows.slice(offset,offset+50)};
 }
-export function snapshotView(versions,params={}){
+// Adjacent version summaries need counts only, not projected track rows.
+function occurrenceKeys(tracks){
+    const counts=new Map();
+    return tracks.map(track=>{
+        const id=identity(track),n=(counts.get(id)||0)+1;counts.set(id,n);
+        return JSON.stringify([id,n]);
+    });
+}
+function changeCounts(left,right){
+    const rightSet=new Set(right),relative=new Map();
+    let shared=0;
+    for(const key of left)if(rightSet.has(key))relative.set(key,shared++);
+    let i=0,reordered=0;
+    for(const key of right){
+        const rank=relative.get(key);
+        if(rank!==undefined){if(rank!==i)reordered++;i++;}
+    }
+    return {added:right.length-shared,removed:left.length-shared,reordered};
+}
+export function snapshotView(versions,params={},compactSummary=true){
     if(["retained","absent","returned"].includes(params.mode))return snapshotRetention(versions,params);
+    let previous=null;
     const list=versions.map((v,i)=>{
-        const prev=versions[i-1],d=prev?compareSnapshots(prev,v):null;
+        let d=null;
+        if(compactSummary){
+            // Retain just one previous version's keys and derive each once.
+            const keys=occurrenceKeys(v.tracks);
+            if(previous)d=changeCounts(previous,keys);
+            previous=keys;
+        }else{
+            const prev=versions[i-1];d=prev?compareSnapshots(prev,v):null;
+        }
         return {version:v.version,observed_at:v.observed_at,tracks:v.tracks.length,added:d?.added??null,removed:d?.removed??null,reordered:d?.reordered??null};
     });
+    previous=null;
     if(!list.length)return {versions:list,comparison:null};
     const a=Number(params.a||versions[Math.max(0,versions.length-2)].version),b=Number(params.b||versions.at(-1).version);
     const left=versions.find(v=>v.version===a),right=versions.find(v=>v.version===b);

@@ -94,3 +94,19 @@ const summaryWarmStart=performance.now(),summaryAfter=await memoryApi("playlists
 assert.strictEqual(summaryBefore,summaryAfter);
 console.log("Collection summary reuse benchmark "+JSON.stringify({entries:100000,cold_ms:summaryColdMs,reused_ms:summaryWarmMs}));
 clearMemory();
+
+
+import {snapshotView} from "../app/static/snapshots.js";
+{
+    const size=20000,versions=Array.from({length:20},(_,j)=>({version:j+1,tracks:Array.from({length:size},(_,i)=>({uri:"spotify:track:"+((i+j*21)%size),title:"Song "+i,artist:"A"}))}));
+    const legacy=[],compact=[];
+    for(const order of [[false,true],[true,false]]){
+        const outputs=[];
+        for(const enabled of order){
+            const t=performance.now();outputs.push(snapshotView(versions,{},enabled));
+            (enabled?compact:legacy).push(performance.now()-t);
+        }
+        assert.deepEqual(outputs[0],outputs[1]);
+    }
+    console.log("Snapshot summary benchmark "+JSON.stringify({versions:versions.length,tracks_per_version:size,legacy_ms:legacy,compact_ms:compact}));
+}
