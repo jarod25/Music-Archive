@@ -275,7 +275,11 @@ export async function memoryApi(path,options={},report=()=>{}){
             return listeningJournal(historyOrder("journal"),params,true,true);
         }
         const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
-        return analysis(needsLibrary?[...playlists.values()]:[],needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes,true);
+        let collections=[];
+        if(kind==="history"){
+            if(params.id)for(const collection of playlists.values())if(String(collection.id)===String(params.id)){collections=[collection];break;}
+        }else if(needsLibrary)collections=[...playlists.values()];
+        return analysis(collections,needsHistory?(needsChronology?historyOrder("chronology"):events.values()):[],params,notes,true);
         });
         return plan?projectResearchPage(result,plan):result;
     }
