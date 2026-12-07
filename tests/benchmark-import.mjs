@@ -482,3 +482,13 @@ for(const type of ["","persistent","movement"]){
     }
     console.log("DNA demanded lists benchmark "+JSON.stringify({type,events:dnaFixture.length,legacy_ms:legacy,demanded_ms:demanded}));
 }
+
+
+import {rankedResearchPage} from "../app/static/research-paging.js";
+const pageOld=[],pageBounded=[];
+for(const order of [[false,true],[true,false]]){
+    const values=[];
+    for(const enabled of order){const t=performance.now();values.push(rankedResearchPage(topFixture.values(),orderTop,{offset:0,_page_size:200},enabled));(enabled?pageBounded:pageOld).push(performance.now()-t);}
+    assert.deepEqual(values[0],values[1]);
+}
+console.log("Bounded research page benchmark "+JSON.stringify({rows:topFixture.length,page_size:200,legacy_ms:pageOld,bounded_ms:pageBounded}));
