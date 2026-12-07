@@ -17,7 +17,8 @@ function occurrences(tracks){
     });
 }
 // Relative order of shared occurrences avoids treating every shift from insertion as a move.
-export function compareSnapshots(a,b,params={}){
+export function compareSnapshots(a,b,params={},internalPageSize){
+    const pageSize=internalPageSize===400?400:100;
     const left=occurrences(a.tracks),right=occurrences(b.tracks);
     const lm=new Map(left.map(x=>[x.key,x])),rm=new Map(right.map(x=>[x.key,x]));
     const sharedA=left.filter(x=>rm.has(x.key)),sharedB=right.filter(x=>lm.has(x.key));
@@ -28,9 +29,10 @@ export function compareSnapshots(a,b,params={}){
     if(!["added","removed","reordered","shared"].includes(mode))throw Error("Invalid snapshot comparison mode");
     const rows={added,removed,reordered,shared:sharedB}[mode].filter(x=>(x.title+" "+(x.artist||"")).toLowerCase().includes(q));
     return {a:a.version,b:b.version,added:added.length,removed:removed.length,shared:sharedB.length,reordered:reordered.length,
-        total:rows.length,offset,page_size:100,rows:rows.slice(offset,offset+100).map(x=>({uri:x.uri,title:x.title,artist:x.artist,position_a:lm.get(x.key)?.position??null,position_b:rm.get(x.key)?.position??null}))};
+        total:rows.length,offset,page_size:pageSize,rows:rows.slice(offset,offset+pageSize).map(x=>({uri:x.uri,title:x.title,artist:x.artist,position_a:lm.get(x.key)?.position??null,position_b:rm.get(x.key)?.position??null}))};
 }
-export function snapshotRetention(versions,params={}){
+export function snapshotRetention(versions,params={},internalPageSize){
+    const pageSize=internalPageSize===200?200:50;
     const seen=new Map();let previous=new Set(),latest=new Set();
     for(const v of versions){
         latest=new Set();for(const t of v.tracks){const id=identity(t);if(latest.has(id))continue;latest.add(id);let r=seen.get(id);if(!r){r={id,title:t.title,artist:t.artist||null,first:v.version,last:v.version,observations:0,returns:0};seen.set(id,r);}else if(!previous.has(id))r.returns++;r.last=v.version;r.observations++;}previous=latest;
@@ -38,7 +40,7 @@ export function snapshotRetention(versions,params={}){
     const mode=params.mode||"retained",q=(params.q||"").toLowerCase();let retained=0,removed=0,returned=0;const rows=[];
     for(const r of seen.values()){const present=latest.has(r.id),all=r.observations===versions.length;if(all)retained++;if(!present)removed++;if(r.returns)returned++;if((mode==="retained"&&all||mode==="absent"&&!present||mode==="returned"&&r.returns)&&(!q||(r.title+" "+(r.artist||"")).toLowerCase().includes(q)))rows.push({...r,present});}
     rows.sort((a,b)=>b.observations-a.observations||b.returns-a.returns||(a.id<b.id?-1:a.id>b.id?1:0));const offset=Math.max(0,Math.floor(Number(params.offset)||0));
-    return {versions:versions.length,distinct:seen.size,retained,removed,returned,total:rows.length,offset,page_size:50,rows:rows.slice(offset,offset+50)};
+    return {versions:versions.length,distinct:seen.size,retained,removed,returned,total:rows.length,offset,page_size:pageSize,rows:rows.slice(offset,offset+pageSize)};
 }
 // Adjacent version summaries need counts only, not projected track rows.
 function occurrenceKeys(tracks){
@@ -59,8 +61,8 @@ function changeCounts(left,right){
     }
     return {added:right.length-shared,removed:left.length-shared,reordered};
 }
-export function snapshotView(versions,params={},compactSummary=true){
-    if(["retained","absent","returned"].includes(params.mode))return snapshotRetention(versions,params);
+export function snapshotView(versions,params={},compactSummary=true,internalPageSize){
+    if(["retained","absent","returned"].includes(params.mode))return snapshotRetention(versions,params,internalPageSize);
     let previous=null;
     const list=versions.map((v,i)=>{
         let d=null;
@@ -79,5 +81,5 @@ export function snapshotView(versions,params={},compactSummary=true){
     const a=Number(params.a||versions[Math.max(0,versions.length-2)].version),b=Number(params.b||versions.at(-1).version);
     const left=versions.find(v=>v.version===a),right=versions.find(v=>v.version===b);
     if(!left||!right)throw Error("Snapshot not found");
-    return {versions:list,comparison:compareSnapshots(left,right,params)};
+    return {versions:list,comparison:compareSnapshots(left,right,params,internalPageSize)};
 }
