@@ -599,7 +599,7 @@ def _db_revision():
     if not DB.is_file():
         raise HTTPException(503, "Archive database is not initialized.")
     s = DB.stat()
-    return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
+    return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 @bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024)
 def _cached_analysis(revision, key):
