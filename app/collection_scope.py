@@ -16,6 +16,9 @@ def collection_scope(params):
     selected = params.get("id", "")
     if kind == "search" and params.get("type") == "playlists" and not params.get("entity"):
         return None, False, False
+    if kind == "history":
+        ident = _id(selected)
+        return (ident,) if ident is not None else (), False, True
     if kind == "compare":
         values = (_id(params.get("a")), _id(params.get("b")))
         return tuple(dict.fromkeys(v for v in values if v is not None)), False, True
