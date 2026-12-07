@@ -57,7 +57,7 @@ def load_snapshot(db, zone, version, revision):
         return None
     try:
         signature = _signature(db)
-        if signature is None or tuple(signature[:3]) != tuple(revision[1:]):
+        if signature is None or tuple(signature) != tuple(revision[1:]):
             return None
         tz = _zone_signature(zone)
         if tz is None:
