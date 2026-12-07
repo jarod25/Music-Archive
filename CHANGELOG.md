@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.86 — avoid doomed chronological speculation
+
+- Skip ordered speculative reducers when the DEV store is known unordered and no chronological index exists.
+- Keep exact foreground sorting, non-ordered warm tasks and reuse of existing chronological indexes.
+- Test out-of-order append, foreground parity, journal index switching and mutation invalidation.
+
 ## 0.7.85 — chronological journal construction
 
 - Reverse verified ascending journal reference arrays and sort only equal-timestamp runs by full digest.
