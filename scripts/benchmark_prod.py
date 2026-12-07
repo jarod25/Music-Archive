@@ -141,3 +141,21 @@ def benchmark_core_transport(count=100000):
         assert values[0]==values[1]
     size=lambda core:sum(len(json.dumps(row,ensure_ascii=False,separators=(",",":")).encode())+1 for row in rows(core))
     print("Core transport benchmark "+json.dumps(dict(events=count,full_ms=full_ms,core_ms=core_ms,full_payload_bytes=size(False),core_payload_bytes=size(True))))
+
+
+def benchmark_hour_projection(count=250000):
+    from app.query_scope import local_hour_projection
+    from zoneinfo import ZoneInfo
+    start=datetime(2024,3,25,tzinfo=timezone.utc)
+    rows=[(start+timedelta(seconds=i*30)).isoformat() for i in range(count)]
+    for name in ("Europe/Paris","Asia/Tokyo"):
+        old,new=[],[]
+        for order in ((False,True),(True,False)):
+            values=[]
+            for enabled in order:
+                clock=local_hour_projection(ZoneInfo(name),enabled)
+                t=perf_counter()
+                values.append([clock(ts) for ts in rows])
+                (new if enabled else old).append((perf_counter()-t)*1000)
+            assert values[0]==values[1]
+        print("Production hour projection benchmark "+json.dumps(dict(zone=name,events=count,legacy_ms=old,reused_ms=new)))

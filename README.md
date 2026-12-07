@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.96 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.97 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -568,3 +568,7 @@ The DEV worker explicitly opts into normalized date conversion for history, list
 ## PROD narrow event transport (0.7.96)
 
 The archaeology, lifecycle, concentration and musical-profile reducers receive only timestamp, URI, title, artist and duration. SQLite does not read unused album, shuffle and platform fields, and the bounded subprocess bridge supports a five-field internal row protocol. Other analyses keep their original full transport. Tests compare the full and projected protocols and HTTP endpoint results, including DST, zero-duration events and missing metadata. Run `python -c 'from scripts.benchmark_prod import benchmark_core_transport; benchmark_core_transport()'` for the same-run transport diagnostic. No database migration or public API change.
+
+## PROD request-local hour projection (0.7.97)
+
+For UTC-normalized stored timestamps in Tokyo and Paris in 1970–2026, reuse a local date/hour only after the runtime's hour endpoints agree with its first observation. Parse every input, preserve general conversion for other zones, offsets and historical/future dates. No global cache or database migration. Full endpoint parity and 250k-event same-run benchmarks.

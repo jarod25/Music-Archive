@@ -4,7 +4,7 @@ Use indexed UTC bounds to narrow candidates, then apply exact local-day filterin
 Only UTC January 1 / December 31 can cross a local year boundary because Python
 timezone offsets are strictly less than 24 hours.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 
 
@@ -95,3 +95,35 @@ def entity_clause(kind, entity):
         artist, a = _metadata_match("artist", pair[0], "Unknown artist")
         return f" WHERE ms>0 AND (uri=? OR ((uri IS NULL OR uri='') AND {artist} AND title=?))", (entity,)+a+(pair[1],)
     return "", ()
+
+
+def local_hour_projection(zone, reuse=True):
+    """Request-local projection; preserve the general path outside known rules."""
+    def general(dt):
+        local = dt.astimezone(zone)
+        return local.date().isoformat(), local.hour
+
+    if not reuse or zone.key not in ("Asia/Tokyo", "Europe/Paris"):
+        return lambda ts: general(datetime.fromisoformat(ts))
+
+    last_key = last_value = None
+    state = 0
+
+    def project(ts):
+        nonlocal last_key, last_value, state
+        dt = datetime.fromisoformat(ts)
+        # Only the documented whole-hour-offset/transition interval. Parse
+        # even repeated rows so malformed/legacy timestamps keep old semantics.
+        if dt.tzinfo is not timezone.utc or not 1970 <= dt.year <= 2026:
+            return general(dt)
+        key = (dt.year, dt.month, dt.day, dt.hour)
+        if key != last_key:
+            last_key, last_value, state = key, general(dt), 0
+            return last_value
+        if state == 0:
+            first = general(dt.replace(minute=0, second=0, microsecond=0))
+            last = general(dt.replace(minute=59, second=59, microsecond=999999))
+            state = 1 if first == last == last_value else 2
+        return last_value if state == 1 else general(dt)
+
+    return project

@@ -990,3 +990,43 @@ def test_projected_core_transport_matches_full_rows_and_endpoint(client):
     with pytest.raises(HTTPException) as exc:
         run_analysis(script,dict(kind="concentration"),[],[tuple(rows[0].get(k) for k in full)],ordered=True,packed="core")
     assert exc.value.status_code==400
+
+
+def test_prod_hour_projection_exact_and_fallback():
+    from app.query_scope import local_hour_projection
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    samples = []
+    for year in (1970, 1976, 1980, 1995, 2011, 2024, 2026):
+        for month in (1, 3, 4, 9, 10, 12):
+            for day in (1, 25, 26, 27, 28, 29, 30, 31):
+                try:
+                    start=datetime(year,month,day,tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                for hour in (0,1,2,3,14,15,22,23):
+                    for seconds in (0,1,1800,3599.999999):
+                        samples.append((start+timedelta(hours=hour,seconds=seconds)).isoformat())
+    samples += ["1969-12-31T23:59:59+00:00","2027-01-01T00:00:00+00:00","2024-01-01T00:00:00+09:00","2024-01-01T00:00:00Z"]
+    for name in ("Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns","UTC"):
+        for rows in (samples,list(reversed(samples)),samples[::7]):
+            zone=ZoneInfo(name)
+            before,after=local_hour_projection(zone,False),local_hour_projection(zone)
+            assert [after(ts) for ts in rows]==[before(ts) for ts in rows]
+    with pytest.raises(ValueError):
+        local_hour_projection(ZoneInfo("Europe/Paris"))("bad")
+
+
+def test_prod_stats_hour_projection_endpoint_parity(client, monkeypatch):
+    from app.query_scope import local_hour_projection
+    from datetime import datetime, timedelta, timezone
+    start=datetime(2024,3,30,tzinfo=timezone.utc)
+    rows=[dict(ts=(start+timedelta(minutes=i*15)).isoformat(),ms_played=i%13*1000,master_metadata_track_name=f"Track {i%11}",master_metadata_album_artist_name=f"Artist {i%7}",skipped=i%3==0) for i in range(400)]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    for tz in ("Asia/Tokyo","Europe/Paris","Asia/Kathmandu"):
+        for year,since,until in (("all","",""),("2024","2024-03-31","2024-04-01"),("2023","","")):
+            args=(year,tz,"both",until,since)
+            expected=main._calculate_stats(*args)
+            with monkeypatch.context() as m:
+                m.setattr(main,"local_hour_projection",lambda zone:local_hour_projection(zone,False))
+                assert main._calculate_stats(*args)==expected
