@@ -169,7 +169,12 @@ export function createWarmTask(path,hints={}){
         else if(kind==="history"&&!params.id){reducer=historyReducer([],params);ordered=true;}
         else return null;
     }
-    const input=ordered&&orderKind==="chronology"&&orderedIndex?orderedIndex:events.values();
+    const indexed=ordered&&orderKind==="chronology"&&orderedIndex;
+    // The store already knows whether insertion order can satisfy a chronological
+    // reducer. Do not allocate reducer state or scan a doomed prefix when an
+    // out-of-order append has invalidated that guarantee. Foreground can sort.
+    if(ordered&&!indexed&&!events.chronological)return null;
+    const input=indexed||events.values();
     return incrementalTask(reducer,input,result=>cache.storeIfRoom(key,result),{ordered,batch:limits.batch,budget:limits.budget});
 }
 export async function memoryApi(path,options={},report=()=>{}){
