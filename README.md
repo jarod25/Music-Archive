@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.89 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.90 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -540,3 +540,7 @@ During musical era assembly, transfer the privately owned first monthly track ma
 The independent Extreme scale workflow exercises 10,000,000 actual DEV JSON imports (100,000 distinct tracks, 30-second synthetic timestamp spacing) and the full existing analysis sequence. It records import/analysis memory checkpoints and requires at least 10 GiB of available runner RAM and cgroup allowance before using an 8 GiB Node heap. This is a Node worker-core stress test, not a browser certification or backup test. Run locally on a suitably sized machine with `node --max-old-space-size=8192 tests/benchmark-import.mjs 10000000 100000 dense`.
 
 Separate 25M and 50M tests feed generated rows directly to the real statistics and concentration reducers, with 5-second synthetic spacing and exact expected totals, identity counts, heatmap sums and concentration checks. They do not retain the full archive or perform imports, backups or SQLite operations. Run `node --expose-gc --max-old-space-size=3072 tests/benchmark-streaming-scale.mjs 50000000`. The workflow runs when its benchmark files change, and can be launched manually. Existing 5M DEV/PROD/backup gates remain unchanged. The portable backup limits (600 MiB compressed/input and 2 GiB expanded) remain unchanged; larger full-session restore and 25M/50M retained archives require separate design and verification. Do not extrapolate these tests to browser RAM or supported production capacity.
+
+## DEV direct calendar counters (0.7.90)
+
+For normalized archive rows, a day's private aggregation record links directly to its week, month and year counters. Updating these references avoids repeated calendar map lookups and a duplicate day metadata map. Every positive event still contributes to each counter in the same order, including unordered histories; no approximate or regrouped sums. The prior path remains available for comparison and untrusted inputs. Full parity tests include date filters, zero durations, multiple time zones and totals exceeding the safe integer range. Same-run 250k-event benchmark; performance gains must be confirmed by CI.

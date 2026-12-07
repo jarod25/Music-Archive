@@ -2132,3 +2132,19 @@ test("musical era track ownership preserves exact metadata, sums, ties and spars
     assert.equal(JSON.stringify(unordered),before);
     assert.deepEqual(musicalProfile(unordered),musicalProfile(unordered));
 });
+
+
+test("direct calendar counter references preserve complete stats and floating addition order",()=>{
+    const start=Date.UTC(2023,11,29),rows=Array.from({length:1900},(_,i)=>({ts:new Date(start+i*21600000).toISOString(),title:"Track "+i%23,artist:i%17?"Artist "+i%7:null,album:i%13?"Album "+i%11:null,uri:i%19?"spotify:track:"+i%23:null,ms:i%29===0?Number.MAX_SAFE_INTEGER:i%13===0?0:i%101+1,skipped:i%3===0?true:i%7===0?null:false,country:i%5?"JP":null}));
+    const orders=[rows,[...rows].reverse(),[...rows.filter((_,i)=>i%3===1),...rows.filter((_,i)=>i%3!==1)]];
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","America/St_Johns","Asia/Kathmandu"])for(const source of orders){
+        const ascending=source===rows;
+        const global=statsForMetrics(source,[],[],[],{tz},true,true,null,null,ascending,false).ms;
+        for(const scope of [{},{year:"2024"},{since:"2024-03-30",until:"2024-04-02"},{year:"2025",until:"2024-12-31"},{until:"2024-01-01"}])for(const summary of [null,global]){
+            const args=[source,[],[],[],{tz,...scope},true,true,null,summary,ascending];
+            assert.deepEqual(statsForMetrics(...args,true),statsForMetrics(...args,false));
+        }
+    }
+    const zero=rows.map(r=>({...r,ms:0}));
+    assert.deepEqual(statsForMetrics(zero,[],[],[],{tz:"UTC"},true,true,null,null,true,true),statsForMetrics(zero,[],[],[],{tz:"UTC"},true,true,null,null,true,false));
+});
