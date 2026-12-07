@@ -325,3 +325,19 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?dailyNew:dailyOld).push(a.ms);(modes[1]?dailyNew:dailyOld).push(b.ms);
 }
 console.log("Daily selection reuse benchmark "+JSON.stringify({events:scopedFixture.length,per_event_ms:dailyOld,reused_ms:dailyNew}));
+
+
+const stopScope={tz:"Europe/Paris",until:"2015-01-05"};
+function stopTrial(chronological){
+    let visited=0;
+    const source={*[Symbol.iterator](){for(const row of scopedFixture){visited++;yield row;}}};
+    const t=performance.now(),result=statsForMetrics(source,[],[],[],stopScope,true,true,null,historySummary,chronological);
+    return {ms:performance.now()-t,visited,result};
+}
+const scanTail=[],stopTail=[];
+for(const modes of [[false,true],[true,false]]){
+    const a=stopTrial(modes[0]),b=stopTrial(modes[1]);assert.deepEqual(a.result,b.result);
+    const summary=x=>({ms:x.ms,visited:x.visited});
+    (modes[0]?stopTail:scanTail).push(summary(a));(modes[1]?stopTail:scanTail).push(summary(b));
+}
+console.log("Chronological scope termination benchmark "+JSON.stringify({events:scopedFixture.length,scan:scanTail,early_stop:stopTail}));
