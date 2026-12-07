@@ -28,7 +28,7 @@ from .result_cache import bounded_result_cache
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
 from .collection_scope import collection_scope
-from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause
+from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause, local_hour_projection
 
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.96", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.97", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -796,6 +796,7 @@ def _calculate_stats(year, tz, metric, until, since):
                 x["name"], x["artist"] = name, artist
             x["ms"] += ms
             x["plays"] += 1
+        project_local = local_hour_projection(zone) if tz != "UTC" else None
         day_cache = {}
         previous_day = previous_year = previous_clock = None
         # Every aggregate here is order-independent (including deterministic tie breaks).
@@ -804,8 +805,7 @@ def _calculate_stats(year, tz, metric, until, since):
             if tz == "UTC":
                 day, hour = ts[:10], int(ts[11:13])
             else:
-                dt = datetime.fromisoformat(ts).astimezone(zone)
-                day, hour = dt.date().isoformat(), dt.hour
+                day, hour = project_local(ts)
             if (start_day and day < start_day) or (end_day and day > end_day):
                 continue
             if day != previous_day:
