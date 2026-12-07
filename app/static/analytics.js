@@ -196,18 +196,22 @@ export function* rankingComparisonReducer(params={}){
 // Annual rankings are calculated from all positive-duration events, before any top-N truncation.
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
-export function annualRankingHistory(events,params={}){return consumeResearch(annualRankingReducer(params),events);}
-export function* annualRankingReducer(params={}){
+export function annualRankingHistory(events,params={},scopeAggregates=true){return consumeResearch(annualRankingReducer(params,scopeAggregates),events);}
+export function* annualRankingReducer(params={},scopeAggregates=true){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
     const dayOf=localClock(tz),annual=new Map(),catalog=new Map();
+    // Keep full-history coverage and global metadata tie-breaking, but do not
+    // retain identity counters for years that cannot appear in the response.
+    const lower=params.from_year?Number(params.from_year):1,upper=params.to_year?Number(params.to_year):9999;
+    const scoped=scopeAggregates&&Number.isInteger(lower)&&Number.isInteger(upper)&&lower>=1&&upper<=9999&&lower<=upper;
     let first=null,last=null;
     for(let e=yield;e!==null;e=yield){
         const day=dayOf(e.ts);
         if(!first||day<first)first=day;if(!last||day>last)last=day;
         const year=Number(day.slice(0,4));
-        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:new Map(),first:day,last:day});
+        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:!scoped||year>=lower&&year<=upper?new Map():null,first:day,last:day});
         const p=annual.get(year);
         if(day<p.first)p.first=day;if(day>p.last)p.last=day;
         if(e.ms<=0)continue;
@@ -216,8 +220,9 @@ export function* annualRankingReducer(params={}){
         const name=type==="artists"?artist:type==="tracks"?e.title:album;
         const existing=catalog.get(id);
         if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||"")))catalog.set(id,{id,name,artist:type==="artists"?null:artist});
-        const r=p.items.get(id)||{id,ms:0,plays:0};
-        r.ms+=e.ms;r.plays++;p.items.set(id,r);p.ms+=e.ms;p.plays++;
+        if(!p.items)continue;
+        let r=p.items.get(id);if(!r){r={id,ms:0,plays:0};p.items.set(id,r);}
+        r.ms+=e.ms;r.plays++;if(!scopeAggregates)p.items.set(id,r);p.ms+=e.ms;p.plays++;
     }
     const available=[...annual.keys()].sort((a,b)=>a-b);
     if(!available.length)return {years:[],rows:[],total:0,offset:0,detail:null,coverage_start:null,coverage_end:null};
@@ -230,11 +235,11 @@ export function* annualRankingReducer(params={}){
             const ranked=[...p.items.values()].sort((a,b)=>b[metric]-a[metric]||orderedText(catalog.get(a.id).name,catalog.get(b.id).name)||orderedText(a.id,b.id));
             ranked.forEach((r,i)=>{r.rank=i+1;if(i<limit)candidates.add(r.id);});
         }
-        years.push({year,observed:!!p?.plays,ms:p?.ms||0,plays:p?.plays||0,distinct:p?.items.size||0,
+        years.push({year,observed:!!p?.plays,ms:p?.ms||0,plays:p?.plays||0,distinct:p?.items?.size||0,
             first:p?.first||null,last:p?.last||null,boundary:!first||year<=Number(first.slice(0,4))||year>=Number(last.slice(0,4))});
     }
     // Search all entities heard in the selected years when requested, not only top members.
-    if(scope==="all"||q||entity)for(const y of years)for(const id of annual.get(y.year)?.items.keys()||[])candidates.add(id);
+    if(scope==="all"||q||entity)for(const y of years)for(const id of annual.get(y.year)?.items?.keys()||[])candidates.add(id);
     const query=q.trim().toLowerCase(),summaries=[];
     let detail=null;
     function summarize(id,withTimeline=false){
@@ -242,7 +247,7 @@ export function* annualRankingReducer(params={}){
         let best=null,topYears=0,longest=0,current=0,returns=0,everTop=false,observedExit=false,previous=null,firstTop=null,lastTop=null,peakShare=0,totalMs=0,heardYears=0;
         const timeline=[];
         for(const y of years){
-            const r=annual.get(y.year)?.items.get(id),rank=r?.rank??null,top=rank!==null&&rank<=limit;
+            const r=annual.get(y.year)?.items?.get(id),rank=r?.rank??null,top=rank!==null&&rank<=limit;
             const share=y.observed?(r?.ms||0)/y.ms:null;
             if(r){heardYears++;totalMs+=r.ms;if(best===null||rank<best)best=rank;}
             if(share!==null)peakShare=Math.max(peakShare,share);
@@ -271,7 +276,7 @@ export function* annualRankingReducer(params={}){
         let selected;try{selected=JSON.parse(params.selected||"[]");}catch{throw Error("Invalid artist selection");}
         if(!Array.isArray(selected)||selected.length>6||selected.some(v=>typeof v!=="string"||v.length>2000))throw Error("Invalid artist selection");
         const chosen=[...new Set(selected)];
-        const ids=new Set();for(const y of years)for(const id of annual.get(y.year)?.items.keys()||[])ids.add(id);
+        const ids=new Set();for(const y of years)for(const id of annual.get(y.year)?.items?.keys()||[])ids.add(id);
         const options=[...ids].filter(id=>id.toLowerCase().includes(query)).sort((a,b)=>orderedText(a,b)).slice(0,50);
         return {years,options,series:chosen.filter(id=>catalog.has(id)).map(id=>summarize(id,true)),coverage_start:first,coverage_end:last};
     }
