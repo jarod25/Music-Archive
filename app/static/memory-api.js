@@ -242,7 +242,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         // small top lists and common output are cached, never identity maps.
         const scope={year:params.year??"all",tz:params.tz??"UTC",until:params.until??"",since:params.since??""};
         const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>{
-            const result=statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary(),historySummary(scope.tz));
+            const result=statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary(),historySummary(scope.tz),events.chronological);
             rememberSummary(scope.tz,result.ms);
             return result;
         });
