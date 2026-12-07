@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.97 — production hour projection reuse
+
+- Reuse request-local runtime-checked date/hour projections for Tokyo and Paris statistics without changing exact scope or heatmap results.
+- Preserve general parsing, other zones and historical/future fallback; add endpoint parity and comparative benchmarks.
+
 ## 0.7.96 — narrow production event transport
 
 - Project five required fields from SQLite for four research reducers; retain the original protocol elsewhere.
