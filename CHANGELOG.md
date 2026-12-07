@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.82 — chronological scope termination
+
+- Compare canonical timestamps directly with coarse scope boundaries and stop early on verified ascending archives.
+- Preserve exact local filtering, summary invalidation and unordered fallback without additional indexing.
+- Test visit counts, time-zone parity and out-of-order imports; benchmark the early-stop path.
+
 ## 0.7.81 — filtered playlist page reuse
 
 - Reuse bounded 500-row playlist search blocks for adjacent pages, without retaining a full filtered index.

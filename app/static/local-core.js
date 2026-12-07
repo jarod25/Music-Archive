@@ -403,8 +403,8 @@ export function playlistDetail(p,q="",limit=100,offset=0,knownGrowth=null){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory,chronological);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -441,7 +441,7 @@ export function libraryCounts(playlists){
     }
     return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -484,10 +484,17 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
             }
         }
     }
+    // Canonical timestamps compare lexically against date boundaries.
+    // A trusted ascending store can stop at the first out-of-range upper
+    // bound, without allocating an index or changing the aggregation order.
+    const upperBound=coarseEnd?coarseEnd+"T\uffff":"";
     for(const r of events){
         if(!summary){
             if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
-        }else if((coarseStart&&r.ts.slice(0,10)<coarseStart)||(coarseEnd&&r.ts.slice(0,10)>coarseEnd))continue;
+        }else{
+            if(upperBound&&r.ts>upperBound){if(chronological)break;continue;}
+            if(coarseStart&&r.ts<coarseStart)continue;
+        }
         const local=clockOf(r.ts),day=local.slice(0,10);
         if(!reuseDay||day!==previousDay){
             const yearNumber=Number(day.slice(0,4));
