@@ -2007,3 +2007,30 @@ test("collection summary cache survives history updates but not label or collect
         clearMemory();assert.deepEqual(await memoryApi("playlists"),[]);
     }finally{clearMemory();}
 });
+
+
+import {warmBudget} from "../app/static/memory-api.js";
+test("speculative resource profiles protect smaller devices without limiting demanded results",async()=>{
+    const low={qualityEvents:0,qualityEntries:0,otherEvents:0,batch:0,budget:0};
+    assert.deepEqual(warmBudget({hardwareConcurrency:2}),low);
+    assert.deepEqual(warmBudget({deviceMemory:2,hardwareConcurrency:16}),low);
+    assert.deepEqual(warmBudget({deviceMemory:1}),low);
+    assert.deepEqual(warmBudget({hardwareConcurrency:4}),{qualityEvents:1000000,qualityEntries:20000,otherEvents:100000,batch:512,budget:3});
+    assert.deepEqual(warmBudget(),{qualityEvents:5000000,qualityEntries:50000,otherEvents:250000,batch:2048,budget:6});
+    clearMemory();
+    try{
+        const rows=Array.from({length:5200},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"A",spotify_track_uri:"spotify:track:a"}));
+        await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        const path="analysis?kind=quality&offset=0&tz=UTC";
+        assert.equal(createWarmTask(path,{hardwareConcurrency:2}),null);
+        const medium=createWarmTask(path,{hardwareConcurrency:4});
+        assert.ok(medium);
+        let steps=0;while(!medium.step())steps++;
+        medium.close();assert.ok(steps>=10);
+        const actual=await memoryApi(path);
+        assert.equal(actual.history.events,5200);
+        clearMemory();
+        await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        assert.deepEqual(await memoryApi(path),actual);
+    }finally{clearMemory();}
+});
