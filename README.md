@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.93 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.94 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -556,3 +556,7 @@ Normalized archive timestamps in Europe/Paris can reuse the previous UTC hour's 
 ## Insights hot aggregate reuse (0.7.93)
 
 Reuse the most recent local-day scope, monthly aggregation record and active-day membership during listening insights; only insert track, month and platform aggregates when first created. Historical repeat tracking, event order, rankings and existing output remain unchanged. No retained global cache. Compare full results including scoped and unordered histories and a same-run 250k-event benchmark.
+
+## Experimental columnar history blocks (0.7.94)
+
+The new opt-in columnar backend extends the segmented digest index with 65,536-event blocks, Float64 date/duration columns, eight Uint32 metadata-code columns and a shared dictionary. Canonical timestamps are reconstructed exactly; uncommon noncanonical diagnostic values keep their original representation. Full digest identity and insertion order are retained. Lightweight row views expose the existing read interface, portable serialization and platform enrichment; they are live position views, not detached row snapshots. The existing DEV store remains the default. The columnar workflow compares segmented and columnar storage on the same 1M-event fixture and attempts 50M actual JSON imports with guarded RSS, then validates statistics and concentration. The 50M test deliberately excludes materializing an entire journal index, browser deployment, backups at that scale and all other analyses. Existing backup limits are unchanged. Report RSS, JS heap, ArrayBuffer and external memory separately; no claim of lower memory or faster runtime until measurements are available. Command: `node --expose-gc --max-old-space-size=9216 tests/benchmark-segmented-store.mjs 50000000 columnar reducers-only`.

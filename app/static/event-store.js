@@ -36,7 +36,7 @@ export function stagedCompactEvent(ts,uri,title,artist,album,ms,skipped,shuffle,
 }
 const validPacked=digest=>typeof digest==="string"&&digest.length===32&&!/[^\x00-\xff]/.test(digest);
 export function compareEventIds(a,b){
-    const x=a instanceof CompactEvent?a.digest:packDigest(a.id),y=b instanceof CompactEvent?b.digest:packDigest(b.id);
+    const x=a instanceof CompactEvent||a instanceof ColumnarEvent?a.digest:packDigest(a.id),y=b instanceof CompactEvent||b instanceof ColumnarEvent?b.digest:packDigest(b.id);
     return x<y?-1:x>y?1:0;
 }
 // Mutate only the caller-owned journal reference array. Descending timestamps
@@ -71,14 +71,92 @@ export function sortJournalRows(rows,chronological=false){
 // A saturated prefix splits on the next byte, including pathological fixtures.
 // No probabilistic identity, no per-row wrapper, and no single giant Map.
 const ROW_BLOCK=65536;
+// Experimental columnar blocks share metadata codes across the archive.
+// Dates are stored as exact millisecond numbers when canonical; uncommon
+// noncanonical values keep their original representation in a sparse map.
+class ColumnarDictionary{
+    #ids=new Map([[null,0],[undefined,1]]);
+    #values=[null,undefined];
+    code(value){
+        // Map uses SameValueZero; preserve -0 separately if a diagnostic row
+        // uses it as metadata rather than the normalized string/null schema.
+        if(Object.is(value,-0))return this.codeNegativeZero();
+        let id=this.#ids.get(value);
+        if(id!==undefined)return id;
+        id=this.#values.length;
+        if(id>=0xffffffff)throw Error("Columnar dictionary capacity exceeded");
+        this.#values.push(value);this.#ids.set(value,id);return id;
+    }
+    #negativeZero;
+    codeNegativeZero(){
+        if(this.#negativeZero===undefined){
+            if(this.#values.length>=0xffffffff)throw Error("Columnar dictionary capacity exceeded");
+            this.#negativeZero=this.#values.length;this.#values.push(-0);
+        }
+        return this.#negativeZero;
+    }
+    value(id){return this.#values[id];}
+}
+class ColumnarBlock{
+    #dict;
+    #digests=[];
+    #time=new Float64Array(ROW_BLOCK);
+    #duration=new Float64Array(ROW_BLOCK);
+    #codes=Array.from({length:8},()=>new Uint32Array(ROW_BLOCK));
+    #timeText=new Map();
+    #durationOther=new Map();
+    constructor(dict){this.#dict=dict;}
+    get length(){return this.#digests.length;}
+    digest(i){return this.#digests[i];}
+    timestamp(i){return this.#timeText.has(i)?this.#timeText.get(i):new Date(this.#time[i]).toISOString();}
+    duration(i){return this.#durationOther.has(i)?this.#durationOther.get(i):this.#duration[i];}
+    value(i,field){return this.#dict.value(this.#codes[field][i]);}
+    update(i,field,v){this.#codes[field][i]=this.#dict.code(v);}
+    set(i,row){
+        // Read all values before replacing any column (a row view may refer
+        // to this same position).
+        const {digest,ts,ms,uri,title,artist,album,country,platform,skipped,shuffle}=row;
+        const t=typeof ts==="string"?Date.parse(ts):NaN;
+        if(Number.isFinite(t)&&new Date(t).toISOString()===ts){this.#time[i]=t;this.#timeText.delete(i);}
+        else{this.#time[i]=0;this.#timeText.set(i,ts);}
+        if(typeof ms==="number"){this.#duration[i]=ms;this.#durationOther.delete(i);}
+        else{this.#duration[i]=0;this.#durationOther.set(i,ms);}
+        const fields=[uri,title,artist,album,country,platform,skipped,shuffle];
+        for(let k=0;k<fields.length;k++)this.update(i,k,fields[k]);
+        this.#digests[i]=digest;
+    }
+    get(i){return new ColumnarEvent(this,i);}
+    *[Symbol.iterator](){for(let i=0;i<this.length;i++)yield this.get(i);}
+}
+class ColumnarEvent{
+    #block;#index;
+    constructor(block,index){this.#block=block;this.#index=index;}
+    get digest(){return this.#block.digest(this.#index);}
+    get id(){return unpackDigest(this.digest);}
+    get ts(){return this.#block.timestamp(this.#index);}
+    get ms(){return this.#block.duration(this.#index);}
+    get uri(){return this.#block.value(this.#index,0);}
+    get title(){return this.#block.value(this.#index,1);}
+    get artist(){return this.#block.value(this.#index,2);}
+    get album(){return this.#block.value(this.#index,3);}
+    get country(){return this.#block.value(this.#index,4);}
+    get platform(){return this.#block.value(this.#index,5);}
+    set platform(v){this.#block.update(this.#index,5,v);}
+    get skipped(){return this.#block.value(this.#index,6);}
+    get shuffle(){return this.#block.value(this.#index,7);}
+    toJSON(){return CompactEvent.prototype.toJSON.call(this);}
+}
 class SegmentedDigestIndex{
     #roots=new Array(256);
     #blocks=[];
     #size=0;
     #limit;
-    constructor(limit=1048576){
+    #columnar;
+    #dictionary;
+    constructor(limit=1048576,columnar=false){
         if(!Number.isSafeInteger(limit)||limit<1||limit>1048576)throw Error("Invalid digest leaf limit");
-        this.#limit=limit;
+        this.#limit=limit;this.#columnar=columnar;
+        this.#dictionary=columnar?new ColumnarDictionary():null;
     }
     get size(){return this.#size;}
     #bucket(digest,create=false){
@@ -109,7 +187,9 @@ class SegmentedDigestIndex{
     has(digest){return this.#position(digest)!==undefined;}
     get(digest){
         const i=this.#position(digest);
-        return i===undefined?undefined:this.#blocks[Math.floor(i/ROW_BLOCK)][i%ROW_BLOCK];
+        if(i===undefined)return undefined;
+        const block=this.#blocks[Math.floor(i/ROW_BLOCK)],offset=i%ROW_BLOCK;
+        return this.#columnar?block.get(offset):block[offset];
     }
     set(digest,row){
         const bucket=this.#bucket(digest,true);
@@ -117,14 +197,17 @@ class SegmentedDigestIndex{
         if(i===undefined){
             i=this.#size;
             const block=Math.floor(i/ROW_BLOCK);
-            if(!this.#blocks[block])this.#blocks[block]=[];
-            this.#blocks[block].push(row);
+            if(!this.#blocks[block])this.#blocks[block]=this.#columnar?new ColumnarBlock(this.#dictionary):[];
+            if(this.#columnar)this.#blocks[block].set(i%ROW_BLOCK,row);else this.#blocks[block].push(row);
             bucket.set(digest,i);this.#size++;
-        }else this.#blocks[Math.floor(i/ROW_BLOCK)][i%ROW_BLOCK]=row;
+        }else{
+            const block=this.#blocks[Math.floor(i/ROW_BLOCK)],offset=i%ROW_BLOCK;
+            if(this.#columnar)block.set(offset,row);else block[offset]=row;
+        }
         return this;
     }
     *values(){for(const block of this.#blocks)yield* block;}
-    clear(){this.#roots=new Array(256);this.#blocks=[];this.#size=0;}
+    clear(){this.#roots=new Array(256);this.#blocks=[];this.#size=0;this.#dictionary=this.#columnar?new ColumnarDictionary():null;}
 }
 export class CompactEventStore{
     #rows;
@@ -132,9 +215,9 @@ export class CompactEventStore{
     #chronological=true;
     #last=null;
     // Opt-in for diagnostics only; the existing production DEV backend stays default.
-    constructor({segmented=false,leafLimit=1048576}={}){
-        this.#segmented=segmented;
-        this.#rows=segmented?new SegmentedDigestIndex(leafLimit):new Map();
+    constructor({segmented=false,leafLimit=1048576,columnar=false}={}){
+        this.#segmented=segmented||columnar;
+        this.#rows=this.#segmented?new SegmentedDigestIndex(leafLimit,columnar):new Map();
     }
     get size(){return this.#rows.size;}
     get chronological(){return this.#chronological;}

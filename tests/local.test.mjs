@@ -2237,3 +2237,57 @@ test("insights hot aggregate reuse preserves scoped repeats, calendar boundaries
     assert.equal(v.repeat_events,1);assert.equal(v.mean_repeat_gap_ms,86400000);assert.equal(v.months[0].discoveries,0);assert.equal(v.most_replayed[0].name,"New");
     assert.deepEqual(listeningInsights([],{}),listeningInsights([],{},false));
 });
+
+
+test("columnar event blocks preserve all portable fields, exact timestamps, identities and insertion order",()=>{
+    const actual=new CompactEventStore({columnar:true,leafLimit:64}),reference=new CompactEventStore({segmented:true,leafLimit:64});
+    for(let i=0;i<65540;i++){
+        const id=i.toString(16).padStart(64,"0"),row={ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),uri:i%7?"spotify:track:"+i%23:null,title:"日本語 "+i%23,artist:i%11?"Artist "+i%13:null,album:i%5?"Album "+i%17:null,ms:i%29===0?Number.MAX_SAFE_INTEGER:i,skipped:i%3===0?true:i%7===0?null:false,shuffle:i%3===0?1:i%7===0?undefined:0,country:i%5?"JP":null,platform:i%13?"windows":null};
+        actual.set(id,row);reference.set(id,row);
+    }
+    assert.equal(actual.size,reference.size);assert.equal(actual.chronological,true);
+    for(const i of [0,63,64,65535,65536,65539]){
+        const id=i.toString(16).padStart(64,"0");
+        assert.deepEqual(actual.get(id).toJSON(),reference.get(id).toJSON());assert.equal(actual.has(id),true);
+    }
+    const id="0".repeat(64);
+    actual.get(id).platform="android";reference.get(id).platform="android";
+    assert.deepEqual(actual.get(id).toJSON(),reference.get(id).toJSON());
+    const replacement={ts:"2025-01-01",title:"Changed",ms:undefined,skipped:-0,shuffle:null};
+    actual.set(id,replacement);reference.set(id,replacement);
+    assert.equal(actual.chronological,false);assert.equal(actual.size,reference.size);
+    const it=reference.values();for(const e of actual.values())assert.deepEqual(e.toJSON(),it.next().value.toJSON());
+    assert.equal(it.next().done,true);
+    actual.clear();assert.equal(actual.size,0);assert.equal(actual.chronological,true);assert.equal(actual.has(id),false);
+    actual.set(id,replacement);assert.deepEqual(actual.get(id).toJSON(),reference.get(id).toJSON());
+});
+
+test("columnar staged import, platform enrichment, stats, journal and portable backup match default store",async()=>{
+    const actual=new CompactEventStore({columnar:true,leafLimit:4}),reference=new CompactEventStore();
+    const source=Array.from({length:950},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+Math.floor(i/3)*1000).toISOString(),ms_played:i%17,master_metadata_track_name:"Song "+i%23,master_metadata_album_artist_name:"Artist "+i%7,spotify_track_uri:"spotify:track:"+i%23,platform:i%5?"windows":null,skipped:i%7===0?true:i%13===0?null:false,shuffle:i%3===0?false:null}));
+    for(const rows of [source.slice(0,450),source.slice(300),source.slice(0,20).map(r=>({...r,platform:"windows"})),[{...source[0],ts:"2023-12-31T00:00:00Z"}]]){
+        const raw=JSON.stringify(rows),a=await collectHistory(raw,actual,undefined,undefined,undefined,true,true,{compactRows:true}),b=await collectHistory(raw,reference,undefined,undefined,undefined,true,true,{compactRows:true});
+        assert.equal(a.duplicates,b.duplicates);assert.equal(a.excluded,b.excluded);assert.deepEqual([...a.staged.keys()],[...b.staged.keys()]);assert.deepEqual(a.enriched,b.enriched);
+        if(a.staged.size){actual.commitStaged(a.staged);reference.commitStaged(b.staged);}
+        for(const [id,p] of a.enriched)actual.getPacked(id).platform=p;
+        for(const [id,p] of b.enriched)reference.getPacked(id).platform=p;
+        assert.equal(actual.chronological,reference.chronological);
+    }
+    const expected=[...reference.values()].map(e=>e.toJSON());
+    assert.deepEqual([...actual.values()].map(e=>e.toJSON()),expected);
+    const valid=await collectHistory(JSON.stringify([{...source[0],ts:"2025-01-01T00:00:00Z"}]),actual,undefined,undefined,undefined,true,true,{compactRows:true});
+    const invalid=new Map(valid.staged);invalid.set("invalid",{});
+    assert.throws(()=>actual.commitStaged(invalid),/Invalid staged event/);
+    assert.deepEqual([...actual.values()].map(e=>e.toJSON()),expected);
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"]){
+        const p={tz};
+        assert.deepEqual(statsForMetrics(actual.values(),[],[],[],p,true,true),statsForMetrics(reference.values(),[],[],[],p,true,true));
+        assert.deepEqual(listeningInsights(actual.values(),p),listeningInsights(reference.values(),p));
+        assert.deepEqual(listeningJournal(sortJournalRows([...actual.values()],actual.chronological),p,true,true),listeningJournal(sortJournalRows([...reference.values()],reference.chronological),p,true,true));
+    }
+    const backup=await makeCompressedBackup({events:actual.values(),playlists:[],wrapped:[],albums:[],snapshots:[]});
+    const restored=await validateBackup(backup,{asMap:true,eventStore:new CompactEventStore({columnar:true,leafLimit:4})});
+    assert.deepEqual([...restored.events.values()].map(e=>e.toJSON()),expected);
+    const dup=await collectHistory(JSON.stringify(source),restored.events,undefined,undefined,undefined,true,true,{compactRows:true});
+    assert.equal(dup.duplicates,source.length);assert.equal(dup.staged.size,0);
+});

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.94 — experimental columnar event blocks
+
+- Add opt-in typed numeric columns and metadata dictionary over the segmented digest index; default DEV storage remains unchanged.
+- Preserve full identity, insertion order, exact canonical timestamp reconstruction, portable rows and platform enrichment.
+- Add parity tests across block boundaries, staged imports, analytics and compressed restore; compare both backends at 1M and attempt a guarded 50M retained import plus stats/concentration stress.
+
 ## 0.7.93 — insights hot aggregate reuse
 
 - Reuse the latest day scope and monthly aggregate, skipping redundant calendar and Map/Set operations.
