@@ -298,22 +298,33 @@ function checkPeriod({year="all",since="",until=""}={}){
 function inPeriod(day,{year="all",since="",until=""}){
     return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
 }
-export function listeningInsights(events,params={}){return consumeResearch(insightsReducer(params),chronological(events));}
-export function* insightsReducer(params={}){
+export function listeningInsights(events,params={},reuseAggregates=true){return consumeResearch(insightsReducer(params,reuseAggregates),chronological(events));}
+export function* insightsReducer(params={},reuseAggregates=true){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
     const platforms=new Map();
+    let lastDay,lastSelected,lastMonth,lastMonthRow,lastActiveDay;
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
     for(let e=yield;e!==null;e=yield)if(e.ms>0){
         const day=dayOf(e.ts),artist=e.artist||"Unknown artist",id=e.uri||JSON.stringify([artist,e.title]),time=Date.parse(e.ts);
         const prior=seen.get(id);seen.set(id,time);
-        if(!inPeriod(day,params))continue;
+        if(!reuseAggregates||day!==lastDay){lastDay=day;lastSelected=inPeriod(day,params);}
+        if(!lastSelected)continue;
         ms+=e.ms;plays++;inc(artists,artist,e.ms);
-        const platform=platformCategories.includes(e.platform)?e.platform:"unknown",p=platforms.get(platform)||{platform,ms:0,plays:0};p.ms+=e.ms;p.plays++;platforms.set(platform,p);
-        const t=tracks.get(id)||{name:e.title,artist,ms:0,plays:0};
-        t.ms+=e.ms;t.plays++;tracks.set(id,t);
-        const month=day.slice(0,7),m=months.get(month)||{month,ms:0,plays:0,days:new Set(),artists:new Map(),tracks:new Map(),discoveries:0};
-        m.ms+=e.ms;m.plays++;m.days.add(day);inc(m.artists,artist,e.ms);inc(m.tracks,id,e.ms);if(prior===undefined)m.discoveries++;months.set(month,m);
+        const platform=platformCategories.includes(e.platform)?e.platform:"unknown";
+        let p=platforms.get(platform);if(!p){p={platform,ms:0,plays:0};platforms.set(platform,p);}
+        p.ms+=e.ms;p.plays++;if(!reuseAggregates)platforms.set(platform,p);
+        let t=tracks.get(id);if(!t){t={name:e.title,artist,ms:0,plays:0};tracks.set(id,t);}
+        t.ms+=e.ms;t.plays++;if(!reuseAggregates)tracks.set(id,t);
+        // Keep only a single hot month and active day; no additional catalog.
+        // Revisiting an earlier day/month still uses its original Map/Set.
+        const month=day.slice(0,7);
+        let m=reuseAggregates&&month===lastMonth?lastMonthRow:months.get(month);
+        if(!m){m={month,ms:0,plays:0,days:new Set(),artists:new Map(),tracks:new Map(),discoveries:0};months.set(month,m);}
+        lastMonth=month;lastMonthRow=m;
+        m.ms+=e.ms;m.plays++;
+        if(!reuseAggregates||day!==lastActiveDay){m.days.add(day);lastActiveDay=day;}
+        inc(m.artists,artist,e.ms);inc(m.tracks,id,e.ms);if(prior===undefined)m.discoveries++;if(!reuseAggregates)months.set(month,m);
         if(prior!==undefined){repeat++;gapSum+=time-prior;gaps++;}
         if(previous===id)consecutive++;previous=id;
         if(e.shuffle===true||e.shuffle===1)shuffleOn++;else if(e.shuffle===false||e.shuffle===0)shuffleOff++;else shuffleUnknown++;
