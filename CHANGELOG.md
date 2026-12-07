@@ -5,6 +5,7 @@
 - Reuse validated canonical UTC timestamp components for public millisecond formatting; retain exact legacy fallback.
 - Count guaranteed local journal interior ranges arithmetically and project only the requested page for unsearched indexed history.
 - Add timestamp and timezone/page parity tests plus same-run benchmarks.
+- Run JavaScript syntax, static build and unit tests before expensive CI benchmarks; cancel superseded scale runs for the same ref.
 - Compact out-of-collection identities in matched/unobserved views and bound shallow annual ranking summary pages; preserve exact totals and deep-page fallback.
 
 ## 0.7.106 — adaptive research result paging

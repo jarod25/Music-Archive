@@ -35,6 +35,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: scale-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   dev:
     runs-on: ubuntu-latest

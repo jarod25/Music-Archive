@@ -37,11 +37,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
+      - name: JavaScript syntax preflight
+        run: for f in app/static/*.js app/*.mjs tests/*.mjs; do node --check "$f" || exit 1; done
+      - run: python scripts/build_static.py
+      - run: node --test tests/local.test.mjs
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pip check
       - run: python -m pytest -q
-      - run: for f in app/static/*.js; do node --check "$f" || exit 1; done
-      - run: node --test tests/local.test.mjs
       - name: Isolated event representation benchmark
         run: |
           node --expose-gc tests/benchmark-event-store.mjs legacy 500000
@@ -68,7 +70,6 @@ jobs:
           python -m scripts.benchmark_prod "$BENCHMARK_EVENTS"
       - name: Validate shared-host Compose configuration
         run: docker compose -f compose.yaml -f compose.shared.yaml config --quiet
-      - run: python scripts/build_static.py
       - name: Browser smoke
         run: |
           python -m pip install playwright==1.57.0
