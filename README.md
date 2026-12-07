@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.87 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.88 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -530,3 +530,7 @@ The worker rejects chronological prefetch when an out-of-order import has invali
 ## DEV local journal interior range (0.7.87)
 
 For a validated descending journal index within supported calendar bounds, binary-search both the padded candidate range and the guaranteed interior UTC dates. Interior dates need no local-day conversion: IANA offsets are less than one day. Text misses are discarded before boundary conversion. The original exact local scan remains the fallback at calendar extremes or without a trusted index. No extra retained index. Tests compare complete results with the prior indexed scan and benchmarks compare identical candidates with dense and selective queries.
+
+## DEV era track ownership (0.7.88)
+
+During musical era assembly, transfer the privately owned first monthly track map into the era and reuse new track records from later months rather than cloning them. Discard sparse monthly track maps when no longer needed. Preserve chronological month order, first metadata, exact sum order and ranking ties. No additional retained cache and no mutation of source events. Compare complete responses with the former copying implementation and benchmark a generated 120k-event, high-cardinality fixture. This reduces intermediate object allocations; peak RSS improvement must be measured rather than assumed.
