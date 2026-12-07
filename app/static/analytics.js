@@ -343,7 +343,14 @@ function journalRange(rows,{year="all",since="",until=""},pad=false){
     // IANA offsets are less than 24 hours. Expand the UTC candidate range
     // by a day on either side; the caller still applies exact local filters.
     // Avoid extended-year strings at the limits of the supported calendar.
-    if(pad){
+    if(pad===-1){
+        // Strictly interior UTC days always satisfy the local period, even
+        // across DST and date-line offsets. Empty interior is valid.
+        if(lower==="9999-12-31"||upper==="0001-01-01")return [0,0];
+        if(lower)lower=new Date(Date.parse(lower+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+        if(upper)upper=new Date(Date.parse(upper+"T00:00:00Z")-86400000).toISOString().slice(0,10);
+        if(lower&&upper&&lower>upper)return [0,0];
+    }else if(pad){
         if(lower)lower=lower==="0001-01-01"?"":new Date(Date.parse(lower+"T00:00:00Z")-86400000).toISOString().slice(0,10);
         if(upper)upper=upper==="9999-12-31"?"":new Date(Date.parse(upper+"T00:00:00Z")+86400000).toISOString().slice(0,10);
     }
@@ -357,7 +364,7 @@ function journalRange(rows,{year="all",since="",until=""},pad=false){
     }
     return [upper?boundary(upper,false):0,lower?boundary(lower,true):rows.length];
 }
-export function listeningJournal(events,params={},presorted=false,indexedUTC=false){
+export function listeningJournal(events,params={},presorted=false,indexedUTC=false,fastLocal=true){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
     const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
@@ -384,6 +391,19 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     // At calendar extremes Intl may emit an era or a year beyond four digits.
     // Retain the full scan there to preserve the established public semantics.
     const safeBounds=archiveIndex&&(!ordered.length||(ordered[0].ts<"9999-01-01"&&ordered.at(-1).ts>="0002-01-01"));
+    if(fastLocal&&safeBounds&&hasPeriod){
+        const [start,end]=journalRange(ordered,params,true);
+        const [insideStart,insideEnd]=journalRange(ordered,params,-1);
+        for(let i=start;i<end;i++){
+            const e=ordered[i];
+            // Reject textual misses before any costly time-zone conversion.
+            if(q&&!((e.title||"")+" "+(e.artist||"")+" "+(e.album||"")).toLowerCase().includes(q))continue;
+            if((i<insideStart||i>=insideEnd)&&!inPeriod(dayOf(e.ts),params))continue;
+            if(total>=offset&&rows.length<pageSize)rows.push(project(e));
+            total++;
+        }
+        return {total,offset,page_size:pageSize,rows};
+    }
     function* candidates(){
         if(safeBounds&&hasPeriod){
             const [start,end]=journalRange(ordered,params,true);
