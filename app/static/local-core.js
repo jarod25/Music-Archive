@@ -361,24 +361,20 @@ const isoWeek=day=>{
     return year+"-W"+String(week).padStart(2,"0");
 };
 export function playlistSummary(playlists){
-    const groups=new Map(),sets=new Map(),summaries=[];
+    const groups=new Map(), sets=new Map();
     for(const p of playlists){
-        const distinct=new Set();let duration=0,first=null;
-        // Collect exact identities, duration and first date in one traversal.
-        // Duplicate equivalence still uses the full sorted JSON signature.
-        for(const t of p.tracks){
-            distinct.add(trackKey(t));duration+=t.duration;
-            if(t.added&&(!first||t.added<first))first=t.added;
-        }
-        const keys=[...distinct].sort(codeSort),signature=JSON.stringify(keys);
+        const keys=[...new Set(p.tracks.map(trackKey))].sort(codeSort);
+        const signature=JSON.stringify(keys);
         sets.set(p.id,signature);
         if(keys.length){if(!groups.has(signature))groups.set(signature,[]);groups.get(signature).push(p);}
-        summaries.push({id:p.id,name:p.name,display_name:p.display_name||null,tracks:p.tracks.length,duration,first_added:first,kind:p.name.toLowerCase()==="liked"?"liked":"playlist",same_content:[],same_content_labels:[]});
     }
-    for(const row of summaries)for(const p of groups.get(sets.get(row.id))||[]){
-        if(p.id!==row.id){row.same_content.push(p.name);row.same_content_labels.push(playlistLabel(p));}
-    }
-    return summaries.sort((a,b)=>b.tracks-a.tracks||codeSort(a.name,b.name));
+    return playlists.map(p=>({
+        id:p.id,name:p.name,display_name:p.display_name||null,tracks:p.tracks.length,duration:p.tracks.reduce((s,t)=>s+t.duration,0),
+        first_added:p.tracks.reduce((min,t)=>t.added&&(!min||t.added<min)?t.added:min,null),
+        kind:p.name.toLowerCase()==="liked"?"liked":"playlist",
+        same_content:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name),
+        same_content_labels:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(playlistLabel)
+    })).sort((a,b)=>b.tracks-a.tracks||codeSort(a.name,b.name));
 }
 export function playlistGrowth(p){
     const growth=new Map();
