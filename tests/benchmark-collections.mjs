@@ -83,3 +83,14 @@ for(let offset=0;offset<1000;offset+=50){
 assert.deepEqual(searchPages,searchReference);
 console.log("Playlist search block benchmark "+JSON.stringify({entries:100000,pages:20,first_block_ms:searchTimes[0],second_block_ms:searchTimes[10],total_ms:searchTimes.reduce((a,b)=>a+b,0),cached_pages_ms:searchTimes.filter((_,i)=>i!==0&&i!==10)}));
 clearMemory();
+
+
+// Measure actual worker cache reuse across a history-only mutation.
+await memoryApi("import?filename=Summary.csv",{method:"POST",body:new Blob([csvSample])});
+const summaryColdStart=performance.now(),summaryBefore=await memoryApi("playlists"),summaryColdMs=performance.now()-summaryColdStart;
+assert.equal(summaryBefore[0].tracks,100000);
+await memoryApi("import?filename=summary-history.json",{method:"POST",body:new Blob([JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"Synthetic song 0"}])])});
+const summaryWarmStart=performance.now(),summaryAfter=await memoryApi("playlists"),summaryWarmMs=performance.now()-summaryWarmStart;
+assert.strictEqual(summaryBefore,summaryAfter);
+console.log("Collection summary reuse benchmark "+JSON.stringify({entries:100000,cold_ms:summaryColdMs,reused_ms:summaryWarmMs}));
+clearMemory();

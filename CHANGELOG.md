@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.83 — collection summary reuse
+
+- Keep the original exact summary algorithm after rejecting a slower single-traversal candidate.
+- Reuse a bounded summary across history-only imports; invalidate on labels and collection changes.
+- Test exact summaries and mutation boundaries; benchmark actual reuse across a history-only import on 100k memberships.
+
 ## 0.7.82 — chronological scope termination
 
 - Compare canonical timestamps directly with coarse scope boundaries and stop early on verified ascending archives.
