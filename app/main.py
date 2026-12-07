@@ -38,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.107", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.108", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -779,7 +779,7 @@ def library_counts(c):
         count(*) FROM entries""").fetchone()
 
 
-def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True):
+def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True):
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
@@ -817,7 +817,7 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True):
         end_day = selection_end.isoformat() if selection_end else ""
         total = events = skips = skip_known = positive = 0
         heat = [[0] * 24 for _ in range(7)]
-        def add(d, key, name, ms, artist=None):
+        def add_legacy(d, key, name, ms, artist=None):
             x = d.get(key)
             if x is None:
                 x = d[key] = dict(key=json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name=name, artist=artist, ms=0, plays=0)
@@ -825,6 +825,19 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True):
                 x["name"], x["artist"] = name, artist
             x["ms"] += ms
             x["plays"] += 1
+        def add_compact(d, key, name, ms, artist=None):
+            # Keep positional accumulators privately; construct public mappings
+            # only for the small result prefix. The first observation already
+            # supplies the canonical metadata and initial counters.
+            x = d.get(key)
+            if x is None:
+                d[key] = [json.dumps(key, ensure_ascii=False, separators=(",", ":")) if isinstance(key, tuple) else key, name, artist, ms, 1]
+                return
+            if (name != x[1] or artist != x[2]) and (utf16(name), utf16(artist or "")) < (utf16(x[1]), utf16(x[2] or "")):
+                x[1], x[2] = name, artist
+            x[3] += ms
+            x[4] += 1
+        add = add_compact if compact_identities else add_legacy
         project_local = local_hour_projection(zone) if tz != "UTC" else None
         day_cache = {}
         previous_day = previous_year = previous_clock = None
@@ -880,7 +893,11 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True):
         if calendar_refs:
             days, months, years, weeks = ({k: v[0] for k, v in mapping.items()} for mapping in (days, months, years, weeks))
         def top(d, rank):
-            return heapq.nsmallest(100, d.values(), key=lambda x: (-x[rank], utf16(x["name"]), utf16(x["key"])))
+            if not compact_identities:
+                return heapq.nsmallest(100, d.values(), key=lambda x: (-x[rank], utf16(x["name"]), utf16(x["key"])))
+            index = 3 if rank == "ms" else 4
+            rows = heapq.nsmallest(100, d.values(), key=lambda x: (-x[index], utf16(x[1]), utf16(x[0])))
+            return [dict(key=key, name=name, artist=artist, ms=ms, plays=plays) for key, name, artist, ms, plays in rows]
         def rankings(rank):
             return dict(artists=top(artists, rank), tracks=top(tracks, rank), albums=top(albums, rank))
         def series(d):

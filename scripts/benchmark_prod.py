@@ -118,6 +118,18 @@ def run(count, distinct=3000):
                 calendar_cpu[enabled].append(round((process_time()-cpu)*1000,3))
             assert values[0] == values[1]
         print("Production calendar reference benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=calendar_times[False],reference_ms=calendar_times[True],legacy_cpu_ms=calendar_cpu[False],reference_cpu_ms=calendar_cpu[True])))
+        # Compare on the same database and range; retain only public result
+        # objects between trials. RSS below remains an overall process peak.
+        identity_ms, identity_cpu = {False: [], True: []}, {False: [], True: []}
+        for order in ((False,True),(True,False)):
+            values = []
+            for enabled in order:
+                t, cpu = perf_counter(), process_time()
+                values.append(main._calculate_stats("all","UTC","both","2019-12-31","2015-01-01",compact_identities=enabled))
+                identity_ms[enabled].append(round((perf_counter()-t)*1000,3))
+                identity_cpu[enabled].append(round((process_time()-cpu)*1000,3))
+            assert values[0] == values[1]
+        print("Production compact identity benchmark " + json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=identity_ms[False],compact_ms=identity_ms[True],legacy_cpu_ms=identity_cpu[False],compact_cpu_ms=identity_cpu[True],legacy_row_bytes=sys.getsizeof(dict(key="",name="",artist=None,ms=0,plays=0)),compact_row_bytes=sys.getsizeof(["","",None,0,0]))))
         parent_usage = resource.getrusage(resource.RUSAGE_SELF)
         child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("Production benchmark " + json.dumps(dict(
