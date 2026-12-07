@@ -66,10 +66,76 @@ export function sortJournalRows(rows,chronological=false){
     }
     return rows;
 }
+// Experimental private backend: full digest keys are partitioned into bounded
+// prefix maps; numeric positions point into append-ordered blocks of final rows.
+// A saturated prefix splits on the next byte, including pathological fixtures.
+// No probabilistic identity, no per-row wrapper, and no single giant Map.
+const ROW_BLOCK=65536;
+class SegmentedDigestIndex{
+    #roots=new Array(256);
+    #blocks=[];
+    #size=0;
+    #limit;
+    constructor(limit=1048576){
+        if(!Number.isSafeInteger(limit)||limit<1||limit>1048576)throw Error("Invalid digest leaf limit");
+        this.#limit=limit;
+    }
+    get size(){return this.#size;}
+    #bucket(digest,create=false){
+        if(typeof digest!=="string"||digest.length!==32)return undefined;
+        let table=this.#roots,depth=0;
+        while(depth<32){
+            const slot=digest.charCodeAt(depth);
+            if(slot>255)return undefined;
+            let node=table[slot];
+            if(!node){
+                if(!create)return undefined;
+                node=new Map();table[slot]=node;return node;
+            }
+            if(Array.isArray(node)){table=node;depth++;continue;}
+            if(!create||node.size<this.#limit||node.has(digest))return node;
+            if(depth===31)throw Error("Digest leaf cannot split further");
+            // Each child is at most as large as the old bounded leaf.
+            const children=new Array(256);
+            for(const [key,index] of node){
+                const child=key.charCodeAt(depth+1);
+                let map=children[child];if(!map){map=new Map();children[child]=map;}
+                map.set(key,index);
+            }
+            table[slot]=children;table=children;depth++;
+        }
+    }
+    #position(digest){return this.#bucket(digest)?.get(digest);}
+    has(digest){return this.#position(digest)!==undefined;}
+    get(digest){
+        const i=this.#position(digest);
+        return i===undefined?undefined:this.#blocks[Math.floor(i/ROW_BLOCK)][i%ROW_BLOCK];
+    }
+    set(digest,row){
+        const bucket=this.#bucket(digest,true);
+        let i=bucket.get(digest);
+        if(i===undefined){
+            i=this.#size;
+            const block=Math.floor(i/ROW_BLOCK);
+            if(!this.#blocks[block])this.#blocks[block]=[];
+            this.#blocks[block].push(row);
+            bucket.set(digest,i);this.#size++;
+        }else this.#blocks[Math.floor(i/ROW_BLOCK)][i%ROW_BLOCK]=row;
+        return this;
+    }
+    *values(){for(const block of this.#blocks)yield* block;}
+    clear(){this.#roots=new Array(256);this.#blocks=[];this.#size=0;}
+}
 export class CompactEventStore{
-    #rows=new Map();
+    #rows;
+    #segmented;
     #chronological=true;
     #last=null;
+    // Opt-in for diagnostics only; the existing production DEV backend stays default.
+    constructor({segmented=false,leafLimit=1048576}={}){
+        this.#segmented=segmented;
+        this.#rows=segmented?new SegmentedDigestIndex(leafLimit):new Map();
+    }
     get size(){return this.#rows.size;}
     get chronological(){return this.#chronological;}
     has(id){return this.#rows.has(packDigest(id));}
@@ -115,7 +181,7 @@ export class CompactEventStore{
         // Ownership of the map is transferred only if the archive is empty.
         // On later imports reuse its final row objects, not a second copy.
         notify("commit",0);done=0;
-        if(!this.#rows.size){this.#rows=staged;done=total;}
+        if(!this.#segmented&&!this.#rows.size){this.#rows=staged;done=total;}
         else for(const [digest,event] of staged){
             this.#rows.set(digest,event);
             if(++done%8192===0&&done<total)notify("commit",done);
