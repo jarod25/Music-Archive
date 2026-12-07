@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.91 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.92 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -548,3 +548,7 @@ For normalized archive rows, a day's private aggregation record links directly t
 ## Experimental segmented history store (0.7.91)
 
 The existing DEV store remains the default. An opt-in prototype divides full packed SHA-256 keys into bounded prefix maps (splitting saturated prefixes recursively), with numeric positions into insertion-ordered 65,536-row blocks. Replacements preserve positions, staged imports validate before mutation, and rows are transferred without cloning. Tests exercise adversarial shared prefixes, block boundaries, exact duplicate handling, chronology, analytics and portable restore. The separate Segmented archive scale workflow compares both backends at 1M events and attempts a retained 25M-event archive via the actual JSON parser and digest staging/commit path, then validates stats, concentration and journal. This is not a browser or full public DEV API test. It requires 13 GiB available runner memory and an 11 GiB Node heap; the 50M case is opt-in on suitably provisioned machines. Run `node --expose-gc --max-old-space-size=11264 tests/benchmark-segmented-store.mjs 25000000 segmented`. No production activation or backup-limit change until the new representation has demonstrated acceptable memory, latency and exactness.
+
+## DEV Paris hourly conversion reuse (0.7.92)
+
+Normalized archive timestamps in Europe/Paris can reuse the previous UTC hour's local date/hour projection between 1970 and 2026, where the IANA Europe rules describe whole-hour offsets and hour-aligned transitions (https://data.iana.org/time-zones/tzdb/europe). The runtime supplies the first conversion and both hour endpoints must agree before reuse. Sparse hours incur no extra checks, and unsupported ranges, untrusted input or disagreeing endpoints use the general Intl path. Tests compare forward, reverse and sparse sequences spanning historical and current DST rules; a same-run 250k-event benchmark measures the effect.
