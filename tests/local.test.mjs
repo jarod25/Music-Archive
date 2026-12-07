@@ -1973,3 +1973,37 @@ test("out-of-order appended history disables chronological scope termination",as
         assert.equal(got.events,2);assert.equal(got.history_start,"2023-01-01T00:00:00.000Z");
     }finally{clearMemory();}
 });
+
+
+test("collection summary keeps exact duplicate equivalence, duration and dates",()=>{
+    const a={uri:"spotify:track:a",title:"A",artist:"Artist",duration:1000,added:"2024-01-02T00:00:00Z"};
+    const b={uri:null,title:"日本語🎵",artist:null,duration:500,added:"2024-01-01T00:00:00Z"};
+    const rows=[{id:1,name:"First",tracks:[a,b,a]},{id:2,name:"Second",display_name:"Custom",tracks:[b,a]},{id:3,name:"Liked",tracks:[a]},{id:4,name:"Empty",tracks:[]},{id:5,name:"Empty 2",tracks:[]}];
+    const summary=playlistSummary(rows);
+    assert.deepEqual(summary.map(x=>x.id),[1,2,3,4,5]);
+    assert.equal(summary[0].duration,2500);assert.equal(summary[0].first_added,b.added);
+    assert.deepEqual(summary[0].same_content,["Second"]);assert.deepEqual(summary[0].same_content_labels,["Custom"]);
+    assert.deepEqual(summary[1].same_content,["First"]);
+    assert.equal(summary[2].kind,"liked");
+    assert.deepEqual(summary[3].same_content,[]);assert.deepEqual(summary[4].same_content,[]);
+});
+test("collection summary cache survives history updates but not label or collection mutations",async()=>{
+    clearMemory();
+    try{
+        const put=(name,raw)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([raw])});
+        const raw="Track URI,Track Name\nspotify:track:a,A";
+        await put("First.csv",raw);await put("Second.csv",raw);
+        const first=await memoryApi("playlists");
+        await put("history.json",JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A"}]));
+        assert.strictEqual(await memoryApi("playlists"),first);
+        await memoryApi("playlists/2/label",{method:"POST",body:JSON.stringify({label:"Custom"})});
+        const renamed=await memoryApi("playlists");
+        assert.notStrictEqual(renamed,first);assert.deepEqual(renamed[0].same_content_labels,["Custom"]);
+        const backup=await memoryApi("backup");
+        await put("Second.csv","Track URI,Track Name\nspotify:track:b,B");
+        assert.deepEqual((await memoryApi("playlists"))[0].same_content,[]);
+        await memoryApi("restore",{method:"POST",body:backup});
+        assert.deepEqual(await memoryApi("playlists"),renamed);
+        clearMemory();assert.deepEqual(await memoryApi("playlists"),[]);
+    }finally{clearMemory();}
+});
