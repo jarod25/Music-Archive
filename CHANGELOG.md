@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.89 — extreme-scale diagnostics
+
+- Add a separate 10M-event actual DEV import and analysis job with dense synthetic history and RSS/heap checkpoints.
+- Exercise real iterable statistics and concentration reducers on 25M and 50M generated events, with exact expected results.
+- Preserve existing 5M DEV, PROD and backup gates; do not raise production or portable backup limits.
+
 ## 0.7.88 — era track ownership
 
 - Transfer private monthly track maps and new track rows into era summaries instead of cloning them.
