@@ -52,11 +52,16 @@ export function* qualityReducer(p,s={},normalized=false){
     for(let i=1;i<observed.length;i++){const a=observed[i-1],b=observed[i],n=idx(b)-idx(a)-1;if(n>0){missing+=n;gaps.push({after:a,before:b,months:n});}}
     return {collection:c,history:h,observed_months:observed.length,unobserved_months:missing,gaps:gaps.slice(0,100),gap_count:gaps.length,genres_available:false,languages_available:false};
 }
-export function collectionListening(p,events,s={},bounded=true){return consumeResearch(collectionReducer(p,s,bounded),events);}
-export function* collectionReducer(p,s={},bounded=true){
+export function collectionListening(p,events,s={},bounded=true,compactOutside=true){return consumeResearch(collectionReducer(p,s,bounded,compactOutside),events);}
+export function* collectionReducer(p,s={},bounded=true,compactOutside=true){
     const items=catalog(scope(p,s)),heard=new Map();let history_events=0,history_ms=0;
+    const retainOutside=!compactOutside||s.mode==="outside";
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
-        history_events++;history_ms+=e.ms;const id=key(e);let r=heard.get(id);
+        history_events++;history_ms+=e.ms;const id=key(e);
+        // Matched and unobserved pages need the exact outside distinct count,
+        // but never the outside identities' metadata or listening totals.
+        if(!retainOutside&&!items.has(id)){if(!heard.has(id))heard.set(id,null);continue;}
+        let r=heard.get(id);
         if(!r){r={...row(e),first:e.ts,last:e.ts,ms:0,plays:0};heard.set(id,r);}
         if(e.ts<r.first)r.first=e.ts;if(e.ts>r.last)r.last=e.ts;r.ms+=e.ms;r.plays++;
     }

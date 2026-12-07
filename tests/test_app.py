@@ -1177,3 +1177,23 @@ def test_offline_dashboard_admin_cli_creates_readable_results(tmp_path):
     revision=(str(db.resolve()),s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
     result=load_snapshot(db,"UTC",main.app.version,revision)
     assert result is not None and result["common"]["total_ms"]==1000
+
+
+def test_public_timestamp_fast_format_exact_parity():
+    from datetime import datetime, timedelta, timezone
+    values = [None, "", "0001-01-01T00:00:00+00:00",
+              "9999-12-31T23:59:59.999999+00:00",
+              "2024-02-29T23:59:59.000001+00:00",
+              "2024-02-29T23:59:59.999999+00:00",
+              "2024-01-01 00:00:00+00:00", "2024-01-01T00:00:00Z",
+              "20240101T000000+0000", "2024-01-01T00:00:00.1+00:00",
+              "2024-01-01T00:00:00,123456+00:00",
+              "2024-01-01T00:00:00-00:00", "2024-01-01T00:00:00+09:00",
+              "2024-01-01T00:00:00", "2024-01-01"]
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    values += [(start + timedelta(seconds=i*137, microseconds=i*311 % 1000000)).isoformat() for i in range(10000)]
+    for value in values:
+        assert main.public_timestamp(value) == main.public_timestamp(value, fast=False)
+    for value in ("not a timestamp", "2024-02-30T00:00:00+00:00", "2024-01-01T25:00:00+00:00"):
+        with pytest.raises(ValueError):
+            main.public_timestamp(value)
