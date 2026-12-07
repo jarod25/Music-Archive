@@ -2378,3 +2378,15 @@ test("fixed research lists preserve first-observed order at equal scores",()=>{
     assert.deepEqual(insights.most_replayed,listeningInsights(events.slice(0,25)).most_replayed);
     assert.deepEqual(summary.tracks,recap(events.slice(0,5),{start_a:"2024-01-01",end_a:"2024-01-01"}).tracks);
 });
+
+
+test("DNA only constructs demanded lists without changing summary, persistence or movement",()=>{
+    const rows=Array.from({length:10800},(_,i)=>({ts:new Date(Date.UTC(2018+Math.floor(i/1800),Math.floor(i%1800/150),1)+i%150*21600000).toISOString(),uri:i%11?"spotify:track:"+i%431:null,title:"Track "+i%431,artist:i%13?"Artist "+(i%121+Math.floor(i/3600)*50):null,ms:i%19===0?0:i%123+1}));
+    const gap=rows.filter(e=>!e.ts.startsWith("2021"));
+    for(const source of [rows,[...rows].reverse(),gap,rows.slice(0,10),[]])for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"])for(const type of ["","persistent","movement","other"]){
+        for(const offset of [0,50,500]){
+            const p={mode:"dna",type,tz,offset};
+            assert.deepEqual(musicalProfile(source,p,true,true,true),musicalProfile(source,p,true,true,false));
+        }
+    }
+});
