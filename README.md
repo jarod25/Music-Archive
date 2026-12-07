@@ -513,7 +513,7 @@ With a trusted history summary, canonical timestamps compare directly against co
 
 ## DEV collection summary reuse (0.7.83)
 
-Compute playlist summary duration, earliest addition and unique identities in one traversal. Identical content still uses exact sorted JSON signatures; no probabilistic equivalence. Keep a separate one-entry, 2 MiB estimated JSON cache across unrelated history imports, and invalidate on labels, playlist mutation, restore and clear. Tests cover duplicate and empty collections, label propagation and all invalidation boundaries; comparative benchmark uses nearly 400k memberships.
+Keep the original exact playlist summary algorithm; the initial single-traversal candidate was rejected because comparative CI measurements showed a slowdown. Identical content still uses exact sorted JSON signatures; no probabilistic equivalence. Keep a separate one-entry, 2 MiB estimated JSON cache across unrelated history imports, and invalidate on labels, playlist mutation, restore and clear. Tests cover duplicate and empty collections, label propagation and all invalidation boundaries; benchmark measures actual cache reuse after a history-only import on 100k memberships.
 
 ## DEV adaptive speculative resource limits (0.7.84)
 
