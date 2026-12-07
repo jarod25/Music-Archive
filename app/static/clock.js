@@ -21,6 +21,24 @@ export function localClock(tz="UTC",withHour=false,normalized=false){
         if(fast){const s=formatter.format(instant);if(pattern.test(s))return s;}
         return canonical(instant);
     };
+    // IANA tzdb europe (https://data.iana.org/time-zones/tzdb/europe):
+    // Paris uses whole-hour offsets and hour-aligned transitions in 1970-2026.
+    // Ask the runtime for the first row in each hour. Only on a repeated hour
+    // check both endpoints; if they disagree, retain per-event Intl conversion.
+    // This keeps sparse input cheap and retains only a single UTC hour.
+    if(tz==="Europe/Paris"&&normalized){
+        let lastHour=null,lastValue=null,state=0;
+        return ts=>{
+            if(ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
+            const hour=ts.slice(0,13);
+            if(hour!==lastHour){lastHour=hour;lastValue=general(ts);state=0;return lastValue;}
+            if(state===0){
+                const first=general(hour+":00:00.000Z"),last=general(hour+":59:59.999Z");
+                state=first===last&&first===lastValue?1:2;
+            }
+            return state===1?lastValue:general(ts);
+        };
+    }
     // IANA tzdb asia: Japan's last daylight-saving rule ended in 1951.
     // Optimize only a documented historical interval; retain Intl for other
     // zones, older timestamps, and dates beyond the verified tzdb interval.

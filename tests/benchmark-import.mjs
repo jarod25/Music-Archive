@@ -407,3 +407,17 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?calendarDirect:calendarLegacy).push(a.ms);(modes[1]?calendarDirect:calendarLegacy).push(b.ms);
 }
 console.log("Calendar counter reference benchmark "+JSON.stringify({events:scopedFixture.length,legacy_ms:calendarLegacy,direct_ms:calendarDirect}));
+
+
+const parisStamps=Array.from({length:250000},(_,i)=>new Date(Date.UTC(2024,2,25)+i*30000).toISOString());
+function parisClockTrial(normalized){
+    const clock=localClock("Europe/Paris",true,normalized),t=performance.now(),value=parisStamps.map(clock);
+    return {ms:performance.now()-t,value};
+}
+const parisLegacy=[],parisReuse=[];
+assert.deepEqual(parisClockTrial(false).value,parisClockTrial(true).value);
+for(const order of [[false,true],[true,false]]){
+    const a=parisClockTrial(order[0]),b=parisClockTrial(order[1]);assert.deepEqual(a.value,b.value);
+    (order[0]?parisReuse:parisLegacy).push(a.ms);(order[1]?parisReuse:parisLegacy).push(b.ms);
+}
+console.log("Paris hourly clock benchmark "+JSON.stringify({events:parisStamps.length,legacy_ms:parisLegacy,reused_ms:parisReuse}));
