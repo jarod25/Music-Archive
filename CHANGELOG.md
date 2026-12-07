@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.81 — filtered playlist page reuse
+
+- Reuse bounded 500-row playlist search blocks for adjacent pages, without retaining a full filtered index.
+- Preserve exact totals, current labels and direct fallback for crossing offsets; invalidate on collection replacement and restore.
+- Add response parity, mutation and 100k-entry paging benchmarks.
+
 ## 0.7.80 — DEV playlist page reuse
 
 - Reuse bounded monthly growth results across playlist pages and history imports.
