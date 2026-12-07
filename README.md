@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.100 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.101 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -586,3 +586,7 @@ Listening history needs no playlist catalog unless a specific playlist is select
 Regular CI keeps the 2M and 5M workloads; the extreme, segmented and columnar stress workflows are manual-only. The regular PROD benchmarks now use one computation slot and a 1024 MiB Node old-space cap rather than raising it to 3072 MiB at 5M. Logs report separate parent/child peak RSS and cumulative CPU seconds for the full benchmark, including fixture import. These are not simultaneous memory or per-request CPU measurements.
 
 For an optional starting deployment profile on a shared host, use `docker compose -f compose.yaml -f compose.shared.yaml up -d --build`. The override sets one expensive computation slot, 1 CPU worth of quota, 1536 MiB container memory and a 1024 MiB Node old-space ceiling. Adjust `MUSIC_ARCHIVE_CPUS`, `MUSIC_ARCHIVE_MEMORY_LIMIT` and `MUSIC_ARCHIVE_NODE_HEAP_MIB` in the Compose environment to match the host's actual budget. The override does not modify the default Compose file or any other application. The Node cap is not a total process memory cap, and the container limit includes all its processes and charged memory. This profile can reduce throughput, trigger timeouts or OOM kills under pressure; the CI Node heap test is not certification of this container limit or CPU quota. Observe real RSS, cgroup memory, CPU and latency under concurrent mixed application traffic before using it in production. Static DEV still performs its computation on the visitor's device, not on this service. No new data retention or public API changes.
+
+## PROD calendar counter references (0.7.101)
+
+Private day/week/month/year aggregate counters are reused through the per-day clock metadata, replacing repeated hash-table updates while preserving the original numeric addition order. The result schema, date filtering and ranking logic remain unchanged. A same-database bounded date-range benchmark compares elapsed time and process CPU against the legacy implementation; exact parity covers unordered imports, large durations, zero events and multiple zones.
