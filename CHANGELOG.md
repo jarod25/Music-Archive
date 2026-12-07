@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.78 — local-day selection reuse
+
+- Reuse the exact date/year filter decision across consecutive local-day events.
+- Defer hour extraction until a selected positive-duration event contributes to the heatmap.
+- Verify full stats parity with ordered/unordered histories and summary reuse; benchmark the combined day-reuse path.
+
 ## 0.7.77 — history scope summaries
 
 - Reuse global bounds and available local years across scoped DEV statistics.

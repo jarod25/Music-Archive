@@ -439,7 +439,7 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
     let prevArtist,prevAlbum,prevAlbumKey;
     // Keep only the most recent local day's metadata on the hot path.
     // Unordered archives still use the same exact per-day lookup.
-    let previousDay,previousYear,previousClock;
+    let previousDay,previousYear,previousClock,previousSelected;
     function add(map,key,name,ms,artist=null){
         let v=map.get(key);
         if(!v){v={key,name,artist,ms:0,plays:0};map.set(key,v);}
@@ -471,13 +471,15 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
         if(!summary){
             if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
         }else if((coarseStart&&r.ts.slice(0,10)<coarseStart)||(coarseEnd&&r.ts.slice(0,10)>coarseEnd))continue;
-        const local=clockOf(r.ts),day=local.slice(0,10),hour=Number(local.slice(11,13));
+        const local=clockOf(r.ts),day=local.slice(0,10);
         if(!reuseDay||day!==previousDay){
-            previousDay=day;previousYear=String(Number(day.slice(0,4)));previousClock=undefined;
+            const yearNumber=Number(day.slice(0,4));
+            previousDay=day;previousYear=String(yearNumber);previousClock=undefined;
             if(!summary)allYears.add(previousYear);
+            previousSelected=(yearFilter===null||yearFilter===yearNumber)&&(!until||day<=until)&&(!since||day>=since);
         }
+        if(!previousSelected)continue;
         const y=previousYear;
-        if((yearFilter!==null&&yearFilter!==Number(y))||(until&&day>until)||(since&&day<since))continue;
         count++;total+=r.ms;
         if(r.skipped!==null&&r.skipped!==undefined){known++;if(r.skipped)skips++;}
         if(r.ms<=0)continue;
@@ -489,7 +491,7 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
         if(!clock){clock={week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7,month:day.slice(0,7)};dayCache.set(day,clock);}
         if(reuseDay)previousClock=clock;
         addCount(days,day,r.ms);addCount(months,clock.month,r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
-        heat[clock.weekday][hour]+=r.ms;
+        heat[clock.weekday][Number(local.slice(11,13))]+=r.ms;
     }
     const top=(m,rank)=>bestRows(m.values(),(a,b)=>b[rank]-a[rank]||codeSort(a.name,b.name)||codeSort(a.key,b.key));
     const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
