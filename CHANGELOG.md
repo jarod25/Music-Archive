@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.92 — Paris hourly conversion reuse
+
+- Reuse runtime-checked UTC-hour local projections for normalized Europe/Paris events in the documented historical interval.
+- Keep the exact general Intl path for other inputs or disagreeing endpoints.
+- Add DST parity tests and same-run 250k-event clock benchmark.
+
 ## 0.7.91 — experimental segmented archive index
 
 - Add an opt-in full-digest prefix index with bounded leaves and insertion-ordered row blocks; default DEV storage is unchanged.
