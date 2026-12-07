@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.98 — semantic production cache keys
+
+- Canonicalize only audited reducer parameters after validation and page planning, so equivalent requests reuse bounded cached results.
+- Preserve meaningful query distinctions and unknown analysis keys; verify results and actual calculation counts at HTTP endpoints.
+
 ## 0.7.97 — production hour projection reuse
 
 - Reuse request-local runtime-checked date/hour projections for Tokyo and Paris statistics without changing exact scope or heatmap results.

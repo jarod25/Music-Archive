@@ -1030,3 +1030,46 @@ def test_prod_stats_hour_projection_endpoint_parity(client, monkeypatch):
             with monkeypatch.context() as m:
                 m.setattr(main,"local_hour_projection",lambda zone:local_hour_projection(zone,False))
                 assert main._calculate_stats(*args)==expected
+
+
+def test_semantic_production_cache_reuses_equivalent_requests(client, monkeypatch):
+    import sqlite3
+    from app.analysis_key import semantic_analysis_params
+    rows=[dict(ts=f"2024-01-{i%28+1:02}T00:00:00Z",ms_played=i*1000,master_metadata_track_name=f"Track {i}",master_metadata_album_artist_name="Artist",spotify_track_uri=f"spotify:track:{i}") for i in range(1,80)]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._calculate_analysis
+    calls=[]
+    def counted(params):
+        calls.append(dict(params))
+        return original(params)
+    monkeypatch.setattr(main,"_calculate_analysis",counted)
+    def get(**params):
+        r=client.get("/api/analysis",params=params)
+        assert r.status_code==200,r.text
+        return r.json()
+    irrelevant=dict(q="ignored",year="2025",since="2025-01-01",id="987",selected="different")
+    for kind,defaults in (("quality",{}),("concentration",{"mode":"tracks","metric":"ms"}),("lifecycle",{"mode":"tracks"}),("musical-profile",{"mode":"eras"})):
+        n=len(calls)
+        a=get(kind=kind,tz="UTC")
+        b=get(kind=kind,tz="UTC",**defaults,**irrelevant)
+        assert a==b
+        assert len(calls)==n+1
+        assert get(kind=kind,tz="Asia/Tokyo") is not None
+        assert len(calls)==n+2
+    n=len(calls)
+    a=get(kind="archaeology",limit=180)
+    b=get(kind="archaeology",limit=180,mode="rediscovered",tz="unused",year="2024",id="11")
+    assert a==b and len(calls)==n+1
+    get(kind="archaeology",limit=90)
+    assert len(calls)==n+2
+    n=len(calls)
+    get(kind="concentration",mode="artists")
+    get(kind="concentration",mode="artists",metric="plays")
+    assert len(calls)==n+2
+    assert client.get("/api/analysis?kind=concentration&mode=invalid").status_code==400
+    assert client.get("/api/analysis?kind=quality&tz=Invalid/Zone").status_code==400
+    unknown={"kind":"history","q":"keep","year":"2024"}
+    assert semantic_analysis_params(unknown)==unknown
