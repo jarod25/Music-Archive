@@ -296,9 +296,9 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
     const asc=v=>v??Infinity;
     const ordering={best:(a,b)=>asc(a.best_rank)-asc(b.best_rank),years:(a,b)=>b.top_years-a.top_years,streak:(a,b)=>b.longest_streak-a.longest_streak,returns:(a,b)=>b.returns-a.returns,recent:(a,b)=>asc(a.recent_rank)-asc(b.recent_rank),share:(a,b)=>(b.peak_share??-1)-(a.peak_share??-1),name:(a,b)=>orderedText(a.name,b.name)};
     const compare=(a,b)=>ordering[sort](a,b)||orderedText(a.name,b.name)||orderedText(a.id,b.id);
-    const end=Math.floor(offset+pageSize);
-    const summaries=boundedSummaries&&Number.isSafeInteger(end)&&end<=4096
-        ?stableBestRows(matchingSummaries(),compare,end)
+    const pageEnd=Math.floor(offset+pageSize);
+    const summaries=boundedSummaries&&Number.isSafeInteger(pageEnd)&&pageEnd<=4096
+        ?stableBestRows(matchingSummaries(),compare,pageEnd)
         :[...matchingSummaries()].sort(compare);
     return {years,rows:summaries.slice(offset,offset+pageSize),total,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
         observed_years:years.filter(y=>y.observed).length};
