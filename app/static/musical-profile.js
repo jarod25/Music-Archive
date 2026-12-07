@@ -31,8 +31,8 @@ function summary(b){
     return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
 }
 const paginate=researchPage;
-export function musicalProfile(events,params={}){return consumeResearch(profileReducer(params),events);}
-export function* profileReducer(params={}){
+export function musicalProfile(events,params={},reuseTracks=true){return consumeResearch(profileReducer(params,reuseTracks),events);}
+export function* profileReducer(params={},reuseTracks=true){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC");
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
     const months=new Map(),tracksByMonth=new Map(),representative=mode==="eras"&&params.type!=="transitions"&&params.type!=="drift";
@@ -54,14 +54,20 @@ export function* profileReducer(params={}){
             const score=previous&&gap===0&&ok&&qualified(previous)?distance(previous,m):null;
             const change=score===null?"unavailable":score>=ABRUPT?"abrupt":score>=MODERATE?"moderate":"stable";
             if(previous)transitions.push({from:previous.label,to:m.label,missing_months:Math.max(0,gap),distance:score,change});
-            if(!ok){sparse++;finish();previous=m;continue;}
+            if(!ok){sparse++;finish();if(reuseTracks)tracksByMonth.delete(m.label);previous=m;continue;}
             qualifiedMonths++;
             if(!current||gap>0||score===null||change==="abrupt"){
                 finish();
                 current={start:m.label,end:m.label,months:0,reason:!previous?"first":gap>0?"gap":score===null?"sparse":change,data:bucket(m.label),tracks:new Map()};
             }
             current.end=m.label;current.months++;absorb(current.data,m);
-            for(const [id,r] of tracksByMonth.get(m.label)||[]){const old=current.tracks.get(id);if(old)old.ms+=r.ms;else current.tracks.set(id,{...r});}tracksByMonth.delete(m.label);previous=m;
+            const monthTracks=tracksByMonth.get(m.label);
+            // Monthly track records are privately owned by this reducer. Move
+            // the first map wholesale, then transfer new rows rather than clone.
+            // Keep chronological month order and addition order for exact ties.
+            if(reuseTracks&&monthTracks&&current.months===1)current.tracks=monthTracks;
+            else for(const [id,r] of monthTracks||[]){const old=current.tracks.get(id);if(old)old.ms+=r.ms;else current.tracks.set(id,reuseTracks?r:{...r});}
+            tracksByMonth.delete(m.label);previous=m;
         }
         finish();
         // Page eras and transitions independently using the same offset; no full month catalog sent.
