@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.99 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.100 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -539,7 +539,7 @@ During musical era assembly, transfer the privately owned first monthly track ma
 
 The independent Extreme scale workflow exercises 10,000,000 actual DEV JSON imports (100,000 distinct tracks, 30-second synthetic timestamp spacing) and the full existing analysis sequence. It records import/analysis memory checkpoints and requires at least 10 GiB of available runner RAM and cgroup allowance before using an 8 GiB Node heap. This is a Node worker-core stress test, not a browser certification or backup test. Run locally on a suitably sized machine with `node --max-old-space-size=8192 tests/benchmark-import.mjs 10000000 100000 dense`.
 
-Separate 25M and 50M tests feed generated rows directly to the real statistics and concentration reducers, with 5-second synthetic spacing and exact expected totals, identity counts, heatmap sums and concentration checks. They do not retain the full archive or perform imports, backups or SQLite operations. Run `node --expose-gc --max-old-space-size=3072 tests/benchmark-streaming-scale.mjs 50000000`. The workflow runs when its benchmark files change, and can be launched manually. Existing 5M DEV/PROD/backup gates remain unchanged. The portable backup limits (600 MiB compressed/input and 2 GiB expanded) remain unchanged; larger full-session restore and 25M/50M retained archives require separate design and verification. Do not extrapolate these tests to browser RAM or supported production capacity.
+Separate 25M and 50M tests feed generated rows directly to the real statistics and concentration reducers, with 5-second synthetic spacing and exact expected totals, identity counts, heatmap sums and concentration checks. They do not retain the full archive or perform imports, backups or SQLite operations. Run `node --expose-gc --max-old-space-size=3072 tests/benchmark-streaming-scale.mjs 50000000`. The workflow is manual-only (since 0.7.100). Existing 5M DEV/PROD/backup gates remain unchanged. The portable backup limits (600 MiB compressed/input and 2 GiB expanded) remain unchanged; larger full-session restore and 25M/50M retained archives require separate design and verification. Do not extrapolate these tests to browser RAM or supported production capacity.
 
 ## DEV direct calendar counters (0.7.90)
 
@@ -580,3 +580,9 @@ After public validation and page planning, five audited research kinds ignore pa
 ## Scoped history collections (0.7.99)
 
 Listening history needs no playlist catalog unless a specific playlist is selected. PROD skips collection loading for unselected history and reads only the exact selected ID otherwise; DEV passes only the matching in-memory collection. Unknown and noncanonical IDs still produce an unselected result. Tests compare complete outputs with full collection input and count actual database collection loads.
+
+## Shared-server resource budget (0.7.100)
+
+Regular CI keeps the 2M and 5M workloads; the extreme, segmented and columnar stress workflows are manual-only. The regular PROD benchmarks now use one computation slot and a 1024 MiB Node old-space cap rather than raising it to 3072 MiB at 5M. Logs report separate parent/child peak RSS and cumulative CPU seconds for the full benchmark, including fixture import. These are not simultaneous memory or per-request CPU measurements.
+
+For an optional starting deployment profile on a shared host, use `docker compose -f compose.yaml -f compose.shared.yaml up -d --build`. The override sets one expensive computation slot, 1 CPU worth of quota, 1536 MiB container memory and a 1024 MiB Node old-space ceiling. Adjust `MUSIC_ARCHIVE_CPUS`, `MUSIC_ARCHIVE_MEMORY_LIMIT` and `MUSIC_ARCHIVE_NODE_HEAP_MIB` in the Compose environment to match the host's actual budget. The override does not modify the default Compose file or any other application. The Node cap is not a total process memory cap, and the container limit includes all its processes and charged memory. This profile can reduce throughput, trigger timeouts or OOM kills under pressure; the CI Node heap test is not certification of this container limit or CPU quota. Observe real RSS, cgroup memory, CPU and latency under concurrent mixed application traffic before using it in production. Static DEV still performs its computation on the visitor's device, not on this service. No new data retention or public API changes.

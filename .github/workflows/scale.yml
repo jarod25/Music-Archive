@@ -24,6 +24,12 @@ on:
       - 'app/static/backup-reader.js'
       - 'app/engine.py'
       - 'app/analysis-cli.mjs'
+      - 'app/result_cache.py'
+      - 'app/query_scope.py'
+      - 'app/analysis_key.py'
+      - 'app/collection_scope.py'
+      - 'compose.yaml'
+      - 'compose.shared.yaml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -44,7 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      MUSIC_ARCHIVE_NODE_HEAP_MIB: 3072
+      MUSIC_ARCHIVE_NODE_HEAP_MIB: 1024
+      MUSIC_ARCHIVE_ANALYSIS_SLOTS: 1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

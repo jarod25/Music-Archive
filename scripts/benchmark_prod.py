@@ -9,7 +9,7 @@ from pathlib import Path
 from time import perf_counter
 
 from fastapi.testclient import TestClient
-from app import main
+from app import main, engine
 
 
 def benchmark_library_counts():
@@ -105,11 +105,17 @@ def run(count, distinct=3000):
             # Verify whole-history ranking and recap paths now stream rather than materialize events.
             ranking = timed("/api/analysis?kind=ranking-history&type=tracks", "coverage_start", "2015-01-01")
             recap = timed("/api/analysis?kind=recap&start_a=2015-01-01&end_a="+last.date().isoformat(), "plays", count)
+        parent_usage = resource.getrusage(resource.RUSAGE_SELF)
+        child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("Production benchmark " + json.dumps(dict(
             events=count, distinct_track_fixture=distinct, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
             utc_stats_ms=utc, tokyo_stats_ms=tokyo, tokyo_metric_switch_ms=metric_switch, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, recap_ms=recap,
-            python_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
-            child_peak_rss_mib=round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 1024))))
+            python_peak_rss_mib=round(parent_usage.ru_maxrss / 1024),
+            child_peak_rss_mib=round(child_usage.ru_maxrss / 1024),
+            python_cpu_seconds=round(parent_usage.ru_utime+parent_usage.ru_stime,3),
+            children_cpu_seconds=round(child_usage.ru_utime+child_usage.ru_stime,3),
+            node_heap_limit_mib=engine.NODE_HEAP_MIB,
+            analysis_slots=main.ANALYSIS_CONCURRENCY)))
 
 
 if __name__ == "__main__":
