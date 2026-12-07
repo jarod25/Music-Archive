@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.105 — demand-specific DNA lists
+
+- Avoid constructing and sorting Musical DNA lists that the requested view does not use.
+- Preserve shared persistence counts and movement metadata; add complete parity and benchmark tests.
+
 ## 0.7.104 — bounded stable research rankings
 
 - Avoid full sorting for fixed-prefix history, entity, insights and recap rankings; keep stable insertion-order ties.
