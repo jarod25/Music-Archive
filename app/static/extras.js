@@ -17,8 +17,8 @@ function range(params){
     if(!valid(start)||!valid(end)||start>end)throw Error("Choose valid start and end dates.");
     return {start,end,dayOf:dateKey(tz)};
 }
-export function archiveSearch(playlists,events,params={}){return consumeResearch(searchReducer(playlists,params),events);}
-export function* searchReducer(playlists,params={}){
+export function archiveSearch(playlists,events,params={},optimized=true){return consumeResearch(searchReducer(playlists,params,optimized),events);}
+export function* searchReducer(playlists,params={},optimized=true){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
     if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:25,detail:null};}
@@ -38,9 +38,9 @@ export function* searchReducer(playlists,params={}){
         const key=JSON.stringify([type,id]);
         if(key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
         let r=catalog.get(key);
-        if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:new Map(),artwork:null};catalog.set(key,r);}
+        if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:optimized?null:new Map(),artwork:null};catalog.set(key,r);}
         if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
-        else{r.library=true;if(playlist)r.collections.set(playlist.id,labels.get(playlist.id));}
+        else{r.library=true;if(playlist){if(!r.collections)r.collections=new Map();r.collections.set(playlist.id,labels.get(playlist.id));}}
         if(art&&!r.artwork)r.artwork=safeArtwork(art);
     }
     function track(t,source,p=null){
@@ -55,11 +55,28 @@ export function* searchReducer(playlists,params={}){
     }
     const includeHistory=kind!=="playlists"||(selectedType&&selectedType!=="playlists");
     for(let e=yield;e!==null;e=yield)if(includeHistory&&e.ms>0&&music(e))track(e,"history");
-    const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections.size};};
-    const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
-    const rows=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
+    const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections?.size||0};};
+    let rows,total;
+    if(optimized){
+        // Compute the normalized match score once per candidate, not on
+        // every comparison. Retain only the requested shallow prefix.
+        let count=0;
+        function* candidates(){
+            for(const r of catalog.values())if(["all",r.type].includes(kind)&&matches(r.name,r.artist)){
+                const name=norm(r.name);count++;
+                yield {r,score:name===query?0:name.startsWith(query)?1:2};
+            }
+        }
+        const compare=(a,b)=>a.score-b.score||b.r.ms-a.r.ms||cmp(a.r.name,b.r.name)||cmp(a.r.key,b.r.key),end=offset+25;
+        const ranked=Number.isSafeInteger(end)&&end<=4096?stableBestRows(candidates(),compare,end):[...candidates()].sort(compare);
+        rows=ranked.slice(offset,end).map(x=>x.r);total=count;
+    }else{
+        const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
+        const ranked=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
+        rows=ranked.slice(offset,offset+25);total=ranked.length;
+    }
     const d=catalog.get(selected);
-    return {rows:rows.slice(offset,offset+25).map(simplify),total:rows.length,offset,page_size:25,detail:d?{...simplify(d),collections:[...d.collections].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
+    return {rows:rows.map(simplify),total,offset,page_size:25,detail:d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
 }
 export function recap(events,params={}){return consumeResearch(recapReducer(params),events);}
 export function* recapReducer(params={}){

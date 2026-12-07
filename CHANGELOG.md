@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.110 — bounded archive search
+
+- Normalize ranking scores once per matching result and keep only a bounded prefix for shallow search pages.
+- Allocate collection membership maps only for results that need them.
+- Preserve exact results and details, including Unicode search, ties and deep pages; add parity and broad-search timing benchmarks.
+
 ## 0.7.109 — narrow history transport and import normalization
 
 - Extend core history projection to audited reducers without album, shuffle or platform dependencies; preserve full rows for other analyses.
