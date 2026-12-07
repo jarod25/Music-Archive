@@ -2065,3 +2065,31 @@ test("unordered journal append uses exact ordering rather than reverse-only shor
         assert.deepEqual((await memoryApi("analysis?kind=journal")).rows.map(r=>r.title),["C","B","A"]);
     }finally{clearMemory();}
 });
+
+
+test("ordered prefetch rejects known unordered stores until a chronological index exists",async()=>{
+    clearMemory();
+    try{
+        const rows=Array.from({length:5200},(_,i)=>({ts:new Date(Date.UTC(2024,0,2)+i*1000).toISOString(),ms_played:1000,master_metadata_track_name:"Track "+i%11,master_metadata_album_artist_name:"Artist "+i%3,spotify_track_uri:"spotify:track:"+i%11}));
+        const early={...rows[0],ts:"2024-01-01T00:00:00Z"};
+        const put=r=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(r)])});
+        const insights="analysis?kind=insights&tz=UTC",history="analysis?kind=history&tz=UTC";
+        await put([early,...rows]);
+        const expectedInsights=await memoryApi(insights),expectedHistory=await memoryApi(history);
+        clearMemory();await put(rows);
+        const initiallyOrdered=createWarmTask(insights);assert.ok(initiallyOrdered);initiallyOrdered.close();
+        await put([early]);
+        assert.equal(createWarmTask(insights),null);assert.equal(createWarmTask(history),null);
+        const quality=createWarmTask("analysis?kind=quality&tz=UTC");assert.ok(quality);quality.close();
+        assert.deepEqual(await memoryApi(insights),expectedInsights);
+        const indexed=createWarmTask(history);assert.ok(indexed);
+        while(!indexed.step()){}indexed.close();
+        assert.equal(createWarmTask(history),null);
+        assert.deepEqual(await memoryApi(history),expectedHistory);
+        await memoryApi("analysis?kind=journal");
+        assert.equal(createWarmTask("analysis?kind=insights&tz=Asia%2FTokyo"),null);
+        await put([{...early,ts:"2023-12-31T00:00:00Z"}]);
+        assert.equal(createWarmTask(history),null);
+        const after=await memoryApi(insights);assert.equal(after.plays,expectedInsights.plays+1);
+    }finally{clearMemory();}
+});
