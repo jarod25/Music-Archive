@@ -39,6 +39,33 @@ export function compareEventIds(a,b){
     const x=a instanceof CompactEvent?a.digest:packDigest(a.id),y=b instanceof CompactEvent?b.digest:packDigest(b.id);
     return x<y?-1:x>y?1:0;
 }
+// Mutate only the caller-owned journal reference array. Descending timestamps
+// are obtained by reversing a verified ascending store; equal timestamps
+// still require ascending full-digest order, independent of import order.
+export function sortJournalRows(rows,chronological=false){
+    const compare=(a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:compareEventIds(a,b);
+    if(!chronological)return rows.sort(compare);
+    rows.reverse();
+    for(let start=0;start<rows.length;){
+        let end=start+1;
+        while(end<rows.length&&rows[end].ts===rows[start].ts)end++;
+        const count=end-start;
+        // Avoid allocating an unbounded duplicate-timestamp slice.
+        if(count>4096)return rows.sort(compare);
+        if(count>16){
+            const tie=rows.slice(start,end).sort(compareEventIds);
+            for(let j=0;j<count;j++)rows[start+j]=tie[j];
+        }else if(count>1){
+            for(let j=start+1;j<end;j++){
+                const row=rows[j];let k=j;
+                while(k>start&&compareEventIds(rows[k-1],row)>0){rows[k]=rows[k-1];k--;}
+                rows[k]=row;
+            }
+        }
+        start=end;
+    }
+    return rows;
+}
 export class CompactEventStore{
     #rows=new Map();
     #chronological=true;
