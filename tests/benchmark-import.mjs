@@ -470,3 +470,15 @@ for(const order of [[false,true],[true,false]]){
     assert.deepEqual(results[0],results[1]);
 }
 console.log("Bounded stable ranking benchmark "+JSON.stringify({rows:topFixture.length,limit:100,legacy_ms:legacyTop,bounded_ms:boundedTop}));
+
+
+const dnaFixture=Array.from({length:120000},(_,i)=>({ts:new Date(Date.UTC(2019+Math.floor(i/20000),0,1)+i%20000*900000).toISOString(),uri:"spotify:track:"+i,title:"Track "+i,artist:"Artist "+i%20000,ms:1000}));
+for(const type of ["","persistent","movement"]){
+    const legacy=[],demanded=[],p={mode:"dna",type,tz:"UTC"};
+    for(const order of [[false,true],[true,false]]){
+        const results=[];
+        for(const enabled of order){const t=performance.now();results.push(musicalProfile(dnaFixture,p,true,true,enabled));(enabled?demanded:legacy).push(performance.now()-t);}
+        assert.deepEqual(results[0],results[1]);
+    }
+    console.log("DNA demanded lists benchmark "+JSON.stringify({type,events:dnaFixture.length,legacy_ms:legacy,demanded_ms:demanded}));
+}
