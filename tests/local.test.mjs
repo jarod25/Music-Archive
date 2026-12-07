@@ -2093,3 +2093,18 @@ test("ordered prefetch rejects known unordered stores until a chronological inde
         const after=await memoryApi(insights);assert.equal(after.plays,expectedInsights.plays+1);
     }finally{clearMemory();}
 });
+
+
+test("local journal interior and text-first shortcuts match the prior indexed scan exactly",()=>{
+    const rows=Array.from({length:1600},(_,i)=>({id:String(i).padStart(64,"0"),ts:new Date(Date.UTC(2023,11,29)+i*21600000).toISOString(),title:i%37===0?"日本語":i%5?"Song":null,artist:i%7?"Artist":null,album:i%11?"Album":null,ms:i,skipped:i%2===0,shuffle:null})).reverse();
+    const scopes=[{year:"2024"},{year:"2024",since:"2024-02-28",until:"2024-03-01"},{since:"2024-03-31",until:"2024-03-31"},{since:"2024-10-26",until:"2024-10-27"},{since:"2024-02-29"},{until:"2024-11-01"},{year:"2023",since:"2024-01-01"},{year:"0001"},{year:"9999"},{since:"9999-12-31"},{until:"0001-01-01"}];
+    for(const tz of ["Asia/Tokyo","Europe/Paris","America/St_Johns","Asia/Kathmandu","Pacific/Kiritimati","Pacific/Pago_Pago"])for(const scope of scopes)for(const q of ["","日本語","missing","artist"]){
+        for(const offset of [0,49,2000]){
+            const params={...scope,tz,q,offset,_page_size:200};
+            assert.deepEqual(listeningJournal(rows,params,true,true),listeningJournal(rows,params,true,true,false));
+        }
+    }
+    assert.throws(()=>listeningJournal(rows,{tz:"Invalid/Zone",year:"2024",q:"missing"},true,true));
+    const extremes=[{...rows[0],ts:"9999-12-31T23:59:59.999Z"},...rows,{...rows.at(-1),ts:"0001-01-01T00:00:00.000Z"}];
+    for(const p of [{tz:"Asia/Tokyo",year:"9999",q:"missing"},{tz:"America/St_Johns",year:"0001"},{tz:"Europe/Paris",since:"2024-01-01"}])assert.deepEqual(listeningJournal(extremes,p,true,true),listeningJournal(extremes,p,true,false));
+});
