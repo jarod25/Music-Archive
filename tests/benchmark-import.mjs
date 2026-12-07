@@ -341,3 +341,25 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?stopTail:scanTail).push(summary(a));(modes[1]?stopTail:scanTail).push(summary(b));
 }
 console.log("Chronological scope termination benchmark "+JSON.stringify({events:scopedFixture.length,scan:scanTail,early_stop:stopTail}));
+
+
+import {sortJournalRows} from "../app/static/event-store.js";
+for(const tieSize of [1,8,100]){
+    const store=new CompactEventStore();
+    for(let i=0;i<100000;i++){
+        const id=((i*7919)%100003).toString(16).padStart(64,"0");
+        store.set(id,{...scopedFixture[i],ts:scopedFixture[Math.floor(i/tieSize)].ts});
+    }
+    const baseRows=[...store.values()];
+    function orderTrial(fast){
+        const rows=[...baseRows],t=performance.now();
+        sortJournalRows(rows,fast);
+        return {ms:performance.now()-t,rows};
+    }
+    const old=[],fast=[];
+    for(const modes of [[false,true],[true,false]]){
+        const a=orderTrial(modes[0]),b=orderTrial(modes[1]);assert.deepEqual(a.rows,b.rows);
+        (modes[0]?fast:old).push(a.ms);(modes[1]?fast:old).push(b.ms);
+    }
+    console.log("Journal index order benchmark "+JSON.stringify({events:100000,tie_size:tieSize,sort_ms:old,reverse_runs_ms:fast}));
+}

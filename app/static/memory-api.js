@@ -11,7 +11,7 @@ import {incrementalTask} from "./prefetch.js";
 import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
-import {CompactEventStore,compareEventIds} from "./event-store.js";
+import {CompactEventStore,sortJournalRows} from "./event-store.js";
 import {MAX_BYTES,zipEntries,zipLookahead} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),librarySummary=null;
@@ -40,7 +40,7 @@ function historyOrder(kind){
     if(orderKind===kind&&orderedIndex)return kind==="chronology"?chronologicalView(orderedIndex):orderedIndex;
     invalidateOrder();
     const rows=[...events.values()];
-    if(kind==="journal")rows.sort((a,b)=>a.ts>b.ts?-1:a.ts<b.ts?1:compareEventIds(a,b));
+    if(kind==="journal")sortJournalRows(rows,events.chronological);
     else rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
     orderedIndex=rows;orderKind=kind;return kind==="chronology"?chronologicalView(rows):rows;
 }

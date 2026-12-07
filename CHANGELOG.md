@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.85 — chronological journal construction
+
+- Reverse verified ascending journal reference arrays and sort only equal-timestamp runs by full digest.
+- Bound temporary tie slices and retain exact fallback for large runs or unordered stores.
+- Test threshold boundaries, original source order and append invalidation; compare same-run index construction.
+
 ## 0.7.84 — adaptive speculative resource limits
 
 - Enforce device-aware prefetch limits in the worker; disable speculation on small devices and reduce intermediate-profile slices and scope.
