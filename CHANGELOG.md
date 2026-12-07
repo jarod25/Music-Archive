@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.88 — era track ownership
+
+- Transfer private monthly track maps and new track rows into era summaries instead of cloning them.
+- Release track maps for unqualified months immediately during era assembly.
+- Preserve exact chronology, representative metadata, sums and ranking; compare full results with the prior implementation.
+
 ## 0.7.87 — local journal interior range
 
 - Skip local-day conversion for guaranteed interior UTC dates and nonmatching search text on a trusted journal index.
