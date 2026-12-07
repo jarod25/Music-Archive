@@ -25,6 +25,8 @@ on:
       - 'app/engine.py'
       - 'app/analysis-cli.mjs'
       - 'app/result_cache.py'
+      - 'app/dashboard_snapshot.py'
+      - 'app/admin.py'
       - 'app/query_scope.py'
       - 'app/analysis_key.py'
       - 'app/collection_scope.py'
