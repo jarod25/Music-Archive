@@ -141,25 +141,36 @@ export function warmKey(path){
 // Warm only a small, explicit allowlist. No second event store, no speculative
 // sorting, no mutation or persistence. More expensive maps are capped at 250k
 // events; quality is lightweight and can warm up through 5M events.
-export function createWarmTask(path){
+// Resource hints are advisory, not measurements of available heap.
+// Demanded analyses remain unrestricted by these speculative limits.
+export function warmBudget(hints={}){
+    const {batchSize}=importBudget(hints);
+    if(batchSize===128||(Number.isFinite(hints.deviceMemory)&&hints.deviceMemory>0&&hints.deviceMemory<=2))
+        return {qualityEvents:0,qualityEntries:0,otherEvents:0,batch:0,budget:0};
+    if(batchSize===256)return {qualityEvents:1000000,qualityEntries:20000,otherEvents:100000,batch:512,budget:3};
+    return {qualityEvents:5000000,qualityEntries:50000,otherEvents:250000,batch:2048,budget:6};
+}
+export function createWarmTask(path,hints={}){
     if(typeof path!=="string"||path.length>1000||!path.startsWith("analysis?")||!cache.hasRoom()||!events.size)return null;
+    const limits=warmBudget(hints);
+    if(!limits.otherEvents)return null;
     const p=new URLSearchParams(path.slice(9)),{key,params}=analysisKey(p);
     if(cache.has(key))return null;
     let reducer,ordered=false;
     const kind=params.kind;
     if(kind==="quality"){
-        if(events.size>5000000)return null;
-        let entries=0;for(const collection of playlists.values()){entries+=collection.tracks.length;if(entries>50000)return null;}
+        if(events.size>limits.qualityEvents)return null;
+        let entries=0;for(const collection of playlists.values()){entries+=collection.tracks.length;if(entries>limits.qualityEntries)return null;}
         reducer=qualityReducer([...playlists.values()],params);
     }else{
-        if(events.size>250000)return null;
+        if(events.size>limits.otherEvents)return null;
         if(kind==="concentration")reducer=concentrationReducer(params);
         else if(kind==="insights"){reducer=insightsReducer(params);ordered=true;}
         else if(kind==="history"&&!params.id){reducer=historyReducer([],params);ordered=true;}
         else return null;
     }
     const input=ordered&&orderKind==="chronology"&&orderedIndex?orderedIndex:events.values();
-    return incrementalTask(reducer,input,result=>cache.storeIfRoom(key,result),{ordered});
+    return incrementalTask(reducer,input,result=>cache.storeIfRoom(key,result),{ordered,batch:limits.batch,budget:limits.budget});
 }
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
