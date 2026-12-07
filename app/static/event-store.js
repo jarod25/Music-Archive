@@ -36,8 +36,7 @@ export function stagedCompactEvent(ts,uri,title,artist,album,ms,skipped,shuffle,
 }
 const validPacked=digest=>typeof digest==="string"&&digest.length===32&&!/[^\x00-\xff]/.test(digest);
 export function compareEventIds(a,b){
-    const packed=e=>e instanceof CompactEvent||e instanceof ColumnarEvent?e.digest:packDigest(e.id);
-    const x=packed(a),y=packed(b);
+    const x=a instanceof CompactEvent||a instanceof ColumnarEvent?a.digest:packDigest(a.id),y=b instanceof CompactEvent||b instanceof ColumnarEvent?b.digest:packDigest(b.id);
     return x<y?-1:x>y?1:0;
 }
 // Mutate only the caller-owned journal reference array. Descending timestamps
