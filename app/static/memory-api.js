@@ -18,10 +18,11 @@ let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),library
 // Only four scalar counts, not a second archive or a retained URI set.
 // Cache only monthly growth arrays, not full playlists or search matches.
 const growthCache=boundedCache(16,1024*1024);
+const collectionSummaryCache=boundedCache(1,2*1024*1024);
 // Search pages retain at most a small number of bounded blocks. Labels are
 // projected from the current playlist, never from a potentially stale block.
 const playlistSearchCache=boundedCache(8,2*1024*1024);
-function invalidateLibrary(){librarySummary=null;growthCache.clear();playlistSearchCache.clear();}
+function invalidateLibrary(){librarySummary=null;growthCache.clear();playlistSearchCache.clear();collectionSummaryCache.clear();}
 function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
 // At most four time-zone summaries; never retain an extra history index.
 const historySummaries=new Map();
@@ -205,13 +206,13 @@ export async function memoryApi(path,options={},report=()=>{}){
         const v=validateWrappedDetails(JSON.parse(options.body));wrappedDetails.set(v.year,v);cache.clear();return {ok:true};
     }
     if(route==="wrapped-details")return [...wrappedDetails.values()].sort((a,b)=>a.year-b.year);
-    if(route==="playlists")return cached(path,()=>playlistSummary([...playlists.values()]));
+    if(route==="playlists")return collectionSummaryCache.getOrCompute("summary",()=>playlistSummary([...playlists.values()]));
     if(/^playlists\/\d+\/label$/.test(route)&&options.method==="POST"){
         const id=Number(route.split("/")[1]),p=[...playlists.values()].find(x=>x.id===id);
         if(!p)throw Error("Playlist not found");
         const label=validatePlaylistLabel(JSON.parse(options.body).label);
         if(label)p.display_name=label;else delete p.display_name;
-        cache.clear();return {ok:true};
+        collectionSummaryCache.clear();cache.clear();return {ok:true};
     }
     if(/^playlists\/\d+\/snapshots$/.test(route)){
         const id=Number(route.split("/")[1]);if(![...playlists.values()].some(p=>p.id===id))throw Error("Playlist not found");
