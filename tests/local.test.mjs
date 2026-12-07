@@ -2202,3 +2202,24 @@ test("segmented packed staging, deduplication, analytics and portable restore ma
     const dup=await collectHistory(JSON.stringify(source),restored.events,undefined,undefined,undefined,true,true,{compactRows:true});
     assert.equal(dup.duplicates,source.length);assert.equal(dup.staged.size,0);
 });
+
+
+test("normalized Paris clock reuses only verified hours and preserves DST, date boundaries and fallback",()=>{
+    const stamps=[];
+    for(let year=1970;year<=2026;year++){
+        for(const month of [0,2,3,8,9,11]){
+            const days=month===0?[1]:month===11?[31]:[1,24,25,26,27,28,29,30,31];
+            for(const day of days)for(const h of [0,1,2,3,21,22,23])for(const offset of [0,1234,1800000,3599999]){
+                const ts=new Date(Date.UTC(year,month,day,h)+offset).toISOString();stamps.push(ts);
+            }
+        }
+    }
+    stamps.push("1900-01-01T00:00:00.000Z","1969-12-31T23:59:59.999Z","2027-01-01T00:00:00.000Z","2099-03-29T01:30:00.000Z");
+    for(const withHour of [false,true]){
+        const reference=localClock("Europe/Paris",withHour,false);
+        for(const rows of [stamps,[...stamps].reverse(),stamps.filter((_,i)=>i%7===0)]){
+            const optimized=localClock("Europe/Paris",withHour,true);
+            for(const ts of rows)assert.equal(optimized(ts),reference(ts),ts);
+        }
+    }
+});
