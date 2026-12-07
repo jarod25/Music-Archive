@@ -83,3 +83,23 @@ for(let offset=0;offset<1000;offset+=50){
 assert.deepEqual(searchPages,searchReference);
 console.log("Playlist search block benchmark "+JSON.stringify({entries:100000,pages:20,first_block_ms:searchTimes[0],second_block_ms:searchTimes[10],total_ms:searchTimes.reduce((a,b)=>a+b,0),cached_pages_ms:searchTimes.filter((_,i)=>i!==0&&i!==10)}));
 clearMemory();
+
+
+import {playlistSummary} from "../app/static/local-core.js";
+const summaryFixture=Array.from({length:4},(_,i)=>({...detailFixture,id:i+1,name:"Collection "+i,tracks:i===3?detailFixture.tracks.slice(1):detailFixture.tracks}));
+function oldSummary(playlists){
+    const groups=new Map(),sets=new Map(),cmp=(a,b)=>a<b?-1:a>b?1:0;
+    for(const p of playlists){
+        const keys=[...new Set(p.tracks.map(t=>t.uri||JSON.stringify([t.artist||null,t.title])))].sort(cmp);
+        const signature=JSON.stringify(keys);sets.set(p.id,signature);
+        if(keys.length){if(!groups.has(signature))groups.set(signature,[]);groups.get(signature).push(p);}
+    }
+    return playlists.map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,tracks:p.tracks.length,duration:p.tracks.reduce((s,t)=>s+t.duration,0),first_added:p.tracks.reduce((min,t)=>t.added&&(!min||t.added<min)?t.added:min,null),kind:"playlist",same_content:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name),same_content_labels:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(q=>q.name)})).sort((a,b)=>b.tracks-a.tracks||cmp(a.name,b.name));
+}
+const summaryOld=[],summaryNew=[];
+const summaryExpected=oldSummary(summaryFixture);
+for(const modes of [[oldSummary,playlistSummary],[playlistSummary,oldSummary]])for(const fn of modes){
+    const t=performance.now(),result=fn(summaryFixture),ms=performance.now()-t;
+    assert.deepEqual(result,summaryExpected);(fn===oldSummary?summaryOld:summaryNew).push(ms);
+}
+console.log("Collection summary benchmark "+JSON.stringify({collections:4,entries:399999,legacy_ms:summaryOld,current_ms:summaryNew}));
