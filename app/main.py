@@ -36,7 +36,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.95", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.96", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -603,6 +603,9 @@ def _db_revision():
 def _cached_analysis(revision, key):
     return _calculate_analysis(dict(key))
 
+CORE_HISTORY_KINDS = frozenset(("archaeology", "lifecycle", "concentration", "musical-profile"))
+
+
 def _calculate_analysis(params):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
@@ -622,7 +625,12 @@ def _calculate_analysis(params):
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
-            column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+            core = kind in CORE_HISTORY_KINDS
+            if core:
+                columns = "ts,uri,title,artist,ms"
+            else:
+                column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+                columns = f"ts,uri,title,artist,album,ms,shuffle,{column}"
             clause, args = "", ()
             if kind == "entity":
                 clause, args = entity_clause(params["type"], params["entity"])
@@ -636,9 +644,9 @@ def _calculate_analysis(params):
                 except ValueError:
                     pass  # The shared analytics engine validates the request.
             def normalized_events():
-                for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{column} FROM plays{clause} ORDER BY ts", args):
+                for r in c.execute(f"SELECT {columns} FROM plays{clause} ORDER BY ts", args):
                     yield (public_timestamp(r[0]), *r[1:])
-            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=True)
+            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed="core" if core else True)
 
 
 
