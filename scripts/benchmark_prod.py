@@ -6,7 +6,7 @@ import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, process_time
 
 from fastapi.testclient import TestClient
 from app import main, engine
@@ -105,6 +105,18 @@ def run(count, distinct=3000):
             # Verify whole-history ranking and recap paths now stream rather than materialize events.
             ranking = timed("/api/analysis?kind=ranking-history&type=tracks", "coverage_start", "2015-01-01")
             recap = timed("/api/analysis?kind=recap&start_a=2015-01-01&end_a="+last.date().isoformat(), "plays", count)
+        # Compare on the same imported database and same bounded date range.
+        calendar_times = {True: [], False: []}
+        calendar_cpu = {True: [], False: []}
+        for order in ((False,True),(True,False)):
+            values = []
+            for enabled in order:
+                t, cpu = perf_counter(), process_time()
+                values.append(main._calculate_stats("all","UTC","both","2019-12-31","2015-01-01",calendar_refs=enabled))
+                calendar_times[enabled].append(round((perf_counter()-t)*1000,3))
+                calendar_cpu[enabled].append(round((process_time()-cpu)*1000,3))
+            assert values[0] == values[1]
+        print("Production calendar reference benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=calendar_times[False],reference_ms=calendar_times[True],legacy_cpu_ms=calendar_cpu[False],reference_cpu_ms=calendar_cpu[True])))
         parent_usage = resource.getrusage(resource.RUSAGE_SELF)
         child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("Production benchmark " + json.dumps(dict(

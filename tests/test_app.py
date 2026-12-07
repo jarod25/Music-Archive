@@ -1099,3 +1099,15 @@ def test_history_only_loads_selected_playlist(client, monkeypatch):
         else:
             assert len(calls)==before+1
             assert calls[-1]["playlist_ids"]==((int(selected),) if ident==selected else (999999,) if ident=="999999" else ())
+
+
+def test_production_calendar_counter_references_match_original(client):
+    from datetime import datetime, timedelta, timezone
+    start=datetime(2023,12,29,tzinfo=timezone.utc)
+    rows=[dict(ts=(start+timedelta(hours=i*3)).isoformat(),ms_played=(2**53-1 if i%29==0 else 0 if i%13==0 else i%101+1),master_metadata_track_name=f"Track {i%23}",master_metadata_album_artist_name=f"Artist {i%7}" if i%17 else None,master_metadata_album_album_name=f"Album {i%11}" if i%13 else None,skipped=i%3==0,conn_country="JP" if i%5 else None) for i in range(1200)]
+    # Deliberately import out of chronological order.
+    assert upload(client,"history.json",json.dumps(rows[::2]+rows[1::2])).status_code==200
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns"):
+        for year,since,until in (("all","",""),("2024","2024-03-30","2024-04-02"),("2025","",""),("2023","","2024-01-01")):
+            args=(year,tz,"both",until,since)
+            assert main._calculate_stats(*args)==main._calculate_stats(*args,calendar_refs=False)

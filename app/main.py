@@ -37,7 +37,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.100", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.101", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -760,7 +760,7 @@ def library_counts(c):
         count(*) FROM entries""").fetchone()
 
 
-def _calculate_stats(year, tz, metric, until, since):
+def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True):
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
@@ -783,6 +783,13 @@ def _calculate_stats(year, tz, metric, until, since):
         wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
         artists, tracks, albums = {}, {}, {}
         days, months, years, weeks, countries = (Counter() for _ in range(5))
+        # Private mutable counters avoid four hash-table updates per positive
+        # row, preserving each accumulator's original addition order.
+        def counter(mapping, key):
+            value = mapping.get(key)
+            if value is None:
+                value = mapping[key] = [0]
+            return value
         bounds = history_bounds(c)
         all_years = available_years(c, zone, bounds[0])
         selection_start, selection_end = intersect_dates(year, lower, cutoff)
@@ -826,18 +833,33 @@ def _calculate_stats(year, tz, metric, until, since):
             add(artists, artist, artist, ms)
             add(tracks, uri or (artist, title), title, ms, artist)
             add(albums, (artist, album), album, ms, artist)
-            days[day] += ms
-            years[y] += ms
             clock = previous_clock or day_cache.get(day)
             if clock is None:
                 d = date.fromisoformat(day)
                 wk = d.isocalendar()
-                clock = day_cache[day] = (f"{wk.year}-W{wk.week:02}", d.weekday(), day[:7])
+                week, month, weekday = f"{wk.year}-W{wk.week:02}", day[:7], d.weekday()
+                if calendar_refs:
+                    clock = (weekday, counter(days, day), counter(years, y), counter(months, month), counter(weeks, week))
+                else:
+                    clock = (weekday, week, month)
+                day_cache[day] = clock
             previous_clock = clock
-            months[clock[2]] += ms
-            weeks[clock[0]] += ms
-            heat[clock[1]][hour] += ms
+            if calendar_refs:
+                weekday, day_total, year_total, month_total, week_total = clock
+                day_total[0] += ms
+                year_total[0] += ms
+                month_total[0] += ms
+                week_total[0] += ms
+            else:
+                weekday, week, month = clock
+                days[day] += ms
+                years[y] += ms
+                months[month] += ms
+                weeks[week] += ms
+            heat[weekday][hour] += ms
             countries[country or "??"] += ms
+        if calendar_refs:
+            days, months, years, weeks = ({k: v[0] for k, v in mapping.items()} for mapping in (days, months, years, weeks))
         def top(d, rank):
             return heapq.nsmallest(100, d.values(), key=lambda x: (-x[rank], utf16(x["name"]), utf16(x["key"])))
         def rankings(rank):

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.101 — production calendar counters
+
+- Reuse direct mutable calendar counters instead of repeated dictionary updates, preserving addition order and output.
+- Add complete parity checks and same-database elapsed/CPU comparisons.
+
 ## 0.7.100 — shared-server resource budget
 
 - Keep extreme workloads available for manual diagnostics, no longer automatically run above 5M.
