@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.106 — adaptive research result paging
+
+- Stream collection and archaeology candidates into bounded stable page selection for shallow pages; retain exact full-sort fallback for deep pages.
+- Preserve total matches and all summaries; add exact parity and targeted benchmark.
+
 ## 0.7.105 — demand-specific DNA lists
 
 - Avoid constructing and sorting Musical DNA lists that the requested view does not use.
