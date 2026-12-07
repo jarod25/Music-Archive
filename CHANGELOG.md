@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.108 — compact production identity counters
+
+- Store compact positional statistics accumulators and materialize public dictionaries only for top ranking rows.
+- Preserve canonical Unicode tie breaks, missing metadata, exact counts and both ranking metrics.
+- Add same-database reference parity and CPU/wall-time benchmarks.
+
 ## 0.7.107 — timestamp and journal hot paths
 
 - Reuse validated canonical UTC timestamp components for public millisecond formatting; retain exact legacy fallback.

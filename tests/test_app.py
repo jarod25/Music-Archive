@@ -1197,3 +1197,23 @@ def test_public_timestamp_fast_format_exact_parity():
     for value in ("not a timestamp", "2024-02-30T00:00:00+00:00", "2024-01-01T25:00:00+00:00"):
         with pytest.raises(ValueError):
             main.public_timestamp(value)
+
+
+def test_compact_stats_identities_preserve_rankings_and_metadata(client):
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2023, 12, 31, 12, tzinfo=timezone.utc)
+    names = ["Z", "A", "日本語", "😀", "\ue000", 'Quoted "name"', "é", "e\u0301"]
+    rows = []
+    for i in range(1200):
+        rows.append(dict(ts=(start + timedelta(hours=i*3)).isoformat(), ms_played=(i%7)*1000,
+                         master_metadata_track_name=names[i%len(names)] + str(i%123),
+                         spotify_track_uri=None if i%9==0 else f"spotify:track:{i%149}",
+                         master_metadata_album_artist_name=names[i%len(names)] if i%11 else None,
+                         master_metadata_album_album_name=names[(i//3)%len(names)] if i%13 else None,
+                         skipped=i%3==0, conn_country="JP" if i%2 else "FR"))
+    assert upload(client,"history.json",json.dumps(rows)).status_code == 200
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris"):
+        for year, until, since in (("all","",""),("2024","2024-03-31","2024-01-01"),("1999","","")):
+            for metric in ("ms","plays","both"):
+                args=(year,tz,metric,until,since)
+                assert main._calculate_stats(*args,compact_identities=True) == main._calculate_stats(*args,compact_identities=False)
