@@ -376,12 +376,29 @@ export function playlistSummary(playlists){
         same_content_labels:(groups.get(sets.get(p.id))||[]).filter(q=>q.id!==p.id).map(playlistLabel)
     })).sort((a,b)=>b.tracks-a.tracks||codeSort(a.name,b.name));
 }
-export function playlistDetail(p,q="",limit=100,offset=0){
-    const search=q.toLowerCase(),rows=search?p.tracks.filter(t=>(t.title+" "+(t.artist||"")).toLowerCase().includes(search)):p.tracks;
+export function playlistGrowth(p){
     const growth=new Map();
-    for(const t of p.tracks) if(t.added)addCount(growth,t.added.slice(0,7),1);
-    return {playlist:{id:p.id,name:p.name,display_name:p.display_name||null},tracks:rows.slice(offset,offset+limit),total:rows.length,
-        growth:[...growth].sort(([a],[b])=>codeSort(a,b)).map(([month,count])=>({month,count}))};
+    for(const t of p.tracks)if(t.added)addCount(growth,t.added.slice(0,7),1);
+    return [...growth].sort(([a],[b])=>codeSort(a,b)).map(([month,count])=>({month,count}));
+}
+export function playlistDetail(p,q="",limit=100,offset=0,knownGrowth=null){
+    const search=q.toLowerCase();
+    const matches=t=>(t.title+" "+(t.artist||"")).toLowerCase().includes(search);
+    let tracks,total;
+    if(search&&Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(limit)&&limit>=0){
+        // Count every match but retain only the requested page, not a filtered
+        // reference array proportional to the entire collection.
+        tracks=[];total=0;
+        for(const t of p.tracks)if(matches(t)){
+            if(total>=offset&&tracks.length<limit)tracks.push(t);
+            total++;
+        }
+    }else{
+        const rows=search?p.tracks.filter(matches):p.tracks;
+        tracks=rows.slice(offset,offset+limit);total=rows.length;
+    }
+    return {playlist:{id:p.id,name:p.name,display_name:p.display_name||null},tracks,total,
+        growth:knownGrowth??playlistGrowth(p)};
 }
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);

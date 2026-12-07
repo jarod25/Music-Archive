@@ -48,3 +48,25 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?projectedRows:objectRows).push(a.ms);(modes[1]?projectedRows:objectRows).push(b.ms);
 }
 console.log("CSV projection benchmark "+JSON.stringify({entries:100000,object_ms:objectRows,projected_ms:projectedRows}));
+
+
+import {playlistDetail,playlistGrowth} from "../app/static/local-core.js";
+const detailFixture=parsePlaylist("large",csv(0,100000));
+const detailGrowth=playlistGrowth(detailFixture);
+function referenceDetail(p,q,limit,offset){
+    const rows=q?p.tracks.filter(t=>(t.title+" "+(t.artist||"")).toLowerCase().includes(q.toLowerCase())):p.tracks;
+    return {playlist:{id:p.id,name:p.name,display_name:p.display_name||null},tracks:rows.slice(offset,offset+limit),total:rows.length,growth:playlistGrowth(p)};
+}
+function detailTrial(reuse,search){
+    const t=performance.now(),results=[];
+    for(let offset=0;offset<1000;offset+=50)results.push(reuse?playlistDetail(detailFixture,search,50,offset,detailGrowth):referenceDetail(detailFixture,search,50,offset));
+    return {ms:performance.now()-t,results};
+}
+for(const search of ["","synthetic"]){
+    const old=[],current=[];
+    for(const modes of [[false,true],[true,false]]){
+        const a=detailTrial(modes[0],search),b=detailTrial(modes[1],search);assert.deepEqual(a.results,b.results);
+        (modes[0]?current:old).push(a.ms);(modes[1]?current:old).push(b.ms);
+    }
+    console.log("Playlist page growth reuse benchmark "+JSON.stringify({entries:100000,pages:20,search,legacy_ms:old,reuse_ms:current}));
+}

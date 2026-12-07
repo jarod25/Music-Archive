@@ -1874,3 +1874,39 @@ test("day selection reuse preserves scoped zero-duration, skips, heatmaps and un
             }
         }
 });
+
+
+import {playlistGrowth} from "../app/static/local-core.js";
+test("bounded playlist search pages match full filtering and preserve growth",()=>{
+    const p={id:1,name:"All",tracks:Array.from({length:1500},(_,i)=>({title:i%2?"音楽":"Track "+i,artist:i%5?"Artist":null,added:i%7?"2024-0"+(i%9+1)+"-01T00:00:00Z":null}))};
+    const growth=playlistGrowth(p);
+    for(const q of ["","音楽","artist","missing"])for(const offset of [0,49,1000,2000,-1,1.5,NaN])for(const limit of [0,1,50,500,NaN]){
+        const rows=q?p.tracks.filter(t=>(t.title+" "+(t.artist||"")).toLowerCase().includes(q.toLowerCase())):p.tracks;
+        const got=playlistDetail(p,q,limit,offset,growth);
+        assert.deepEqual(got.tracks,rows.slice(offset,offset+limit));
+        assert.equal(got.total,rows.length);
+        assert.deepEqual(got.growth,growth);
+    }
+});
+test("playlist growth reuse survives paging and history imports but refreshes on replacement and restore",async()=>{
+    clearMemory();
+    try{
+        const put=(name,raw)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([raw])});
+        const header="Track URI,Track Name,Added At\n";
+        await put("all.csv",header+"spotify:track:a,A,2024-01-01T00:00:00Z\nspotify:track:b,B,2024-02-01T00:00:00Z");
+        const first=await memoryApi("playlists/1?limit=1"),second=await memoryApi("playlists/1?limit=1&offset=1");
+        assert.strictEqual(first.growth,second.growth);
+        assert.deepEqual(first.growth,[{month:"2024-01",count:1},{month:"2024-02",count:1}]);
+        await put("history.json",JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1,master_metadata_track_name:"A"}]));
+        assert.strictEqual((await memoryApi("playlists/1?q=A")).growth,first.growth);
+        const backup=await memoryApi("backup");
+        await put("all.csv",header+"spotify:track:c,C,2025-03-01T00:00:00Z");
+        const changed=await memoryApi("playlists/1");
+        assert.deepEqual(changed.growth,[{month:"2025-03",count:1}]);
+        await memoryApi("restore",{method:"POST",body:backup});
+        assert.deepEqual((await memoryApi("playlists/1")).growth,first.growth);
+        clearMemory();
+        await put("all.csv",header+"spotify:track:d,D,2026-04-01T00:00:00Z");
+        assert.deepEqual((await memoryApi("playlists/1")).growth,[{month:"2026-04",count:1}]);
+    }finally{clearMemory();}
+});
