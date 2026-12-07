@@ -2446,3 +2446,21 @@ test("annual ranking bounded summary pages and artist options match full stable 
         assert.deepEqual(annualRankingHistory(rows,p,true,true),annualRankingHistory(rows,p,true,false));
     }
 });
+
+
+test("bounded search scoring and lazy collection maps preserve exact result and detail",()=>{
+    const make=i=>({uri:i%31?"spotify:track:"+i:null,title:i%7?"Été song "+i:"Song",artist:i%19?"Artist "+i%200:null,album:i%11?"Album "+i%100:null,ms:i%13+1});
+    const rows=Array.from({length:7000},(_,i)=>make(i));
+    const playlists=[{id:1,name:"Mix",tracks:rows.slice(0,100)},{id:2,name:"Mix 2",tracks:rows.slice(80,180)}];
+    const small=rows.slice(0,600);
+    for(const type of ["all","tracks","artists","albums","playlists"])for(const q of ["","song","été","missing"])for(const offset of [0,25,Infinity]){
+        for(const entity of ["",JSON.stringify(["tracks","spotify:track:5"]),JSON.stringify(["artists","Artist 5"])]){
+            const params={type,q,offset,entity};
+            assert.deepEqual(archiveSearch(playlists,small,params,true),archiveSearch(playlists,small,params,false));
+        }
+    }
+    for(const offset of [0,4070,4096,6990,Infinity]){
+        const params={q:"song",type:"tracks",offset,entity:JSON.stringify(["tracks","spotify:track:5000"])};
+        assert.deepEqual(archiveSearch(playlists,rows,params,true),archiveSearch(playlists,rows,params,false));
+    }
+});

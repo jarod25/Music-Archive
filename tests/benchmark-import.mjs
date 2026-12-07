@@ -515,3 +515,20 @@ const annualPageFixture=Array.from({length:120000},(_,i)=>({ts:new Date(Date.UTC
     }
     console.log("Annual bounded summary page benchmark "+JSON.stringify({events:annualPageFixture.length,legacy_ms:old,bounded_ms:bounded}));
 }
+
+
+import {archiveSearch} from "../app/static/extras.js";
+{
+    const rows=Array.from({length:50000},(_,i)=>({uri:"spotify:track:"+i,title:i%7?"Été song "+i:"Song",artist:"Artist "+i%200,album:"Album "+i%100,ms:i%13+1}));
+    const legacy=[],bounded=[];
+    for(const order of [[false,true],[true,false]]){
+        const results=[];
+        for(const enabled of order){
+            const t=performance.now();
+            results.push(archiveSearch([],rows,{q:"song",type:"tracks"},enabled));
+            (enabled?bounded:legacy).push(performance.now()-t);
+        }
+        assert.deepEqual(results[0],results[1]);
+    }
+    console.log("Broad search bounded scoring benchmark "+JSON.stringify({events:rows.length,legacy_ms:legacy,bounded_ms:bounded}));
+}
