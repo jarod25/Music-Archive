@@ -459,3 +459,14 @@ for(const order of [[false,true],[true,false]]){
     assert.deepEqual(values[0],values[1]);
 }
 console.log("Annual scoped aggregation benchmark "+JSON.stringify({events:scopedAnnualFixture.length,legacy_ms:annualOld,scoped_ms:annualScoped,selected_years:2,fixture_years:10}));
+
+
+import {stableBestRows} from "../app/static/best-rows.js";
+const topFixture=Array.from({length:250000},(_,i)=>({id:i,ms:(i*32749)%100003,name:"Track "+i%1000}));
+const orderTop=(a,b)=>b.ms-a.ms||a.name.localeCompare(b.name),legacyTop=[],boundedTop=[];
+for(const order of [[false,true],[true,false]]){
+    const results=[];
+    for(const enabled of order){const t=performance.now();results.push(enabled?stableBestRows(topFixture.values(),orderTop,100):[...topFixture].sort(orderTop).slice(0,100));(enabled?boundedTop:legacyTop).push(performance.now()-t);}
+    assert.deepEqual(results[0],results[1]);
+}
+console.log("Bounded stable ranking benchmark "+JSON.stringify({rows:topFixture.length,limit:100,legacy_ms:legacyTop,bounded_ms:boundedTop}));

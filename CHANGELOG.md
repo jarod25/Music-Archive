@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.104 — bounded stable research rankings
+
+- Avoid full sorting for fixed-prefix history, entity, insights and recap rankings; keep stable insertion-order ties.
+- Find recap peak day in a single pass; add exact stable-sort comparisons and timing diagnostics.
+
 ## 0.7.103 — scoped annual ranking aggregates
 
 - Avoid allocating per-year identity counters outside the requested ranking range, retaining global metadata and coverage.

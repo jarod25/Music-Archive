@@ -1,4 +1,5 @@
 import {localClock} from "./clock.js";
+import {stableBestRows} from "./best-rows.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
 import {listeningConcentration} from "./concentration.js";
@@ -116,7 +117,7 @@ export function* historyReducer(playlists=[],params={},normalized=false){
         longest_streak:{days:longest,start:bestStart,end:bestEnd},sessions,longest_session:best?{start:new Date(best.start).toISOString(),end:new Date(best.end).toISOString(),ms:best.ms,plays:best.plays}:null,
         new_tracks:newTracks,new_artists:newArtists,discovery:[...discovery.values()].sort((a,b)=>a.month.localeCompare(b.month)),
         annual:[...annual.values()].map(x=>({year:x.year,ms:x.ms,plays:x.plays,tracks:x.tracks.size,artists:x.artists.size,active_days:x.days.size})).sort((a,b)=>Number(a.year)-Number(b.year)),
-        replayed:[...repeat.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms).slice(0,100),
+        replayed:stableBestRows(repeat.values(),(a,b)=>b.plays-a.plays||b.ms-a.ms,100),
         playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
 export function entityAnalysis(events,params={}){return consumeResearch(entityReducer(params),events);}
@@ -139,7 +140,7 @@ export function* entityReducer(params={}){
         inc(monthly,day.slice(0,7),e.ms);
         const r=tracks.get(track)||{title:e.title,artist:e.artist,ms:0,plays:0};r.ms+=e.ms;r.plays++;tracks.set(track,r);
     }
-    return {first,last,total_ms:total,plays,active_days:days.size,monthly:[...monthly].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms})),top_tracks:[...tracks.values()].sort((a,b)=>b.ms-a.ms).slice(0,30)};
+    return {first,last,total_ms:total,plays,active_days:days.size,monthly:[...monthly].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms})),top_tracks:stableBestRows(tracks.values(),(a,b)=>b.ms-a.ms,30)};
 }
 
 // Compare complete rankings, not just the previously returned top 100.
@@ -343,7 +344,7 @@ export function* insightsReducer(params={},reuseAggregates=true,normalized=false
         repeat_events:repeat,mean_repeat_gap_ms:gaps?gapSum/gaps:null,consecutive_repeats:consecutive,
         shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,platforms:[...platforms.values()].sort((a,b)=>b.ms-a.ms||orderedText(a.platform,b.platform)),
         months:[...months.values()].sort((a,b)=>orderedText(a.month,b.month)).map(m=>({month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,top_track:tracks.get(top(m.tracks)?.[0])?.name||null})),
-        most_replayed:[...tracks.values()].sort((a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name)).slice(0,25)};
+        most_replayed:stableBestRows(tracks.values(),(a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name),25)};
 }
 // Private DEV journal only; never exposed by the public server.
 // The DEV journal owns a descending index of canonical UTC timestamps.

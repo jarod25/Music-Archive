@@ -1,4 +1,5 @@
 import {localClock as dateKey} from "./clock.js";
+import {stableBestRows} from "./best-rows.js";
 // Read-only analytics. No network calls, no persistence, no raw history response.
 import {playlistLabel} from "./playlist-name.js";
 import {consumeResearch} from "./research.js";
@@ -75,8 +76,8 @@ export function* recapReducer(params={}){
         const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
         add(artists,artist,artist,null,e);add(tracks,uriKey(e),e.title,artist,e);add(albums,JSON.stringify([artist,album]),album,artist,e);
     }
-    const top=m=>[...m.values()].sort((a,b)=>b[metric]-a[metric]||cmp(a.name,b.name)||cmp(a.artist||"",b.artist||"")).slice(0,limit);
-    const peak=[...days].sort((a,b)=>b[1]-a[1]||cmp(a[0],b[0]))[0];
+    const top=m=>stableBestRows(m.values(),(a,b)=>b[metric]-a[metric]||cmp(a.name,b.name)||cmp(a.artist||"",b.artist||""),limit);
+    let peak;for(const entry of days)if(!peak||entry[1]>peak[1]||entry[1]===peak[1]&&cmp(entry[0],peak[0])<0)peak=entry;
     return {start,end,tz:params.tz||"UTC",metric,limit,ms,plays,distinct_tracks:tracks.size,distinct_artists:artists.size,active_days:days.size,
         artists:top(artists),tracks:top(tracks),albums:top(albums),peak:peak?{day:peak[0],ms:peak[1]}:null,coverage_start:first,coverage_end:last,partial:!first||start<first||end>last};
 }
