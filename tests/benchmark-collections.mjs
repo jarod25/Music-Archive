@@ -70,3 +70,16 @@ for(const search of ["","synthetic"]){
     }
     console.log("Playlist page growth reuse benchmark "+JSON.stringify({entries:100000,pages:20,search,legacy_ms:old,reuse_ms:current}));
 }
+
+
+await memoryApi("import?filename=Search.csv",{method:"POST",body:new Blob([csvSample])});
+const searchPages=[],searchReference=[],searchTimes=[];
+for(let offset=0;offset<1000;offset+=50){
+    const t=performance.now();
+    const result=await memoryApi("playlists/1?q=synthetic&limit=50&offset="+offset);
+    searchTimes.push(performance.now()-t);searchPages.push(result);
+    searchReference.push(playlistDetail({...detailFixture,id:1,name:"Search"},"synthetic",50,offset,detailGrowth));
+}
+assert.deepEqual(searchPages,searchReference);
+console.log("Playlist search block benchmark "+JSON.stringify({entries:100000,pages:20,first_block_ms:searchTimes[0],second_block_ms:searchTimes[10],total_ms:searchTimes.reduce((a,b)=>a+b,0),cached_pages_ms:searchTimes.filter((_,i)=>i!==0&&i!==10)}));
+clearMemory();
