@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.100 — shared-server resource budget
+
+- Keep extreme workloads available for manual diagnostics, no longer automatically run above 5M.
+- Test PROD with one computation slot and a 1024 MiB Node heap; report separate peak RSS and cumulative CPU usage.
+- Add an optional, configurable Compose override for a shared host; leave default deployment behavior unchanged.
+
 ## 0.7.99 — scoped history collections
 
 - Avoid loading any playlist catalog for unselected history, and load only the exact selected playlist otherwise in PROD and DEV.
