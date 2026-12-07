@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis
 from .result_cache import bounded_result_cache
+from .dashboard_snapshot import load_snapshot
 from .analysis_key import semantic_analysis_params
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
@@ -37,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.101", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.102", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -598,7 +599,7 @@ def _db_revision():
     if not DB.is_file():
         raise HTTPException(503, "Archive database is not initialized.")
     s = DB.stat()
-    return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns)
+    return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
 @bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024)
 def _cached_analysis(revision, key):
@@ -749,6 +750,10 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
 @bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024)
 def _cached_stats(revision, year, tz, until, since):
     # Only small top lists and common output are retained, never the identity maps.
+    if year == "all" and not until and not since:
+        ready = load_snapshot(DB, tz, app.version, revision)
+        if ready is not None:
+            return ready
     return _calculate_stats(year, tz, "both", until, since)
 
 def library_counts(c):

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.102 — optional offline dashboard precalculation
+
+- Prepare full-history UTC/Tokyo/Paris dashboard aggregates during owner administration after checkpointing.
+- Read bounded revision/version/timezone-matched sidecars on cold PROD requests; otherwise calculate normally.
+- Preserve filtered queries, read-only service and existing public output; no new HTTP endpoint.
+
 ## 0.7.101 — production calendar counters
 
 - Reuse direct mutable calendar counters instead of repeated dictionary updates, preserving addition order and output.

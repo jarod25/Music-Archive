@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from . import main
 from .research_notes import NOTE_BYTES
+from .dashboard_snapshot import prepare_snapshots
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -15,6 +16,7 @@ def run():
     parser.add_argument("--playlist-labels", type=Path, help="JSON object mapping original filename stems to custom display names (null resets a label)")
     parser.add_argument("--wrapped-details", type=Path, help="JSON array of manually transcribed official annual top lists")
     parser.add_argument("--research-notes", type=Path, help="Explicitly public research annotations JSON; replaces existing annotations")
+    parser.add_argument("--precompute-stats", action="store_true", help="Prepare optional read-only dashboard results after checkpointing; stop the public service first")
     args = parser.parse_args()
     main.MODE = "admin"
     main.DB = args.db
@@ -58,6 +60,15 @@ def run():
         mode = conn.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
         if mode.lower() != "delete":
             parser.error("Database journal mode is not DELETE; archive is not ready for read-only publication.")
+    if args.precompute_stats:
+        main.MODE = "prod"
+        try:
+            for path in prepare_snapshots(main.DB, main.app.version, main._calculate_stats):
+                print("Dashboard snapshot ready:", path)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        finally:
+            main.MODE = "admin"
     print("Archive ready:", main.DB)
 
 if __name__ == "__main__":
