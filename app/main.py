@@ -38,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.106", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.107", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -169,8 +169,22 @@ def timestamp(value):
     except (ValueError, OverflowError):
         return None
 
-def public_timestamp(value):
-    return datetime.fromisoformat(value).isoformat(timespec="milliseconds").replace("+00:00", "Z") if value else None
+def public_timestamp(value, *, fast=True):
+    if not value:
+        return None
+    instant = datetime.fromisoformat(value)
+    # Imported SQLite rows are canonical UTC ISO strings. Keep parsing for
+    # validation (including legacy databases), but avoid reformatting these
+    # already formatted date/time components. All other forms use the exact
+    # established datetime formatter.
+    if fast and instant.tzinfo is timezone.utc and len(value) in (25, 32):
+        if (value[4] == "-" and value[7] == "-" and value[10] == "T"
+                and value[13] == ":" and value[16] == ":" and value.endswith("+00:00")):
+            if len(value) == 25:
+                return value[:19] + ".000Z"
+            if value[19] == ".":
+                return value[:23] + "Z"
+    return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 def utf16(value):
     return value.encode("utf-16-be", errors="surrogatepass")

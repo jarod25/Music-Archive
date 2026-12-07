@@ -381,7 +381,7 @@ function journalRange(rows,{year="all",since="",until=""},pad=false){
     }
     return [upper?boundary(upper,false):0,lower?boundary(lower,true):rows.length];
 }
-export function listeningJournal(events,params={},presorted=false,indexedUTC=false,fastLocal=true){
+export function listeningJournal(events,params={},presorted=false,indexedUTC=false,fastLocal=true,bulkLocal=true){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC"),q=(params.q||"").toLowerCase(),offset=Math.max(0,Math.floor(Number(params.offset)||0));
     const ordered=presorted?events:[...events].sort((a,b)=>orderedText(b.ts,a.ts)||orderedText(a.id||"",b.id||""));
@@ -411,6 +411,28 @@ export function listeningJournal(events,params={},presorted=false,indexedUTC=fal
     if(fastLocal&&safeBounds&&hasPeriod){
         const [start,end]=journalRange(ordered,params,true);
         const [insideStart,insideEnd]=journalRange(ordered,params,-1);
+        if(bulkLocal&&!q){
+            // The interior UTC days are guaranteed to satisfy the local date
+            // filter. Count them arithmetically; materialize only the requested
+            // page. Scan the uncertain boundary days in their original order.
+            const lo=Math.max(start,Math.min(end,insideStart));
+            const hi=Math.max(lo,Math.min(end,insideEnd));
+            function boundaryScan(a,b){
+                for(let i=a;i<b;i++){
+                    const e=ordered[i];
+                    if(!inPeriod(dayOf(e.ts),params))continue;
+                    if(total>=offset&&rows.length<pageSize)rows.push(project(e));
+                    total++;
+                }
+            }
+            boundaryScan(start,lo);
+            const pageStart=Math.min(hi,lo+Math.max(0,offset-total));
+            const pageEnd=Math.min(hi,pageStart+pageSize-rows.length);
+            for(let i=pageStart;i<pageEnd;i++)rows.push(project(ordered[i]));
+            total+=hi-lo;
+            boundaryScan(hi,end);
+            return {total,offset,page_size:pageSize,rows};
+        }
         for(let i=start;i<end;i++){
             const e=ordered[i];
             // Reject textual misses before any costly time-zone conversion.

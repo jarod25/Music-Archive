@@ -492,3 +492,14 @@ for(const order of [[false,true],[true,false]]){
     assert.deepEqual(values[0],values[1]);
 }
 console.log("Bounded research page benchmark "+JSON.stringify({rows:topFixture.length,page_size:200,legacy_ms:pageOld,bounded_ms:pageBounded}));
+
+
+for(const tz of ["Asia/Tokyo","Europe/Paris"]){
+    const params={year:"2015",tz,offset:50},old=[],bulk=[];
+    for(const modes of [[false,true],[true,false]]){
+        const results=[];
+        for(const enabled of modes){const t=performance.now();results.push(listeningJournal(journalSample,params,true,true,true,enabled));(enabled?bulk:old).push(performance.now()-t);}
+        assert.deepEqual(results[0],results[1]);
+    }
+    console.log("Journal bulk interior benchmark "+JSON.stringify({events:journalSample.length,tz,legacy_ms:old,bulk_ms:bulk}));
+}

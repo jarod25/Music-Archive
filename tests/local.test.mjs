@@ -2412,3 +2412,16 @@ test("collection and archaeology bounded candidate pages preserve all summaries"
         assert.deepEqual(archaeology(rows,q,true),archaeology(rows,q,false));
     }
 });
+
+
+test("bulk local journal interior counts and pages match the per-row scan",()=>{
+    const rows=Array.from({length:20000},(_,i)=>({id:String(i),ts:new Date(Date.UTC(2023,11,28)+i*1800000).toISOString(),title:"Song "+i,artist:"Artist",album:"Album",ms:1000})).reverse();
+    for(const tz of ["Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","Pacific/Pago_Pago","America/St_Johns"]){
+        for(const period of [{year:"2024"},{since:"2024-03-31"},{until:"2024-10-27"},{since:"2024-03-31",until:"2024-03-31"},{since:"2024-03-30",until:"2024-04-01"},{year:"2024",since:"2025-01-01"},{year:"1999"}]){
+            for(const offset of [0,25,50,199,5000,19999,Infinity]){
+                const p={tz,...period,offset,_page_size:200};
+                assert.deepEqual(listeningJournal(rows,p,true,true,true,true),listeningJournal(rows,p,true,true,true,false));
+            }
+        }
+    }
+});

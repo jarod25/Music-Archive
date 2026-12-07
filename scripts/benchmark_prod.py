@@ -35,6 +35,7 @@ def benchmark_library_counts():
 
 def run(count, distinct=3000):
     benchmark_library_counts()
+    benchmark_public_timestamps()
     if distinct not in (3000, 100000):
         raise ValueError("Choose 3000 or 100000 track identities")
     artist_count = 500 if distinct == 3000 else 10000
@@ -128,6 +129,22 @@ def run(count, distinct=3000):
             children_cpu_seconds=round(child_usage.ru_utime+child_usage.ru_stime,3),
             node_heap_limit_mib=engine.NODE_HEAP_MIB,
             analysis_slots=main.ANALYSIS_CONCURRENCY)))
+
+
+
+def benchmark_public_timestamps(count=250000):
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    values = [(start + timedelta(seconds=i*30, microseconds=(i%3)*123456)).isoformat() for i in range(count)]
+    wall, cpu = {False: [], True: []}, {False: [], True: []}
+    for order in ((False, True), (True, False)):
+        results = []
+        for enabled in order:
+            t, c = perf_counter(), process_time()
+            results.append([main.public_timestamp(v, fast=enabled) for v in values])
+            wall[enabled].append(round((perf_counter()-t)*1000,3))
+            cpu[enabled].append(round((process_time()-c)*1000,3))
+        assert results[0] == results[1]
+    print("Production timestamp formatting benchmark " + json.dumps(dict(events=count,legacy_ms=wall[False],fast_ms=wall[True],legacy_cpu_ms=cpu[False],fast_cpu_ms=cpu[True])))
 
 
 if __name__ == "__main__":
