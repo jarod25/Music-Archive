@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.103 — scoped annual ranking aggregates
+
+- Avoid allocating per-year identity counters outside the requested ranking range, retaining global metadata and coverage.
+- Preserve exact search, details, selected-artist timelines and full-range results; add parity and same-run timing tests.
+
 ## 0.7.102 — optional offline dashboard precalculation
 
 - Prepare full-history UTC/Tokyo/Paris dashboard aggregates during owner administration after checkpointing.

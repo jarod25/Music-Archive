@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.102 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.103 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -596,3 +596,7 @@ Private day/week/month/year aggregate counters are reused through the per-day cl
 With the public service stopped, use `python -m app.admin --db data/archive.sqlite3 --precompute-stats` (optionally alongside the usual imports). After checkpointing, it prepares full-history dashboard results for UTC, Tokyo and Paris, including both ranking metrics. Each optional sidecar is limited to 4 MiB, atomically written with owner-only temporary-file permissions, and read only for the matching unfiltered PROD request. Give the non-root service account read permission on these files if needed (e.g. owner/group assignment and mode 0640); never expose the data directory via the web server. The files contain the same public aggregates as the API, not raw events. They are local trusted owner files, not a signed interchange format. No HTTP write or new public endpoint.
 
 The sidecar binds to the exact database inode, size, mtime and ctime, application version, and (for non-UTC) timezone-data file hash. Missing, stale, copied, oversized or unreadable results fall back to normal calculation. Rebuild after data or application updates or moving/copying the database to a new host, ideally using the same runtime timezone data as the service. SQLite database publication must still happen with writers stopped; the stat signature is not a cryptographic database content digest. No background precalculation on the production web service, no extra retained cache, and no change to arbitrary date filters. CI tests verify cold cache bypass and stale fallback.
+
+## Scoped annual ranking aggregates (0.7.103)
+
+Keep global observed coverage and canonical metadata across all history, but allocate per-identity annual counters only for years selected by the ranking request. Full-range behavior and selected artist timelines remain unchanged; no approximation or loss of metadata from outside the requested years. Exact comparisons cover unordered input, one-sided ranges, search, detail, ties and multiple time zones. Same-run benchmark on ten synthetic years, selecting two.
