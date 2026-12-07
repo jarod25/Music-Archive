@@ -1,7 +1,7 @@
 import {memoryApi,clearMemory,createWarmTask,warmKey} from "./memory-api.js";
 import {prefetchQueue} from "./prefetch.js";
 let queue=Promise.resolve(),foreground=0;
-const warm=prefetchQueue(createWarmTask,{key:warmKey});
+const warm=prefetchQueue(path=>createWarmTask(path,globalThis.navigator),{key:warmKey});
 self.onmessage=({data:m})=>{
     if(m.operation==="cancel-prefetch"){warm.stop();return;}
     if(m.operation==="prefetch"){
