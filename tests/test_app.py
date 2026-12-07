@@ -977,7 +977,15 @@ def test_projected_core_transport_matches_full_rows_and_endpoint(client):
     queries=[dict(kind="archaeology",limit=180),dict(kind="archaeology",type="artists",mode="inactive",limit=90),
              dict(kind="lifecycle",mode="tracks",type="cohorts"),dict(kind="lifecycle",mode="artists"),
              dict(kind="concentration",mode="tracks",metric="ms"),dict(kind="concentration",mode="artists",metric="plays"),
-             dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="eras",type="transitions"),dict(kind="musical-profile",mode="dna",type="persistent")]
+             dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="eras",type="transitions"),dict(kind="musical-profile",mode="dna",type="persistent"),
+             dict(kind="history"),dict(kind="collection-listening",mode="outside"),
+             dict(kind="collection-listening",mode="matched"),dict(kind="time-machine",start_a="2024-03-31"),
+             dict(kind="musical-chaos",mode="listening"),dict(kind="classifications",mode="listening",type="genre"),
+             dict(kind="decades",start_a="2024-01-01",end_a="2025-12-31"),
+             dict(kind="entity",type="artists",entity="A"),dict(kind="entity",type="tracks",entity="spotify:track:a"),
+             dict(kind="ranking-history",type="artists"),dict(kind="ranking-history",type="tracks",scope="all"),
+             dict(kind="ranking-comparison",type="tracks",start_a="2024-01-01",end_a="2024-12-31",start_b="2025-01-01",end_b="2025-12-31",limit=10),
+             dict(kind="multi-artists",selected='["A","B"]')]
     for tz in ("UTC","Asia/Tokyo","Europe/Paris"):
         for p in queries:
             params=dict(p,tz=tz)
@@ -1217,3 +1225,31 @@ def test_compact_stats_identities_preserve_rankings_and_metadata(client):
             for metric in ("ms","plays","both"):
                 args=(year,tz,metric,until,since)
                 assert main._calculate_stats(*args,compact_identities=True) == main._calculate_stats(*args,compact_identities=False)
+
+
+def test_history_projection_keeps_required_fields():
+    for kind in ("entity", "ranking-history", "ranking-comparison"):
+        assert not main._uses_core_history(dict(kind=kind,type="albums"))
+        assert main._uses_core_history(dict(kind=kind,type="artists"))
+        assert main._uses_core_history(dict(kind=kind,type="tracks"))
+    for kind in ("quality","insights","search","recap"):
+        assert not main._uses_core_history(dict(kind=kind,type="tracks"))
+
+
+def test_import_timestamp_fast_preserves_fingerprints():
+    from datetime import datetime, timedelta, timezone
+    samples = [None, 123, [], {}, "", "2024-01-01",
+               "2024-01-01T00:00:00.000000+00:00", "2024-01-01T00:00:00.000000Z",
+               "2024-01-01T00:00:00,123456+00:00", "2024-01-01T00:00:00-00:00",
+               "2024-02-30T00:00:00+00:00", "2024-01-01 00:00:00+00:00",
+               "2024-01-01T00:00:00+09:00", "2024-01-01T00:00:00",
+               "0001-01-01T00:00:00+09:00", "9999-12-31T23:59:59-09:00",
+               "2024-01-01T00:00:00.1Z", "2024-01-01T00:00:00.123456789Z",
+               "2024-01-01T12:00+00:00", "2024-01-01T00:00:00+00:00:00",
+               "2024-01-01T00:00:00+0000", "2024-01-01T000000+00:00"]
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    for i in range(5000):
+        value = (start + timedelta(seconds=i*137, microseconds=i*311%1000000)).isoformat()
+        samples.extend((value, value.replace("+00:00","Z")))
+    for value in samples:
+        assert main.timestamp(value) == main.timestamp(value, fast=False)

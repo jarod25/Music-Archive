@@ -36,6 +36,7 @@ def benchmark_library_counts():
 def run(count, distinct=3000):
     benchmark_library_counts()
     benchmark_public_timestamps()
+    benchmark_import_timestamps()
     if distinct not in (3000, 100000):
         raise ValueError("Choose 3000 or 100000 track identities")
     artist_count = 500 if distinct == 3000 else 10000
@@ -157,6 +158,23 @@ def benchmark_public_timestamps(count=250000):
             cpu[enabled].append(round((process_time()-c)*1000,3))
         assert results[0] == results[1]
     print("Production timestamp formatting benchmark " + json.dumps(dict(events=count,legacy_ms=wall[False],fast_ms=wall[True],legacy_cpu_ms=cpu[False],fast_cpu_ms=cpu[True])))
+
+
+
+def benchmark_import_timestamps(count=250000):
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    values = [(start + timedelta(seconds=i*30,microseconds=(i%3)*123456)).isoformat() for i in range(count)]
+    values = [value.replace("+00:00","Z") if i%2 else value for i,value in enumerate(values)]
+    cpu, wall = {False: [], True: []}, {False: [], True: []}
+    for order in ((False,True),(True,False)):
+        outputs = []
+        for enabled in order:
+            t, c = perf_counter(), process_time()
+            outputs.append([main.timestamp(value,fast=enabled) for value in values])
+            wall[enabled].append(round((perf_counter()-t)*1000,3))
+            cpu[enabled].append(round((process_time()-c)*1000,3))
+        assert outputs[0] == outputs[1]
+    print("Production import timestamp benchmark " + json.dumps(dict(events=count,legacy_ms=wall[False],fast_ms=wall[True],legacy_cpu_ms=cpu[False],fast_cpu_ms=cpu[True])))
 
 
 if __name__ == "__main__":

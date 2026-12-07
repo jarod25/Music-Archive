@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.109 — narrow history transport and import normalization
+
+- Extend core history projection to audited reducers without album, shuffle or platform dependencies; preserve full rows for other analyses.
+- Use positional SQLite cursors in streamed history and production stats.
+- Reuse validated canonical UTC import timestamps without changing stored timestamps or legacy fingerprints.
+- Extend projection, timestamp parity and CPU benchmarks.
+
 ## 0.7.108 — compact production identity counters
 
 - Store compact positional statistics accumulators and materialize public dictionaries only for top ranking rows.
