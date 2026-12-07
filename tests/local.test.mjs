@@ -2223,3 +2223,17 @@ test("normalized Paris clock reuses only verified hours and preserves DST, date 
         }
     }
 });
+
+
+test("insights hot aggregate reuse preserves scoped repeats, calendar boundaries and metadata",()=>{
+    const start=Date.UTC(2023,11,29),rows=Array.from({length:2400},(_,i)=>({ts:new Date(start+Math.floor(i/3)*21600000).toISOString(),title:"Track "+i%31,artist:i%17?"Artist "+i%7:null,album:"Album "+i%13,uri:i%19?"spotify:track:"+i%31:null,ms:i%29===0?Number.MAX_SAFE_INTEGER:i%13===0?0:i%101+1,skipped:i%3===0?true:i%7===0?null:false,shuffle:i%5===0?true:i%7===0?false:null,platform:["android","windows","ios",null,"other"][i%5]}));
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","America/St_Johns","Asia/Kathmandu"])for(const source of [rows,[...rows].reverse(),[...rows.filter((_,i)=>i%3===1),...rows.filter((_,i)=>i%3!==1)]]){
+        for(const scope of [{},{year:"2024"},{since:"2024-03-30",until:"2024-04-02"},{year:"2025",until:"2024-12-31"},{until:"2024-01-01"}]){
+            const params={tz,...scope};assert.deepEqual(listeningInsights(source,params,true),listeningInsights(source,params,false));
+        }
+    }
+    const repeated=[{ts:"2023-12-31T00:00:00.000Z",uri:"spotify:track:1",title:"Old",artist:"A",ms:1000},{ts:"2024-01-01T00:00:00.000Z",uri:"spotify:track:1",title:"New",artist:"B",ms:2000}];
+    const v=listeningInsights(repeated,{year:"2024"});
+    assert.equal(v.repeat_events,1);assert.equal(v.mean_repeat_gap_ms,86400000);assert.equal(v.months[0].discoveries,0);assert.equal(v.most_replayed[0].name,"New");
+    assert.deepEqual(listeningInsights([],{}),listeningInsights([],{},false));
+});
