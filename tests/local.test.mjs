@@ -2390,3 +2390,25 @@ test("DNA only constructs demanded lists without changing summary, persistence o
         }
     }
 });
+
+
+import {rankedResearchPage} from "../app/static/research-paging.js";
+test("bounded research pages preserve exact totals, stable ties and deep fallback",()=>{
+    const rows=Array.from({length:6000},(_,i)=>({i,score:i%7}));
+    for(const offset of [0,50,150,3999,4096,5990,99999,-1,Infinity])for(const size of [50,200]){
+        const p={offset,_page_size:size},cmp=(a,b)=>b.score-a.score;
+        assert.deepEqual(rankedResearchPage(rows.values(),cmp,p,true),rankedResearchPage(rows.values(),cmp,p,false));
+    }
+});
+test("collection and archaeology bounded candidate pages preserve all summaries",()=>{
+    const rows=Array.from({length:6500},(_,i)=>({ts:new Date(Date.UTC(2019,0,1)+i*86400000).toISOString(),uri:"spotify:track:"+i%5100,title:"Track "+i%5100,artist:"Artist "+i%17,ms:i%11===0?0:1000+i%7}));
+    const p=[{id:1,name:"Collection",tracks:rows.slice(0,4200).map((r,i)=>({...r,added:r.ts,position:i}))}];
+    for(const offset of [0,50,150,4100,9999])for(const mode of ["outside","matched","unobserved"]){
+        const q={mode,offset,_page_size:200};
+        assert.deepEqual(collectionListening(p,rows,q,true),collectionListening(p,rows,q,false));
+    }
+    for(const offset of [0,50,150,4100,9999])for(const mode of ["inactive","rediscovered"])for(const type of ["artists","tracks"]){
+        const q={mode,type,offset,limit:90,_page_size:200};
+        assert.deepEqual(archaeology(rows,q,true),archaeology(rows,q,false));
+    }
+});
