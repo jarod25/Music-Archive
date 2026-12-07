@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.88 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.89 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -534,3 +534,9 @@ For a validated descending journal index within supported calendar bounds, binar
 ## DEV era track ownership (0.7.88)
 
 During musical era assembly, transfer the privately owned first monthly track map into the era and reuse new track records from later months rather than cloning them. Discard sparse monthly track maps when no longer needed. Preserve chronological month order, first metadata, exact sum order and ranking ties. No additional retained cache and no mutation of source events. Compare complete responses with the former copying implementation and benchmark a generated 120k-event, high-cardinality fixture. This reduces intermediate object allocations; peak RSS improvement must be measured rather than assumed.
+
+## Extreme-scale diagnostics (0.7.89)
+
+The independent Extreme scale workflow exercises 10,000,000 actual DEV JSON imports (100,000 distinct tracks, 30-second synthetic timestamp spacing) and the full existing analysis sequence. It records import/analysis memory checkpoints and requires at least 10 GiB of available runner RAM and cgroup allowance before using an 8 GiB Node heap. This is a Node worker-core stress test, not a browser certification or backup test. Run locally on a suitably sized machine with `node --max-old-space-size=8192 tests/benchmark-import.mjs 10000000 100000 dense`.
+
+Separate 25M and 50M tests feed generated rows directly to the real statistics and concentration reducers, with 5-second synthetic spacing and exact expected totals, identity counts, heatmap sums and concentration checks. They do not retain the full archive or perform imports, backups or SQLite operations. Run `node --expose-gc --max-old-space-size=3072 tests/benchmark-streaming-scale.mjs 50000000`. The workflow runs when its benchmark files change, and can be launched manually. Existing 5M DEV/PROD/backup gates remain unchanged. The portable backup limits (600 MiB compressed/input and 2 GiB expanded) remain unchanged; larger full-session restore and 25M/50M retained archives require separate design and verification. Do not extrapolate these tests to browser RAM or supported production capacity.
