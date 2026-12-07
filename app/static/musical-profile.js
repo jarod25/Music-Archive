@@ -31,9 +31,9 @@ function summary(b){
     return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
 }
 const paginate=researchPage;
-export function musicalProfile(events,params={},reuseTracks=true){return consumeResearch(profileReducer(params,reuseTracks),events);}
-export function* profileReducer(params={},reuseTracks=true){
-    const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC");
+export function musicalProfile(events,params={},reuseTracks=true,normalized=false){return consumeResearch(profileReducer(params,reuseTracks,normalized),events);}
+export function* profileReducer(params={},reuseTracks=true,normalized=false){
+    const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC",false,normalized);
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
     const months=new Map(),tracksByMonth=new Map(),representative=mode==="eras"&&params.type!=="transitions"&&params.type!=="drift";
     for(let e=yield;e!==null;e=yield)if(music(e)){
