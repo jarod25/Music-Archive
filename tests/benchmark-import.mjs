@@ -363,3 +363,17 @@ for(const tieSize of [1,8,100]){
     }
     console.log("Journal index order benchmark "+JSON.stringify({events:100000,tie_size:tieSize,sort_ms:old,reverse_runs_ms:fast}));
 }
+
+
+// Compare identical indexed candidates, including dense and selective searches.
+for(const q of ["","Song","Song 999","missing"]){
+    const params={year:"2015",tz:"Europe/Paris",q,offset:50};
+    const old=[],fast=[];
+    function trial(enabled){const t=performance.now(),value=listeningJournal(journalSample,params,true,true,enabled);return {ms:performance.now()-t,value};}
+    assert.deepEqual(trial(false).value,trial(true).value);
+    for(const modes of [[false,true],[true,false]]){
+        const a=trial(modes[0]),b=trial(modes[1]);assert.deepEqual(a.value,b.value);
+        (modes[0]?fast:old).push(a.ms);(modes[1]?fast:old).push(b.ms);
+    }
+    console.log("Local journal interior benchmark "+JSON.stringify({events:journalSample.length,q,prior_ms:old,interior_ms:fast}));
+}
