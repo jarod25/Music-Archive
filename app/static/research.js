@@ -1,7 +1,7 @@
 // Read-only evidence-based research. No network or mutation of source identities.
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
-import {researchPage} from "./research-paging.js";
+import {researchPage,rankedResearchPage} from "./research-paging.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0,DAY=86400000;
 const key=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
@@ -52,8 +52,8 @@ export function* qualityReducer(p,s={},normalized=false){
     for(let i=1;i<observed.length;i++){const a=observed[i-1],b=observed[i],n=idx(b)-idx(a)-1;if(n>0){missing+=n;gaps.push({after:a,before:b,months:n});}}
     return {collection:c,history:h,observed_months:observed.length,unobserved_months:missing,gaps:gaps.slice(0,100),gap_count:gaps.length,genres_available:false,languages_available:false};
 }
-export function collectionListening(p,events,s={}){return consumeResearch(collectionReducer(p,s),events);}
-export function* collectionReducer(p,s={}){
+export function collectionListening(p,events,s={},bounded=true){return consumeResearch(collectionReducer(p,s,bounded),events);}
+export function* collectionReducer(p,s={},bounded=true){
     const items=catalog(scope(p,s)),heard=new Map();let history_events=0,history_ms=0;
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         history_events++;history_ms+=e.ms;const id=key(e);let r=heard.get(id);
@@ -61,15 +61,17 @@ export function* collectionReducer(p,s={}){
         if(e.ts<r.first)r.first=e.ts;if(e.ts>r.last)r.last=e.ts;r.ms+=e.ms;r.plays++;
     }
     const mode=s.mode||"unobserved",q=norm(s.q);if(!["unobserved","matched","outside"].includes(mode))throw Error("Invalid research selection.");
-    let matched=0,matched_ms=0,dated_matches=0,delaySum=0,added_before_observed=0,entries=0;const rows=[];
+    let matched=0,matched_ms=0,dated_matches=0,delaySum=0,added_before_observed=0,entries=0;
+    function* candidates(){
     for(const [id,t] of items){
         entries+=t.entries;const h=heard.get(id);let delay=null;
         if(h){matched++;matched_ms+=h.ms;if(t.added){const diff=Date.parse(t.added)-Date.parse(h.first);delay=Math.trunc(diff/DAY);dated_matches++;delaySum+=delay;if(diff<0)added_before_observed++;}}
-        if((mode==="matched"&&h||mode==="unobserved"&&!h)&&search(t,q))rows.push({...t,added:t.added?.slice(0,10)||null,first:h?.first?.slice(0,10)||null,last:h?.last?.slice(0,10)||null,delay_days:delay,ms:h?.ms||0,plays:h?.plays||0});
+        if((mode==="matched"&&h||mode==="unobserved"&&!h)&&search(t,q))yield {...t,added:t.added?.slice(0,10)||null,first:h?.first?.slice(0,10)||null,last:h?.last?.slice(0,10)||null,delay_days:delay,ms:h?.ms||0,plays:h?.plays||0};
     }
-    if(mode==="outside")for(const [id,h] of heard)if(!items.has(id)&&search(h,q))rows.push({...h,first:h.first.slice(0,10),last:h.last.slice(0,10),added:null,delay_days:null,entries:0});
-    rows.sort((a,b)=>b.ms-a.ms||cmp(a.title,b.title)||cmp(a.id,b.id));
-    return {entries,collection_tracks:items.size,history_tracks:heard.size,history_events,history_ms,matched,matched_ms,unobserved:items.size-matched,outside:heard.size-matched,dated_matches,mean_signed_delay_days:dated_matches?delaySum/dated_matches:null,added_before_observed,...page(rows,s)};
+    if(mode==="outside")for(const [id,h] of heard)if(!items.has(id)&&search(h,q))yield {...h,first:h.first.slice(0,10),last:h.last.slice(0,10),added:null,delay_days:null,entries:0};
+    }
+    const resultPage=rankedResearchPage(candidates(),(a,b)=>b.ms-a.ms||cmp(a.title,b.title)||cmp(a.id,b.id),s,bounded);
+    return {entries,collection_tracks:items.size,history_tracks:heard.size,history_events,history_ms,matched,matched_ms,unobserved:items.size-matched,outside:heard.size-matched,dated_matches,mean_signed_delay_days:dated_matches?delaySum/dated_matches:null,added_before_observed,...resultPage};
 }
 export function genealogy(p,s={}){
     const selected=pick(p,s.id);if(!selected)return {selected:null,unique:0,exclusive:0,shared:0,relations:[],relation_count:0,...page([],s)};
@@ -121,8 +123,8 @@ export function chronological(events){
     if(Array.isArray(events)){let ready=true;for(let i=1;i<events.length;i++)if(events[i].ts<events[i-1].ts){ready=false;break;}if(ready)return events;}
     const rows=[...events];let ready=true;for(let i=1;i<rows.length;i++)if(rows[i].ts<rows[i-1].ts){ready=false;break;}if(!ready)rows.sort((a,b)=>cmp(a.ts,b.ts));return rows;
 }
-export function archaeology(events,s={}){return consumeResearch(archaeologyReducer(s),chronological(events));}
-export function* archaeologyReducer(s={}){
+export function archaeology(events,s={},bounded=true){return consumeResearch(archaeologyReducer(s,bounded),chronological(events));}
+export function* archaeologyReducer(s={},bounded=true){
     const days=Number(s.limit||180),mode=s.mode||"rediscovered",q=norm(s.q),artistMode=s.type==="artists";
     if(![90,180,365,730].includes(days)||!["rediscovered","inactive"].includes(mode))throw Error("Invalid research selection.");
     const map=new Map();let first=null,last=null;
@@ -133,13 +135,15 @@ export function* archaeologyReducer(s={}){
         const gap=at-r.last;if(gap>=days*DAY){r.returns++;if(gap>r.gap){r.gap=gap;r.gap_end=at;}}
         r.last=at;r.plays++;r.ms+=e.ms;
     }
-    const date=ms=>ms===null?null:new Date(ms).toISOString().slice(0,10),rows=[];let rediscovered=0,inactive=0;
+    const date=ms=>ms===null?null:new Date(ms).toISOString().slice(0,10);let rediscovered=0,inactive=0;
+    function* candidates(){
     for(const r of map.values()){
         const absence=Math.floor((last-r.last)/DAY);if(r.returns)rediscovered++;if(absence>=days)inactive++;
-        if((mode==="rediscovered"?r.returns>0:absence>=days)&&search(r,q))rows.push({id:r.id,title:r.title,artist:r.artist,first:date(r.first),last:date(r.last),plays:r.plays,ms:r.ms,returns:r.returns,gap_days:Math.floor(r.gap/DAY),gap_end:date(r.gap_end),inactive_days:absence});
+        if((mode==="rediscovered"?r.returns>0:absence>=days)&&search(r,q))yield {id:r.id,title:r.title,artist:r.artist,first:date(r.first),last:date(r.last),plays:r.plays,ms:r.ms,returns:r.returns,gap_days:Math.floor(r.gap/DAY),gap_end:date(r.gap_end),inactive_days:absence};
     }
-    rows.sort((a,b)=>(mode==="rediscovered"?b.gap_days-a.gap_days:b.inactive_days-a.inactive_days)||cmp(a.title,b.title)||cmp(a.id,b.id));
-    return {threshold_days:days,first:date(first),last:date(last),identities:map.size,rediscovered,inactive,...page(rows,s)};
+    }
+    const resultPage=rankedResearchPage(candidates(),(a,b)=>(mode==="rediscovered"?b.gap_days-a.gap_days:b.inactive_days-a.inactive_days)||cmp(a.title,b.title)||cmp(a.id,b.id),s,bounded);
+    return {threshold_days:days,first:date(first),last:date(last),identities:map.size,rediscovered,inactive,...resultPage};
 }
 export function timeMachine(events,s={}){return consumeResearch(timeMachineReducer(s),events);}
 export function* timeMachineReducer(s={}){
