@@ -503,3 +503,15 @@ for(const tz of ["Asia/Tokyo","Europe/Paris"]){
     }
     console.log("Journal bulk interior benchmark "+JSON.stringify({events:journalSample.length,tz,legacy_ms:old,bulk_ms:bulk}));
 }
+
+
+const annualPageFixture=Array.from({length:120000},(_,i)=>({ts:new Date(Date.UTC(2020+Math.floor(i/40000),0,1)+i%40000*600000).toISOString(),uri:"spotify:track:"+i,title:"Track "+i,artist:"Artist "+i%500,album:"Album",ms:i%101+1}));
+{
+    const p={type:"tracks",scope:"all",sort:"share"},old=[],bounded=[];
+    for(const order of [[false,true],[true,false]]){
+        const results=[];
+        for(const enabled of order){const t=performance.now();results.push(annualRankingHistory(annualPageFixture,p,true,enabled));(enabled?bounded:old).push(performance.now()-t);}
+        assert.deepEqual(results[0],results[1]);
+    }
+    console.log("Annual bounded summary page benchmark "+JSON.stringify({events:annualPageFixture.length,legacy_ms:old,bounded_ms:bounded}));
+}

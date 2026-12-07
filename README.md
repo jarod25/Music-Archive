@@ -616,3 +616,5 @@ Collection listening and archaeology stream candidate rows into an exact stable 
 ## Timestamp and journal hot paths (0.7.107)
 
 Canonical UTC timestamps retain Python datetime validation but reuse their formatted date/time prefix for milliseconds transport. Other timestamp forms retain the previous formatter. Local journal pages without text searches count guaranteed interior UTC days directly from binary-search bounds and project only the page; uncertain boundary days retain exact IANA conversion. Same-run parity and CPU/timing benchmarks cover both paths.
+
+The same release also retains only identity markers for out-of-collection tracks when their metadata cannot appear in the requested view, and uses stable bounded ranking selection for shallow annual ranking pages and artist search options. Counts, canonical metadata and exact rank ordering remain unchanged.

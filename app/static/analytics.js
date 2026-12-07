@@ -197,8 +197,8 @@ export function* rankingComparisonReducer(params={}){
 // Annual rankings are calculated from all positive-duration events, before any top-N truncation.
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
-export function annualRankingHistory(events,params={},scopeAggregates=true){return consumeResearch(annualRankingReducer(params,scopeAggregates),events);}
-export function* annualRankingReducer(params={},scopeAggregates=true){
+export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries),events);}
+export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
@@ -241,7 +241,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true){
     }
     // Search all entities heard in the selected years when requested, not only top members.
     if(scope==="all"||q||entity)for(const y of years)for(const id of annual.get(y.year)?.items?.keys()||[])candidates.add(id);
-    const query=q.trim().toLowerCase(),summaries=[];
+    const query=q.trim().toLowerCase();
     let detail=null;
     function summarize(id,withTimeline=false){
         const item=catalog.get(id);
@@ -278,21 +278,29 @@ export function* annualRankingReducer(params={},scopeAggregates=true){
         if(!Array.isArray(selected)||selected.length>6||selected.some(v=>typeof v!=="string"||v.length>2000))throw Error("Invalid artist selection");
         const chosen=[...new Set(selected)];
         const ids=new Set();for(const y of years)for(const id of annual.get(y.year)?.items?.keys()||[])ids.add(id);
-        const options=[...ids].filter(id=>id.toLowerCase().includes(query)).sort((a,b)=>orderedText(a,b)).slice(0,50);
+        function* matching(){for(const id of ids)if(id.toLowerCase().includes(query))yield id;}
+        const options=boundedSummaries?stableBestRows(matching(),orderedText,50):[...matching()].sort(orderedText).slice(0,50);
         return {years,options,series:chosen.filter(id=>catalog.has(id)).map(id=>summarize(id,true)),coverage_start:first,coverage_end:last};
     }
-    for(const id of candidates){
-        const item=catalog.get(id);
-        if(entity===id)detail=summarize(id,true);
-        if((item.name+" "+(item.artist||"")).toLowerCase().includes(query)){
-            const row=summarize(id);
-            if(row.heard_years&&(scope==="all"||query||row.top_years))summaries.push(row);
+    let total=0;
+    function* matchingSummaries(){
+        for(const id of candidates){
+            const item=catalog.get(id);
+            if(entity===id)detail=summarize(id,true);
+            if((item.name+" "+(item.artist||"")).toLowerCase().includes(query)){
+                const row=summarize(id);
+                if(row.heard_years&&(scope==="all"||query||row.top_years)){total++;yield row;}
+            }
         }
     }
     const asc=v=>v??Infinity;
     const ordering={best:(a,b)=>asc(a.best_rank)-asc(b.best_rank),years:(a,b)=>b.top_years-a.top_years,streak:(a,b)=>b.longest_streak-a.longest_streak,returns:(a,b)=>b.returns-a.returns,recent:(a,b)=>asc(a.recent_rank)-asc(b.recent_rank),share:(a,b)=>(b.peak_share??-1)-(a.peak_share??-1),name:(a,b)=>orderedText(a.name,b.name)};
-    summaries.sort((a,b)=>ordering[sort](a,b)||orderedText(a.name,b.name)||orderedText(a.id,b.id));
-    return {years,rows:summaries.slice(offset,offset+pageSize),total:summaries.length,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
+    const compare=(a,b)=>ordering[sort](a,b)||orderedText(a.name,b.name)||orderedText(a.id,b.id);
+    const end=Math.floor(offset+pageSize);
+    const summaries=boundedSummaries&&Number.isSafeInteger(end)&&end<=4096
+        ?stableBestRows(matchingSummaries(),compare,end)
+        :[...matchingSummaries()].sort(compare);
+    return {years,rows:summaries.slice(offset,offset+pageSize),total,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
         observed_years:years.filter(y=>y.observed).length};
 }
 

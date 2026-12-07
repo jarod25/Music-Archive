@@ -2425,3 +2425,24 @@ test("bulk local journal interior counts and pages match the per-row scan",()=>{
         }
     }
 });
+
+
+test("collection summaries retain only necessary outside history metadata",()=>{
+    const rows=Array.from({length:12000},(_,i)=>({ts:new Date(Date.UTC(2020,0,1)+i*86400000).toISOString(),uri:i%7?"spotify:track:"+i%9100:null,title:"Track "+i%9100,artist:"Artist "+i%31,ms:i%11===0?0:1000+i%7}));
+    const p=[{id:1,name:"Collection",tracks:rows.slice(0,200).map(r=>({...r,added:r.ts}))}];
+    for(const source of [rows,[...rows].reverse()])for(const playlists of [p,[]])for(const mode of ["unobserved","matched","outside"])for(const q of ["","track 1"]){
+        const params={mode,q,offset:50,_page_size:200};
+        assert.deepEqual(collectionListening(playlists,source,params,true,true),collectionListening(playlists,source,params,true,false));
+    }
+});
+test("annual ranking bounded summary pages and artist options match full stable sort",()=>{
+    const rows=Array.from({length:9000},(_,i)=>({ts:new Date(Date.UTC(2019+Math.floor(i/3000),0,1)+i%3000*600000).toISOString(),uri:"spotify:track:"+i%5100,title:"Track "+i%5100,artist:"Artist "+i%500,album:"Album "+i%30,ms:i%19===0?0:i%37+1}));
+    for(const sort of ["best","years","streak","returns","recent","share","name"])for(const offset of [0,24,100,25.5,4000,4100,9000,Infinity]){
+        const p={type:"tracks",scope:"all",sort,offset,entity:"spotify:track:5",from_year:"2019",to_year:"2021"};
+        assert.deepEqual(annualRankingHistory(rows,p,true,true),annualRankingHistory(rows,p,true,false));
+    }
+    for(const q of ["","artist 1","missing"]){
+        const p={kind:"multi-artists",type:"artists",q,selected:'["Artist 5","Artist 4"]'};
+        assert.deepEqual(annualRankingHistory(rows,p,true,true),annualRankingHistory(rows,p,true,false));
+    }
+});
