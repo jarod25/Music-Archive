@@ -377,3 +377,18 @@ for(const q of ["","Song","Song 999","missing"]){
     }
     console.log("Local journal interior benchmark "+JSON.stringify({events:journalSample.length,q,prior_ms:old,interior_ms:fast}));
 }
+
+
+import {musicalProfile} from "../app/static/musical-profile.js";
+// Generate rows on demand so the comparison does not retain a second event fixture.
+function* profileFixture(){
+    for(let month=0;month<12;month++)for(let i=0;i<10000;i++)yield {ts:new Date(Date.UTC(2024,month,1+i%27,0,i)).toISOString(),title:"Track "+i,artist:"Artist "+i%100,uri:"spotify:track:"+(i%4===0?i:month+"-"+i),ms:1000+i%17};
+}
+const profileOld=[],profileOwned=[];
+function profileTrial(reuse){const t=performance.now(),value=musicalProfile(profileFixture(),{mode:"eras",tz:"UTC"},reuse);return {ms:performance.now()-t,value};}
+assert.deepEqual(profileTrial(false).value,profileTrial(true).value);
+for(const modes of [[false,true],[true,false]]){
+    const a=profileTrial(modes[0]),b=profileTrial(modes[1]);assert.deepEqual(a.value,b.value);
+    (modes[0]?profileOwned:profileOld).push(a.ms);(modes[1]?profileOwned:profileOld).push(b.ms);
+}
+console.log("Profile track ownership benchmark "+JSON.stringify({events:120000,copy_ms:profileOld,owned_ms:profileOwned}));
