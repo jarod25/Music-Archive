@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.87 — local journal interior range
+
+- Skip local-day conversion for guaranteed interior UTC dates and nonmatching search text on a trusted journal index.
+- Retain exact local filtering at period boundaries and the calendar-extreme fallback.
+- Compare complete results against the prior indexed scan and benchmark dense and selective searches.
+
 ## 0.7.86 — avoid doomed chronological speculation
 
 - Skip ordered speculative reducers when the DEV store is known unordered and no chronological index exists.
