@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.90 — direct calendar counters
+
+- Reuse direct day/week/month/year aggregation references on normalized history instead of repeated calendar map lookups.
+- Preserve per-event addition order, exact scopes and legacy fallback.
+- Add complete parity tests and same-run calendar counter benchmark.
+
 ## 0.7.89 — extreme-scale diagnostics
 
 - Add a separate 10M-event actual DEV import and analysis job with dense synthetic history and RSS/heap checkpoints.
