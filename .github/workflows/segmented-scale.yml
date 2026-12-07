@@ -1,0 +1,48 @@
+name: Segmented archive scale
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/segmented-scale.yml'
+      - 'tests/benchmark-segmented-store.mjs'
+      - 'app/static/event-store.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: segmented-scale-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: |
+          node --expose-gc --max-old-space-size=3072 tests/benchmark-segmented-store.mjs 1000000 compact
+          node --expose-gc --max-old-space-size=3072 tests/benchmark-segmented-store.mjs 1000000 segmented
+  retained-25m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Check runner memory
+        run: |
+          free -m
+          available=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+          if [ "$available" -lt 13631488 ]; then echo "::error::25M retained stress requires at least 13 GiB available RAM"; exit 1; fi
+          if [ -f /sys/fs/cgroup/memory.max ]; then
+            limit=$(cat /sys/fs/cgroup/memory.max)
+            if [ "$limit" != max ] && [ "$limit" -lt 13958643712 ]; then echo "::error::Insufficient cgroup memory limit"; exit 1; fi
+          fi
+      - name: Import and retain 25M events using the experimental store
+        run: node --expose-gc --max-old-space-size=11264 tests/benchmark-segmented-store.mjs 25000000 segmented

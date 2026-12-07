@@ -2148,3 +2148,57 @@ test("direct calendar counter references preserve complete stats and floating ad
     const zero=rows.map(r=>({...r,ms:0}));
     assert.deepEqual(statsForMetrics(zero,[],[],[],{tz:"UTC"},true,true,null,null,true,true),statsForMetrics(zero,[],[],[],{tz:"UTC"},true,true,null,null,true,false));
 });
+
+
+test("segmented packed store splits digest prefixes, preserves insertion order and replaces in place",()=>{
+    const actual=new CompactEventStore({segmented:true,leafLimit:64}),reference=new CompactEventStore();
+    const count=65540;
+    for(let i=0;i<count;i++){
+        // Deliberately share 29 leading bytes to exercise repeated prefix splits.
+        const id=i.toString(16).padStart(64,"0"),row={ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),title:"Track "+i,ms:i};
+        actual.set(id,row);reference.set(id,row);
+    }
+    assert.equal(actual.size,count);assert.equal(actual.chronological,true);
+    for(const i of [0,63,64,65535,65536,65539]){
+        const id=i.toString(16).padStart(64,"0");
+        assert.deepEqual(actual.get(id),reference.get(id));assert.equal(actual.has(id),true);
+    }
+    assert.equal(actual.getPacked("invalid"),undefined);
+    const id="0".repeat(64),replacement={ts:"2025-01-01T00:00:00.000Z",title:"Changed",ms:2};
+    actual.set(id,replacement);reference.set(id,replacement);
+    assert.equal(actual.size,count);assert.equal(actual.chronological,false);
+    assert.deepEqual([...actual.values()],[...reference.values()]);
+    actual.clear();assert.equal(actual.size,0);assert.equal(actual.chronological,true);
+    assert.equal(actual.has(id),false);
+    actual.set(id,replacement);assert.equal(actual.values().next().value.title,"Changed");
+});
+
+test("segmented packed staging, deduplication, analytics and portable restore match the default store",async()=>{
+    const actual=new CompactEventStore({segmented:true,leafLimit:4}),reference=new CompactEventStore();
+    const source=Array.from({length:800},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+Math.floor(i/3)*1000).toISOString(),ms_played:i%17,master_metadata_track_name:"Song "+i%23,master_metadata_album_artist_name:"Artist "+i%7,spotify_track_uri:"spotify:track:"+i%23,platform:"windows"}));
+    for(const rows of [source.slice(0,450),source.slice(300),source.slice(0,20),[{...source[0],ts:"2023-12-31T00:00:00Z"}]]){
+        const raw=JSON.stringify(rows),a=await collectHistory(raw,actual,undefined,undefined,undefined,true,true,{compactRows:true}),b=await collectHistory(raw,reference,undefined,undefined,undefined,true,true,{compactRows:true});
+        assert.equal(a.duplicates,b.duplicates);assert.equal(a.excluded,b.excluded);
+        assert.deepEqual([...a.staged.keys()],[...b.staged.keys()]);
+        const row=a.staged.values().next().value;
+        if(a.staged.size){actual.commitStaged(a.staged);reference.commitStaged(b.staged);}
+        if(row)assert.strictEqual(actual.getPacked(row.digest),row);
+        assert.equal(actual.chronological,reference.chronological);
+    }
+    const before=[...actual.values()];
+    const valid=await collectHistory(JSON.stringify([{...source[0],ts:"2025-01-01T00:00:00Z"}]),actual,undefined,undefined,undefined,true,true,{compactRows:true});
+    const invalid=new Map(valid.staged);invalid.set("invalid",{});
+    assert.throws(()=>actual.commitStaged(invalid),/Invalid staged event/);
+    assert.deepEqual([...actual.values()],before);
+    assert.deepEqual([...actual.values()],[...reference.values()]);
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"]){
+        const query={tz};
+        assert.deepEqual(statsForMetrics(actual.values(),[],[],[],query,true,true),statsForMetrics(reference.values(),[],[],[],query,true,true));
+        assert.deepEqual(listeningJournal(sortJournalRows([...actual.values()],actual.chronological),query,true,true),listeningJournal(sortJournalRows([...reference.values()],reference.chronological),query,true,true));
+    }
+    const backup=makeBackup({events:actual.values(),playlists:[],wrapped:[],albums:[],snapshots:[]});
+    const restored=await validateBackup(backup,{asMap:true,eventStore:new CompactEventStore({segmented:true,leafLimit:4})});
+    assert.deepEqual([...restored.events.values()].map(e=>e.toJSON()),before.map(e=>e.toJSON()));
+    const dup=await collectHistory(JSON.stringify(source),restored.events,undefined,undefined,undefined,true,true,{compactRows:true});
+    assert.equal(dup.duplicates,source.length);assert.equal(dup.staged.size,0);
+});
