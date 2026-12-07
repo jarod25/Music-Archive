@@ -2356,3 +2356,25 @@ test("annual ranking scoped aggregates preserve global metadata, coverage, detai
         assert.deepEqual(annualRankingHistory([],p,true),annualRankingHistory([],p,false));
     }
 });
+
+
+import {stableBestRows} from "../app/static/best-rows.js";
+test("stable bounded rankings match native stable sort even at cutoff ties",()=>{
+    const rows=Array.from({length:12000},(_,i)=>({id:i,ms:(i*37)%7,name:["B","A","日本語","A"][i%4]}));
+    for(const source of [rows,[...rows].reverse(),rows.slice(0,17),[]]){
+        for(const cmp of [(a,b)=>b.ms-a.ms,(a,b)=>b.ms-a.ms||a.name.localeCompare(b.name),()=>0]){
+            for(const limit of [0,1,5,25,100,12001]){
+                assert.deepEqual(stableBestRows(source.values(),cmp,limit),[...source].sort(cmp).slice(0,limit));
+            }
+        }
+    }
+    assert.throws(()=>stableBestRows(rows,()=>0,-1));
+});
+test("fixed research lists preserve first-observed order at equal scores",()=>{
+    const events=Array.from({length:180},(_,i)=>({ts:new Date(Date.UTC(2024,0,1)+i*1000).toISOString(),title:"Same",artist:"X",album:"Same",uri:"spotify:track:"+i,ms:1000}));
+    const history=historyAnalysis(events,[],{tz:"UTC"}),entity=entityAnalysis(events,{type:"artists",entity:"X"}),insights=listeningInsights(events),summary=recap(events,{start_a:"2024-01-01",end_a:"2024-01-01"});
+    assert.deepEqual(history.replayed,historyAnalysis(events.slice(0,100),[],{tz:"UTC"}).replayed);
+    assert.deepEqual(entity.top_tracks,entityAnalysis(events.slice(0,30),{type:"artists",entity:"X"}).top_tracks);
+    assert.deepEqual(insights.most_replayed,listeningInsights(events.slice(0,25)).most_replayed);
+    assert.deepEqual(summary.tracks,recap(events.slice(0,5),{start_a:"2024-01-01",end_a:"2024-01-01"}).tracks);
+});
