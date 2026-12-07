@@ -6,7 +6,9 @@ import {timestamp,collectHistory,statsForMetrics} from "../app/static/local-core
 const count=Number(process.argv[2]||100000),chunkSize=25000,distinct=Number(process.argv[3]||3000);
 if(![3000,100000].includes(distinct))throw Error("Choose 3000 or 100000 track identities");
 const artistCount=distinct===3000?500:10000;
-if(!Number.isSafeInteger(count)||count<1||count>5000000)throw Error("Choose 1 to 5000000 events");
+const stress=process.argv[4]==="dense";
+if(!Number.isSafeInteger(count)||count<1||count>(stress?10000000:5000000))throw Error("Choose 1 to 5000000 events, or up to 10000000 with dense mode");
+const eventInterval=stress?30000:600000,eventsPerDay=86400000/eventInterval;
 const start=Date.UTC(2015,0,1);
 function referenceTimestamp(v){
     if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}/.test(v))return null;
@@ -26,11 +28,12 @@ const baseline=process.memoryUsage().rss,t0=performance.now();
 let imported=0,bytes=0,importMs=0,duplicateMs=0,changedDuplicateMs=0;
 for(let i=0;i<count;i+=chunkSize){
     const records=Array.from({length:Math.min(chunkSize,count-i)},(_,j)=>{
-        const n=i+j;return {ts:new Date(start+n*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+n%distinct,master_metadata_album_artist_name:"Artist "+n%artistCount,master_metadata_album_album_name:"Album",spotify_track_uri:"spotify:track:"+n%distinct,skipped:false,conn_country:"FR"};
+        const n=i+j;return {ts:new Date(start+n*eventInterval).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+n%distinct,master_metadata_album_artist_name:"Artist "+n%artistCount,master_metadata_album_album_name:"Album",spotify_track_uri:"spotify:track:"+n%distinct,skipped:false,conn_country:"FR"};
     });
     const blob=new Blob([JSON.stringify(records)]);bytes+=blob.size;
     const before=performance.now(),a=await memoryApi("import?filename=history.json",{method:"POST",body:blob});importMs+=performance.now()-before;
     imported+=a.plays;assert.equal(a.plays,records.length);
+    if(stress&&(imported%1000000===0||imported===count))console.log("Stress import checkpoint "+JSON.stringify({events:imported,elapsed_ms:Math.round(importMs),rss_mib:Math.round(process.memoryUsage().rss/1048576),heap_mib:Math.round(process.memoryUsage().heapUsed/1048576),peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
     if(i===0){
         const t=performance.now(),b=await memoryApi("import?filename=history.json",{method:"POST",body:blob});duplicateMs=performance.now()-t;assert.equal(b.plays,0);assert.equal(b.duplicates,records.length);
         const differentBytes=new Blob([blob,"\n"]),u=performance.now(),d=await memoryApi("import?filename=history.json",{method:"POST",body:differentBytes});changedDuplicateMs=performance.now()-u;assert.equal(d.plays,0);assert.equal(d.duplicates,records.length);
@@ -39,7 +42,7 @@ for(let i=0;i<count;i+=chunkSize){
 const before=performance.now(),stats=await memoryApi("stats"),statsMs=performance.now()-before;
 assert.equal(imported,count);assert.equal(stats.events,count);assert.equal(stats.total_ms,count*1000);
 const importPeak=Math.round(process.resourceUsage().maxRSS/1024),importRetained=Math.round(process.memoryUsage().rss/1048576);
-async function timed(path,check){const t=performance.now(),value=await memoryApi(path);check(value);return Math.round(performance.now()-t);}
+async function timed(path,check){const t=performance.now(),value=await memoryApi(path);check(value);const ms=Math.round(performance.now()-t);if(stress)console.log("Stress analysis checkpoint "+JSON.stringify({path,ms,rss_mib:Math.round(process.memoryUsage().rss/1048576),heap_mib:Math.round(process.memoryUsage().heapUsed/1048576),peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));return ms;}
 // Reimport changed bytes with identical normalized events after computing stats.
 const noOpBefore=await memoryApi("stats");
 const noOpStart=performance.now();
@@ -53,13 +56,13 @@ const parisMs=await timed("stats?tz=Europe%2FParis",v=>assert.equal(v.total_ms,c
 const journalMs=await timed("analysis?kind=journal",v=>{assert.equal(v.total,count);assert.equal(v.rows.length,Math.min(count,50));});
 const journalPageMs=await timed("analysis?kind=journal&offset=50",v=>assert.equal(v.total,count));
 const journalFarPageMs=await timed("analysis?kind=journal&offset="+Math.max(0,count-50),v=>assert.equal(v.total,count));
-const firstYearCount=Math.min(count,365*144);
+const firstYearCount=Math.min(count,365*eventsPerDay);
 const journalYearMs=await timed("analysis?kind=journal&year=2015",v=>assert.equal(v.total,firstYearCount));
 const journalYearPageMs=await timed("analysis?kind=journal&year=2015&offset=50",v=>assert.equal(v.total,firstYearCount));
-const journalDayMs=await timed("analysis?kind=journal&since=2015-01-01&until=2015-01-01",v=>assert.equal(v.total,Math.min(count,144)));
+const journalDayMs=await timed("analysis?kind=journal&since=2015-01-01&until=2015-01-01",v=>assert.equal(v.total,Math.min(count,eventsPerDay)));
 const journalSearchMs=await timed("analysis?kind=journal&q=Song",v=>assert.equal(v.total,count));
 const journalSearchPageMs=await timed("analysis?kind=journal&q=Song&offset=50",v=>assert.equal(v.total,count));
-const tokyoFirstDay=Math.min(count,90);
+const tokyoFirstDay=Math.min(count,eventsPerDay*15/24);
 const journalTokyoMs=await timed("analysis?kind=journal&tz=Asia%2FTokyo&since=2015-01-01&until=2015-01-01",v=>assert.equal(v.total,tokyoFirstDay));
 const journalTokyoPageMs=await timed("analysis?kind=journal&tz=Asia%2FTokyo&since=2015-01-01&until=2015-01-01&offset=50",v=>assert.equal(v.total,tokyoFirstDay));
 const insightsMs=await timed("analysis?kind=insights",v=>assert.equal(v.plays,count));
@@ -70,8 +73,10 @@ const profileMs=await timed("analysis?kind=musical-profile&mode=eras",v=>assert.
 const chaosMs=await timed("analysis?kind=musical-chaos&mode=listening",v=>{assert.equal(v.entries,count);assert.equal(v.transitions,count-1);});
 const lifecycleMs=await timed("analysis?kind=lifecycle&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
 const concentrationMs=await timed("analysis?kind=concentration&mode=tracks",v=>{assert.equal(v.events,count);assert.equal(v.identities,Math.min(count,distinct));});
-console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),first_chunk_changed_bytes_reimport_ms:Math.round(changedDuplicateMs),stats_ms:Math.round(statsMs),noop_import_ms:noOpImportMs,noop_stats_ms:noOpStatsMs,tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,journal_year_ms:journalYearMs,journal_year_page_ms:journalYearPageMs,journal_day_ms:journalDayMs,journal_search_ms:journalSearchMs,journal_search_page_ms:journalSearchPageMs,journal_tokyo_ms:journalTokyoMs,journal_tokyo_page_ms:journalTokyoPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
+console.log("Import benchmark "+JSON.stringify({events:count,distinct_track_fixture:distinct,event_interval_ms:eventInterval,bytes,import_ms:Math.round(importMs),first_chunk_reimport_ms:Math.round(duplicateMs),first_chunk_changed_bytes_reimport_ms:Math.round(changedDuplicateMs),stats_ms:Math.round(statsMs),noop_import_ms:noOpImportMs,noop_stats_ms:noOpStatsMs,tokyo_stats_ms:tokyoMs,tokyo_metric_switch_ms:metricSwitchMs,paris_stats_ms:parisMs,journal_ms:journalMs,journal_page_ms:journalPageMs,journal_far_page_ms:journalFarPageMs,journal_year_ms:journalYearMs,journal_year_page_ms:journalYearPageMs,journal_day_ms:journalDayMs,journal_search_ms:journalSearchMs,journal_search_page_ms:journalSearchPageMs,journal_tokyo_ms:journalTokyoMs,journal_tokyo_page_ms:journalTokyoPageMs,insights_ms:insightsMs,quality_ms:qualityMs,collection_ms:collectionMs,archaeology_ms:archaeologyMs,profile_ms:profileMs,chaos_ms:chaosMs,lifecycle_ms:lifecycleMs,concentration_ms:concentrationMs,total_ms:Math.round(performance.now()-t0),baseline_rss_mib:Math.round(baseline/1048576),peak_rss_mib:importPeak,retained_rss_mib:importRetained,all_queries_peak_rss_mib:Math.round(process.resourceUsage().maxRSS/1024)}));
 clearMemory();
+// Isolate the 10M full-session stress measurement from the microbenchmarks.
+if(stress)process.exit(0);
 
 // Compare the two parser paths on the same input after reporting full-import RSS.
 const sample=JSON.stringify(Array.from({length:25000},(_,i)=>({ts:new Date(start+i*600000).toISOString(),ms_played:1000,master_metadata_track_name:"Song "+i%distinct,master_metadata_album_artist_name:"Artist "+i%artistCount,spotify_track_uri:"spotify:track:"+i%distinct})));
