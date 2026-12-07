@@ -403,8 +403,8 @@ export function playlistDetail(p,q="",limit=100,offset=0,knownGrowth=null){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory,chronological);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory,chronological,calendarRefs);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -441,7 +441,7 @@ export function libraryCounts(playlists){
     }
     return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -452,6 +452,11 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
     const heat=Array.from({length:7},()=>Array(24).fill(0));
     let total=0,count=0,positive=0,skips=0,known=0,start=null,end=null;
     const dayCache=new Map(),yearFilter=year==="all"?null:Number(year);
+    const direct=normalized&&reuseDay&&calendarRefs;
+    // Calendar counters are private to this calculation. A day holds direct
+    // references to its week, month and year counters, not copied totals.
+    // Each counter still receives every addition in the original event order.
+    function counter(map,key){let v=map.get(key);if(!v){v={ms:0};map.set(key,v);}return v;}
     // Reuse composite album keys without retaining a second unbounded identity map.
     let prevArtist,prevAlbum,prevAlbumKey;
     // Keep only the most recent local day's metadata on the hot path.
@@ -511,20 +516,27 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
         const artist=r.artist||"Unknown artist",album=r.album||"Unknown album";
         if(artist!==prevArtist||album!==prevAlbum){prevArtist=artist;prevAlbum=album;prevAlbumKey=JSON.stringify([artist,album]);}
         add(artists,artist,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,prevAlbumKey,album,r.ms,artist);
-        let clock=previousClock||dayCache.get(day);
-        if(!clock){clock={week:isoWeek(day),weekday:(new Date(day+"T00:00:00Z").getUTCDay()+6)%7,month:day.slice(0,7)};dayCache.set(day,clock);}
+        let clock=previousClock||(direct?days:dayCache).get(day);
+        if(!clock){
+            const week=isoWeek(day),weekday=(new Date(day+"T00:00:00Z").getUTCDay()+6)%7,month=day.slice(0,7);
+            if(direct){clock={ms:0,weekday,monthCounter:counter(months,month),yearCounter:counter(years,y),weekCounter:counter(weeks,week)};days.set(day,clock);}
+            else{clock={week,weekday,month};dayCache.set(day,clock);}
+        }
         if(reuseDay)previousClock=clock;
-        addCount(days,day,r.ms);addCount(months,clock.month,r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);addCount(countries,r.country||"??",r.ms);
+        if(direct){clock.ms+=r.ms;clock.monthCounter.ms+=r.ms;clock.yearCounter.ms+=r.ms;clock.weekCounter.ms+=r.ms;}
+        else{addCount(days,day,r.ms);addCount(months,clock.month,r.ms);addCount(years,y,r.ms);addCount(weeks,clock.week,r.ms);}
+        addCount(countries,r.country||"??",r.ms);
         heat[clock.weekday][Number(local.slice(11,13))]+=r.ms;
     }
     const top=(m,rank)=>bestRows(m.values(),(a,b)=>b[rank]-a[rank]||codeSort(a.name,b.name)||codeSort(a.key,b.key));
-    const record=m=>{let best=null;for(const [label,ms] of m)if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};return best;};
+    const calendarSeries=m=>direct?[...m].sort(([a],[b])=>a.localeCompare(b)).map(([label,v])=>({label,ms:v.ms})):sortedSeries(m);
+    const record=m=>{let best=null;for(const [label,v] of m){const ms=direct?v.ms:v;if(!best||ms>best.ms||(ms===best.ms&&label<best.label))best={label,ms};}return best;};
     const library=knownLibrary??libraryCounts(playlists);
     const common={wrapped:[...wrapped].sort((a,b)=>a.year-b.year),available_years:[...allYears].sort((a,b)=>Number(a)-Number(b)),
         events:count,positive_events:positive,total_ms:total,unique_tracks:tracks.size,unique_artists:artists.size,
         ...library,saved_albums:savedAlbums.length,
-        history_start:start,history_end:end,until,since,days:sortedSeries(days),
-        months:sortedSeries(months),years:sortedSeries(years),countries:sortedSeries(countries),records:{day:record(days),week:record(weeks),month:record(months),year:record(years)},
+        history_start:start,history_end:end,until,since,days:calendarSeries(days),
+        months:calendarSeries(months),years:calendarSeries(years),countries:sortedSeries(countries),records:{day:record(days),week:record(weeks),month:record(months),year:record(years)},
         skip_rate:known?skips/known:null,heat,tz};
     const ranked=rank=>({...common,artists:top(artists,rank),tracks:top(tracks,rank),albums:top(albums,rank)});
     return both?{ms:ranked("ms"),plays:ranked("plays")}:ranked(metric);
