@@ -1,0 +1,9 @@
+# Optional single-host resource limits. Apply together with compose.yaml.
+# Values are configurable; they are not a measured capacity guarantee.
+services:
+  music-archive:
+    cpus: "${MUSIC_ARCHIVE_CPUS:-1.0}"
+    mem_limit: "${MUSIC_ARCHIVE_MEMORY_LIMIT:-1536m}"
+    environment:
+      MUSIC_ARCHIVE_ANALYSIS_SLOTS: "1"
+      MUSIC_ARCHIVE_NODE_HEAP_MIB: "${MUSIC_ARCHIVE_NODE_HEAP_MIB:-1024}"
