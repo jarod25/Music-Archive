@@ -14,9 +14,9 @@
 
 ## 0.7.83 — collection summary reuse
 
-- Calculate playlist duration, first addition and distinct identities together, retaining exact content equivalence.
+- Keep the original exact summary algorithm after rejecting a slower single-traversal candidate.
 - Reuse a bounded summary across history-only imports; invalidate on labels and collection changes.
-- Test exact summaries and mutation boundaries; benchmark nearly 400k memberships.
+- Test exact summaries and mutation boundaries; benchmark actual reuse across a history-only import on 100k memberships.
 
 ## 0.7.82 — chronological scope termination
 
