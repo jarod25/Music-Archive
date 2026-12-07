@@ -1073,3 +1073,29 @@ def test_semantic_production_cache_reuses_equivalent_requests(client, monkeypatc
     assert client.get("/api/analysis?kind=quality&tz=Invalid/Zone").status_code==400
     unknown={"kind":"history","q":"keep","year":"2024"}
     assert semantic_analysis_params(unknown)==unknown
+
+
+def test_history_only_loads_selected_playlist(client, monkeypatch):
+    from app.engine import run_analysis
+    for name, uri in [("A","a"),("B","b"),("C","c")]:
+        assert upload(client,name+".csv",f"Track URI,Track Name,Artist Name(s)\nspotify:track:{uri},{name},X\n").status_code==200
+    assert upload(client,"history.json",json.dumps([dict(ts="2024-01-01T00:00:00Z",ms_played=1000,master_metadata_track_name="A",master_metadata_album_artist_name="X",spotify_track_uri="spotify:track:a")])).status_code==200
+    source=main._analytics_source(True)
+    original=main._analytics_source
+    calls=[]
+    def observed(*args,**kwargs):
+        calls.append(kwargs)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(main,"_analytics_source",observed)
+    selected=str(source["playlists"][0]["id"])
+    for ident in ("",selected,"0"+selected,"999999"):
+        params=dict(kind="history",id=ident,tz="UTC")
+        expected=run_analysis(main.ROOT/"analysis-cli.mjs",params,source["playlists"],source["events"],ordered=True)
+        before=len(calls)
+        response=client.get("/api/analysis",params=params)
+        assert response.status_code==200
+        assert response.json()==expected
+        if not ident:assert len(calls)==before
+        else:
+            assert len(calls)==before+1
+            assert calls[-1]["playlist_ids"]==((int(selected),) if ident==selected else (999999,) if ident=="999999" else ())
