@@ -1,10 +1,5 @@
 name: Columnar archive scale
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/columnar-scale.yml'
-      - 'app/static/event-store.js'
-      - 'tests/benchmark-segmented-store.mjs'
   workflow_dispatch:
 permissions:
   contents: read
