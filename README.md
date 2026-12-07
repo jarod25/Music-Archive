@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.108 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.109 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -622,3 +622,7 @@ The same release also retains only identity markers for out-of-collection tracks
 ## Compact production statistics identities (0.7.108)
 
 The Python aggregate engine retains private positional counters rather than public dictionaries per artist, track and album. Only returned top-ranking rows are materialized as public objects. Exact tie ordering, metadata selection and both listening metrics are preserved; parity and same-database CPU/wall-time benchmarks compare the reference implementation.
+
+## Narrower history transport and import normalization (0.7.109)
+
+The production bridge selects only the five fields used by audited history reducers, including artist/track rankings, collection listening, history, time machine and listening classification. Album-dependent views and observation-quality analyses retain the full projection. Hot positional SQLite cursors return tuples rather than named row wrappers. Canonical UTC import timestamps reuse their validated source spelling, preserving exact stored timestamps and SHA-256 fingerprints. Parity tests cover full/compact transport, missing metadata, Unicode and time-zone boundaries; the import timestamp benchmark compares both paths.

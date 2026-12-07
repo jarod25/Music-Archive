@@ -38,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.108", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.109", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -158,11 +158,19 @@ def home():
 
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")
 
-def timestamp(value):
+def timestamp(value, *, fast=True):
     if not isinstance(value, str) or not re.match(r"^\d{4}-\d{2}-\d{2}", value):
         return None
     try:
-        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        source = value.replace("Z", "+00:00")
+        d = datetime.fromisoformat(source)
+        # Keep datetime validation and the exact legacy fingerprint. Canonical
+        # UTC strings need no second date allocation or ISO formatting pass.
+        if (fast and d.tzinfo is timezone.utc and len(source) in (25, 32)
+                and source[10] == "T" and source[13] == ":" and source[16] == ":"
+                and source.endswith("+00:00")):
+            if len(source) == 25 or (source[19] == "." and d.microsecond):
+                return source
         if d.tzinfo is None:
             d = d.replace(tzinfo=timezone.utc)
         return d.astimezone(timezone.utc).isoformat()
@@ -619,7 +627,20 @@ def _db_revision():
 def _cached_analysis(revision, key):
     return _calculate_analysis(dict(key))
 
-CORE_HISTORY_KINDS = frozenset(("archaeology", "lifecycle", "concentration", "musical-profile"))
+CORE_HISTORY_KINDS = frozenset((
+    "archaeology", "lifecycle", "concentration", "musical-profile", "history",
+    "collection-listening", "time-machine", "musical-chaos", "classifications",
+    "decades", "multi-artists",
+))
+
+
+def _uses_core_history(params):
+    # The shared reducers in these modes only read ts, uri, title, artist, ms.
+    # Album rankings and entity views still need album; quality and insights
+    # still need their observation metadata. Unknown modes keep full rows.
+    return (params["kind"] in CORE_HISTORY_KINDS
+            or params["kind"] in ("entity", "ranking-history", "ranking-comparison")
+            and params.get("type") in ("artists", "tracks"))
 
 
 def _calculate_analysis(params):
@@ -643,7 +664,7 @@ def _calculate_analysis(params):
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
-            core = kind in CORE_HISTORY_KINDS
+            core = _uses_core_history(params)
             if core:
                 columns = "ts,uri,title,artist,ms"
             else:
@@ -661,10 +682,15 @@ def _calculate_analysis(params):
                     clause, args = coarse_date_clause(lo, hi, params["tz"] == "UTC")
                 except ValueError:
                     pass  # The shared analytics engine validates the request.
+            cursor = c.cursor()
+            cursor.row_factory = None  # The packed bridge only uses positional values.
             def normalized_events():
-                for r in c.execute(f"SELECT {columns} FROM plays{clause} ORDER BY ts", args):
+                for r in cursor.execute(f"SELECT {columns} FROM plays{clause} ORDER BY ts", args):
                     yield (public_timestamp(r[0]), *r[1:])
-            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed="core" if core else True)
+            try:
+                return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed="core" if core else True)
+            finally:
+                cursor.close()
 
 
 
@@ -843,7 +869,9 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
         previous_day = previous_year = previous_clock = None
         # Every aggregate here is order-independent (including deterministic tie breaks).
         # Let SQLite choose a table scan for full history and an index for date ranges.
-        for ts, uri, title, artist, album, ms, skipped, country in c.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause, args):
+        cursor = c.cursor()
+        cursor.row_factory = None  # No named lookups in the hot aggregation loop.
+        for ts, uri, title, artist, album, ms, skipped, country in cursor.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause, args):
             if tz == "UTC":
                 day, hour = ts[:10], int(ts[11:13])
             else:
@@ -890,6 +918,7 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
                 weeks[week] += ms
             heat[weekday][hour] += ms
             countries[country or "??"] += ms
+        cursor.close()
         if calendar_refs:
             days, months, years, weeks = ({k: v[0] for k, v in mapping.items()} for mapping in (days, months, years, weeks))
         def top(d, rank):
