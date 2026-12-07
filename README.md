@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.85 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.86 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -522,3 +522,7 @@ Apply conservative device capability hints in the worker as well as the UI. Smal
 ## DEV chronological journal construction (0.7.85)
 
 A verified chronological store builds its descending journal index by reversing the owned reference array and sorting only equal-timestamp runs by the complete packed digest. Small runs use in-place insertion; medium runs have a bounded temporary slice and large runs fall back to the exact full sort. Unordered archives use the ordinary comparator. Tests cover run thresholds, exact ties, source order and append invalidation; benchmarks compare unique and tied fixtures.
+
+## DEV avoid doomed chronological speculation (0.7.86)
+
+The worker rejects chronological prefetch when an out-of-order import has invalidated insertion order and no chronological index exists. This avoids a potentially long partial scan and temporary reducer allocations before the former order check could abort. Foreground requests still sort exactly; existing chronological indexes and unordered-independent reducers remain eligible. Tests cover append, index switching and exact foreground results. No additional retained cache or archive copy.
