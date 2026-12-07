@@ -1942,3 +1942,34 @@ test("playlist search blocks share exact adjacent pages and refresh on data muta
         assert.equal((await memoryApi("playlists/1?q=Song")).tracks[0].title,"Song other");
     }finally{clearMemory();}
 });
+
+
+test("chronological scope termination preserves exact results and avoids scanning the tail",()=>{
+    const rows=Array.from({length:1000},(_,i)=>({ts:new Date(Date.UTC(2023,11,31)+i*3600000).toISOString(),title:"Track "+i%17,artist:"Artist",album:"Album",uri:"spotify:track:"+i%17,ms:i%5?1000:0,skipped:i%3===0,country:"JP"}));
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns"]){
+        const summary=statsForMetrics(rows,[],[],[],{tz},true,true).ms;
+        for(const scope of [{year:"2024",until:"2024-01-03"},{year:"2023"},{since:"2024-01-01",until:"2024-01-02"},{since:"2024-01-01"},{year:"2025"},{year:"2023",since:"2024-01-01"},{}]){
+            const p={tz,...scope};
+            assert.deepEqual(statsForMetrics(rows,[],[],[],p,true,true,null,summary,true),statsForMetrics(rows,[],[],[],p,true,true));
+            assert.deepEqual(statsForMetrics([...rows].reverse(),[],[],[],p,true,true,null,summary,false),statsForMetrics([...rows].reverse(),[],[],[],p,true,true));
+        }
+        let visited=0;
+        const iterable={*[Symbol.iterator](){for(const r of rows){visited++;yield r;}}};
+        const p={tz,until:"2024-01-02"};
+        assert.deepEqual(statsForMetrics(iterable,[],[],[],p,true,true,null,summary,true),statsForMetrics(rows,[],[],[],p,true,true));
+        assert.ok(visited<120);
+    }
+});
+test("out-of-order appended history disables chronological scope termination",async()=>{
+    clearMemory();
+    try{
+        const put=rows=>memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify(rows)])});
+        const event=ts=>({ts,ms_played:1000,master_metadata_track_name:"A"});
+        await put([event("2024-01-01T00:00:00Z"),event("2025-01-01T00:00:00Z")]);
+        await memoryApi("stats");
+        await put([event("2023-01-01T00:00:00Z")]);
+        await memoryApi("stats");
+        const got=await memoryApi("stats?until=2024-01-01");
+        assert.equal(got.events,2);assert.equal(got.history_start,"2023-01-01T00:00:00.000Z");
+    }finally{clearMemory();}
+});
