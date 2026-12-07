@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.78 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.79 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -494,3 +494,7 @@ Cache global UTC bounds and available local years for up to four time zones per 
 ## DEV local-day selection reuse (0.7.78)
 
 Reuse the exact year and date filter decision for consecutive events sharing a local day. Convert the year only on a day change and extract the heatmap hour only for selected positive-duration events. Preserve original aggregate order, zero-duration counts and skip rate, all time zones, and the ordinary no-reuse path. Tests compare full results with ordered/unordered events and cached/global summaries; the benchmark compares day reuse with the per-event reference.
+
+## Preproduction deployment rehearsal (0.7.79)
+
+The runtime-security CI now exercises the real offline owner CLI twice on an existing synthetic archive, including a legacy schema migration, overlapping listening imports, changed playlists, snapshots, Wrapped details, saved albums and annotations. It builds the production image, runs the actual Compose service on a temporary loopback port with a read-only database, verifies public JSON and blocked routes, replaces the container and compares the full responses from the same DB. It checks the database SHA-256 and absence of journal files, and verifies a missing DB returns 503. No registry push, real data or public deployment. Run locally with `bash tests/docker_smoke.sh` after installing development dependencies and Docker Compose. Production deployment still needs real host/reverse-proxy validation and a privately prepared archive.
