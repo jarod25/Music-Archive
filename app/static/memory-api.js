@@ -18,7 +18,10 @@ let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),library
 // Only four scalar counts, not a second archive or a retained URI set.
 // Cache only monthly growth arrays, not full playlists or search matches.
 const growthCache=boundedCache(16,1024*1024);
-function invalidateLibrary(){librarySummary=null;growthCache.clear();}
+// Search pages retain at most a small number of bounded blocks. Labels are
+// projected from the current playlist, never from a potentially stale block.
+const playlistSearchCache=boundedCache(8,2*1024*1024);
+function invalidateLibrary(){librarySummary=null;growthCache.clear();playlistSearchCache.clear();}
 function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
 // At most four time-zone summaries; never retain an extra history index.
 const historySummaries=new Map();
@@ -218,7 +221,19 @@ export async function memoryApi(path,options={},report=()=>{}){
         const id=Number(route.split("/")[1]),playlist=[...playlists.values()].find(x=>x.id===id);
         if(!playlist)throw Error("Playlist not found");
         const growth=growthCache.getOrCompute(id,()=>playlistGrowth(playlist));
-        return playlistDetail(playlist,p.get("q")||"",Math.max(1,Math.min(500,Number(p.get("limit")||100))),Math.max(0,Number(p.get("offset")||0)),growth);
+        const q=p.get("q")||"",limit=Math.max(1,Math.min(500,Number(p.get("limit")||100))),offset=Math.max(0,Number(p.get("offset")||0));
+        if(q&&q.length<=500&&Number.isSafeInteger(limit)&&Number.isSafeInteger(offset)&&offset<=Number.MAX_SAFE_INTEGER-500){
+            const start=Math.floor(offset/500)*500;
+            if(offset-start+limit<=500){
+                const key=JSON.stringify([id,q.toLowerCase(),start]);
+                const block=playlistSearchCache.getOrCompute(key,()=>{
+                    const {tracks,total}=playlistDetail(playlist,q,500,start,growth);
+                    return {tracks,total};
+                });
+                return {playlist:{id:playlist.id,name:playlist.name,display_name:playlist.display_name||null},tracks:block.tracks.slice(offset-start,offset-start+limit),total:block.total,growth};
+            }
+        }
+        return playlistDetail(playlist,q,limit,offset,growth);
     }
     if(route==="stats"){
         const params=Object.fromEntries(p),metric=params.metric??"ms";

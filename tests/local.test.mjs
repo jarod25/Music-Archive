@@ -1910,3 +1910,35 @@ test("playlist growth reuse survives paging and history imports but refreshes on
         assert.deepEqual((await memoryApi("playlists/1")).growth,[{month:"2026-04",count:1}]);
     }finally{clearMemory();}
 });
+
+
+test("playlist search blocks share exact adjacent pages and refresh on data mutation",async()=>{
+    clearMemory();
+    try{
+        const header="Track URI,Track Name,Artist Name(s),Added At\n";
+        const fixture=header+Array.from({length:1300},(_,i)=>"spotify:track:"+i+",Song "+i+",Artist,2024-01-01T00:00:00Z").join("\n");
+        const put=(name,raw)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([raw])});
+        await put("all.csv",fixture);
+        const source=parsePlaylist("all",fixture);source.id=1;
+        for(const q of ["Song","SONG","Artist","missing","Song 1"])for(const offset of [0,25,450,475,500,1000,1300,2000])for(const limit of [1,50,100,500]){
+            const result=await memoryApi("playlists/1?"+new URLSearchParams({q,offset,limit}));
+            assert.deepEqual(result,playlistDetail(source,q,limit,offset));
+        }
+        const first=await memoryApi("playlists/1?q=Song&limit=100");
+        const overlap=await memoryApi("playlists/1?q=SONG&limit=50&offset=50");
+        assert.strictEqual(first.tracks[50],overlap.tracks[0]);
+        await memoryApi("playlists/1/label",{method:"POST",body:JSON.stringify({label:"Renamed"})});
+        const renamed=await memoryApi("playlists/1?q=Song&limit=100");
+        assert.equal(renamed.playlist.display_name,"Renamed");
+        assert.strictEqual(renamed.tracks[0],first.tracks[0]);
+        const backup=await memoryApi("backup");
+        await put("all.csv",header+"spotify:track:new,Song new,Artist,2025-01-01T00:00:00Z");
+        const updated=await memoryApi("playlists/1?q=Song");
+        assert.equal(updated.total,1);assert.equal(updated.tracks[0].title,"Song new");
+        await memoryApi("restore",{method:"POST",body:backup});
+        const restored=await memoryApi("playlists/1?q=Song&limit=100");
+        assert.deepEqual(restored,renamed);
+        clearMemory();await put("all.csv",header+"spotify:track:other,Song other,Artist,2026-01-01T00:00:00Z");
+        assert.equal((await memoryApi("playlists/1?q=Song")).tracks[0].title,"Song other");
+    }finally{clearMemory();}
+});
