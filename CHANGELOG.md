@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.84 — adaptive speculative resource limits
+
+- Enforce device-aware prefetch limits in the worker; disable speculation on small devices and reduce intermediate-profile slices and scope.
+- Preserve exact demanded analyses and existing default profile without hints.
+- Test capability decisions, actual cooperative batches and result parity.
+
 ## 0.7.83 — collection summary reuse
 
 - Calculate playlist duration, first addition and distinct identities together, retaining exact content equivalence.
