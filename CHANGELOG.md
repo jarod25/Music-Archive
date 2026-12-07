@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.96 — narrow production event transport
+
+- Project five required fields from SQLite for four research reducers; retain the original protocol elsewhere.
+- Add full/projected protocol and endpoint parity checks plus an isolated transport benchmark.
+
 ## 0.7.95 — normalized DEV research clocks
 
 - Use the existing trusted normalized clock in history, listening insights, quality, concentration and musical profiles for validated DEV events.
