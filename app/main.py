@@ -38,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.111", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.112", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -554,6 +554,29 @@ def get_wrapped_details():
 def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", q: str = "", offset: int = 0):
     if not 1<=pid<=2**63-1 or offset>2**63-1 or len(q)>500 or len(a)>12 or len(b)>12 or mode not in ("added","removed","reordered","shared","retained","absent","returned"):
         raise HTTPException(400, "Invalid snapshot comparison mode")
+    params = dict(kind="snapshots",a=a,b=b,mode=mode,q=q,offset=offset)
+    if MODE != "prod" or offset > 2**53-1:
+        return _calculate_playlist_snapshots(pid, params)
+    requested = max(0, offset)
+    retention = mode in ("retained","absent","returned")
+    public_size = 50 if retention else 100
+    block_size = public_size * 4
+    start = requested // block_size * block_size
+    # An unaligned page crossing the block boundary needs an exact request.
+    if requested - start + public_size > block_size:
+        start, block_size = requested, public_size
+    key = tuple(sorted(dict(params, pid=pid, offset=start, _page_size=block_size).items()))
+    result = _cached_analysis(_db_revision(), key)
+    page = result if retention else result.get("comparison")
+    # Legacy databases and empty comparison histories have no page.
+    if not page or page.get("page_size") != block_size:
+        return result
+    relative = requested - start
+    projected = dict(page, offset=requested, page_size=public_size,
+                     rows=page["rows"][relative:relative+public_size])
+    return projected if retention else dict(result, comparison=projected)
+
+def _calculate_playlist_snapshots(pid, params):
     if not ANALYSIS_SLOTS.acquire(blocking=False):
         raise HTTPException(503, "Archive is busy. Try again.", headers={"Retry-After": "1"})
     try:
@@ -563,7 +586,6 @@ def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", 
             if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='playlist_snapshots'").fetchone():
                 return {"versions":[],"comparison":None}
             versions = [dict(version=r["version"],observed_at=r["observed_at"],tracks=json.loads(r["tracks_json"])) for r in c.execute("SELECT version,observed_at,tracks_json FROM playlist_snapshots WHERE playlist_id=? ORDER BY version",(pid,))]
-        params = dict(kind="snapshots",a=a,b=b,mode=mode,q=q,offset=offset)
         return run_analysis(ROOT / "analysis-cli.mjs", params, [], snapshots=versions)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise HTTPException(503,"Analysis engine unavailable.") from exc
@@ -625,7 +647,10 @@ def _db_revision():
 
 @bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024)
 def _cached_analysis(revision, key):
-    return _calculate_analysis(dict(key))
+    params = dict(key)
+    if params["kind"] == "snapshots":
+        return _calculate_playlist_snapshots(params.pop("pid"), params)
+    return _calculate_analysis(params)
 
 CORE_HISTORY_KINDS = frozenset((
     "archaeology", "lifecycle", "concentration", "musical-profile", "history",

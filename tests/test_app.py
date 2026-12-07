@@ -1253,3 +1253,48 @@ def test_import_timestamp_fast_preserves_fingerprints():
         samples.extend((value, value.replace("+00:00","Z")))
     for value in samples:
         assert main.timestamp(value) == main.timestamp(value, fast=False)
+
+
+def test_prod_snapshot_cache_blocks_match_uncached_pages(client, monkeypatch):
+    import sqlite3
+    def csv(ids):
+        return "Track URI,Track Name,Artist Name(s)\n"+"\n".join(f"spotify:track:{i},Track {i},Artist" for i in ids)+"\n"
+    assert upload(client,"many.csv",csv(range(650))).status_code==200
+    assert upload(client,"many.csv",csv(range(1,651))).status_code==200
+    path="/api/playlists/1/snapshots"
+    queries=[dict(mode=mode,offset=offset,q="Track") for mode,offsets in (
+        ("shared",[0,100,300,350,400,600,-1]),("retained",[0,50,150,175,200,600,-1])
+    ) for offset in offsets]
+    expected=[client.get(path,params=p).json() for p in queries]
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._calculate_playlist_snapshots
+    calls=[]
+    def counted(pid,params):
+        calls.append((pid,params["mode"],params["offset"],params.get("_page_size")))
+        return original(pid,params)
+    monkeypatch.setattr(main,"_calculate_playlist_snapshots",counted)
+    actual=[]
+    for p in queries:
+        response=client.get(path,params=p)
+        assert response.status_code==200,response.text
+        actual.append(response.json())
+    assert actual==expected
+    assert calls==[(1,"shared",0,400),(1,"shared",350,100),(1,"shared",400,400),
+                   (1,"retained",0,200),(1,"retained",175,50),(1,"retained",200,200),(1,"retained",600,200)]
+    # Same revision and page block must be served without a computation slot.
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+    try:
+        assert client.get(path,params=queries[0]).json()==expected[0]
+        assert client.get(path,params=dict(mode="removed",q="new")).status_code==503
+    finally:
+        main.ANALYSIS_SLOTS.release()
+        main.ANALYSIS_SLOTS.release()
+    assert client.get("/api/playlists/999/snapshots").status_code==404
+    import os
+    st=main.DB.stat()
+    os.utime(main.DB,ns=(st.st_atime_ns,st.st_mtime_ns+1000000))
+    assert client.get(path,params=queries[0]).json()==expected[0]
+    assert calls[-1]==(1,"shared",0,400)

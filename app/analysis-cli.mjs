@@ -59,7 +59,7 @@ async function calculate(){
         }
         if(header===null)throw Error("Missing analysis header");
         if(reducer)return reducer.next(null).value;
-        return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params):analysis(header.playlists,header.events,header.params,header.params.research_notes);
+        return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params,true,header.params._page_size):analysis(header.playlists,header.events,header.params,header.params.research_notes);
     }
     let input="";
     for await(const chunk of process.stdin)input+=chunk;

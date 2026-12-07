@@ -2479,3 +2479,23 @@ test("compact snapshot version summaries preserve duplicate occurrence counts, o
         }
     }
 });
+
+
+test("snapshot internal page blocks project exactly to public pages",()=>{
+    const tracks=Array.from({length:700},(_,i)=>({uri:"spotify:track:"+i,title:"Track "+i,artist:"A"}));
+    const versions=[{version:1,tracks},{version:2,tracks:[...tracks.slice(1),tracks[0]]}];
+    for(const mode of ["shared","added","removed","reordered","retained","absent","returned"]){
+        const retention=["retained","absent","returned"].includes(mode),size=retention?50:100;
+        const blockSize=size*4;
+        for(const start of [0,blockSize]){
+            const p={mode,q:"Track",offset:start};
+            const block=snapshotView(versions,p,true,blockSize);
+            for(let i=0;i<4;i++){
+                const offset=start+i*size;
+                const source=retention?block:block.comparison;
+                const page={...source,offset,page_size:size,rows:source.rows.slice(i*size,(i+1)*size)};
+                assert.deepEqual(retention?page:{...block,comparison:page},snapshotView(versions,{...p,offset}));
+            }
+        }
+    }
+});

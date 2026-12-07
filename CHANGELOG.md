@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.112 — revision-scoped snapshot page reuse
+
+- Reuse four-page snapshot blocks in the existing PROD result cache; avoid restarting the analysis subprocess for adjacent pages.
+- Keep exact public pagination, revision invalidation, read-only protection and legacy behavior.
+- Add API cache/slot/revision tests and JS page projection parity.
+
 ## 0.7.111 — compact snapshot version summaries
 
 - Calculate adjacent snapshot change counts without allocating full comparison rows.
