@@ -2108,3 +2108,27 @@ test("local journal interior and text-first shortcuts match the prior indexed sc
     const extremes=[{...rows[0],ts:"9999-12-31T23:59:59.999Z"},...rows,{...rows.at(-1),ts:"0001-01-01T00:00:00.000Z"}];
     for(const p of [{tz:"Asia/Tokyo",year:"9999",q:"missing"},{tz:"America/St_Johns",year:"0001"},{tz:"Europe/Paris",since:"2024-01-01"}])assert.deepEqual(listeningJournal(extremes,p,true,true),listeningJournal(extremes,p,true,false));
 });
+
+
+test("musical era track ownership preserves exact metadata, sums, ties and sparse gaps",()=>{
+    const rows=[];
+    for(let m=0;m<9;m++){
+        if(m===5)continue;
+        const n=m===2?12:100;
+        for(let i=0;i<n;i++){
+            const artist=m<4?"A":"B";
+            rows.push({ts:new Date(Date.UTC(2024,m,1+i%7,0,i)).toISOString(),title:"Title "+m+" "+i,artist:i%19===0?null:artist,uri:"spotify:track:"+(i%3===0?i%11:m+"-"+i),ms:i%17===0?0:1000+i%3});
+        }
+    }
+    // Shuffle month arrival order without changing each month's internal order.
+    const unordered=[...rows.filter(r=>r.ts.slice(5,7)==="04"),...rows.filter(r=>r.ts.slice(5,7)!=="04")];
+    const before=JSON.stringify(unordered);
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"])for(const mode of ["eras","dna"])for(const type of [undefined,"transitions","drift","persistent","movement"])for(const offset of [0,1,100]){
+        const p={tz,mode,type,offset};
+        assert.deepEqual(musicalProfile(unordered,p),musicalProfile(unordered,p,false));
+    }
+    const eras=musicalProfile(unordered,{mode:"eras"});
+    assert.ok(eras.era_count>=3);assert.ok(eras.sparse_months>=1);assert.ok(eras.rows.some(r=>r.tracks.length===5));
+    assert.equal(JSON.stringify(unordered),before);
+    assert.deepEqual(musicalProfile(unordered),musicalProfile(unordered));
+});
