@@ -1111,3 +1111,69 @@ def test_production_calendar_counter_references_match_original(client):
         for year,since,until in (("all","",""),("2024","2024-03-30","2024-04-02"),("2025","",""),("2023","","2024-01-01")):
             args=(year,tz,"both",until,since)
             assert main._calculate_stats(*args)==main._calculate_stats(*args,calendar_refs=False)
+
+
+def test_offline_dashboard_snapshots_bypass_cold_calculation_and_reject_stale_files(client, monkeypatch):
+    import os
+    import sqlite3
+    from app.dashboard_snapshot import prepare_snapshots, load_snapshot, snapshot_path, ZONES, MAX_BYTES
+    rows=[dict(ts="2024-03-31T00:30:00Z",ms_played=1234,master_metadata_track_name="音楽",master_metadata_album_artist_name="X"),
+          dict(ts="2024-12-31T23:30:00Z",ms_played=5678,master_metadata_track_name="Other",master_metadata_album_artist_name="Y")]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._calculate_stats
+    version=main.app.version
+    expected={tz:original("all",tz,"both","","") for tz in ZONES}
+    paths=prepare_snapshots(main.DB,version,original)
+    assert snapshot_path(main.DB,"UTC") in paths
+    for path in paths:
+        assert path.stat().st_size<=MAX_BYTES
+    calls=[]
+    def counted(*args,**kwargs):
+        calls.append(args)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(main,"_calculate_stats",counted)
+    revision=main._db_revision()
+    for tz in ZONES:
+        if snapshot_path(main.DB,tz) not in paths:
+            continue
+        assert load_snapshot(main.DB,tz,version,revision)==expected[tz]
+        assert load_snapshot(main.DB,tz,"different-version",revision) is None
+        for metric in ("ms","plays"):
+            response=client.get("/api/stats",params=dict(tz=tz,metric=metric))
+            assert response.status_code==200
+            assert response.json()=={**expected[tz]["common"],**expected[tz][metric]}
+    assert calls==[]
+    assert client.get("/api/stats",params=dict(tz="UTC",year="2024")).status_code==200
+    assert len(calls)==1
+    path=snapshot_path(main.DB,"UTC")
+    raw=path.read_bytes()
+    path.write_bytes(b"{broken")
+    assert load_snapshot(main.DB,"UTC",version,revision) is None
+    path.write_bytes(b"x"*(MAX_BYTES+1))
+    assert load_snapshot(main.DB,"UTC",version,revision) is None
+    path.write_bytes(raw)
+    s=main.DB.stat()
+    os.utime(main.DB,ns=(s.st_atime_ns,s.st_mtime_ns+1000000))
+    assert load_snapshot(main.DB,"UTC",version,main._db_revision()) is None
+    assert client.get("/api/stats",params=dict(tz="UTC")).status_code==200
+    assert len(calls)==2
+
+
+def test_offline_dashboard_admin_cli_creates_readable_results(tmp_path):
+    import subprocess
+    import sys
+    from app.dashboard_snapshot import snapshot_path, load_snapshot
+    db=tmp_path/"archive.sqlite3"
+    history=tmp_path/"history.json"
+    history.write_text(json.dumps([dict(ts="2024-01-01T00:00:00Z",ms_played=1000,master_metadata_track_name="A")]))
+    proc=subprocess.run([sys.executable,"-m","app.admin","--db",str(db),str(history),"--precompute-stats"],capture_output=True,text=True,timeout=30)
+    assert proc.returncode==0,proc.stderr
+    assert snapshot_path(db,"UTC").is_file()
+    s=db.stat()
+    revision=(str(db.resolve()),s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
+    result=load_snapshot(db,"UTC",main.app.version,revision)
+    assert result is not None and result["common"]["total_ms"]==1000
