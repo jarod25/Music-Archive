@@ -421,3 +421,16 @@ for(const order of [[false,true],[true,false]]){
     (order[0]?parisReuse:parisLegacy).push(a.ms);(order[1]?parisReuse:parisLegacy).push(b.ms);
 }
 console.log("Paris hourly clock benchmark "+JSON.stringify({events:parisStamps.length,legacy_ms:parisLegacy,reused_ms:parisReuse}));
+
+
+import {listeningInsights} from "../app/static/analytics.js";
+const insightsLegacy=[],insightsReuse=[];
+function insightTrial(enabled){const t=performance.now(),value=listeningInsights(chronologicalView(scopedFixture),{tz:"UTC"},enabled);return {ms:performance.now()-t,value};}
+assert.deepEqual(insightTrial(false).value,insightTrial(true).value);
+for(const modes of [[false,true],[true,false]]){
+    const a=insightTrial(modes[0]),b=insightTrial(modes[1]);assert.deepEqual(a.value,b.value);
+    (modes[0]?insightsReuse:insightsLegacy).push(a.ms);(modes[1]?insightsReuse:insightsLegacy).push(b.ms);
+}
+console.log("Insights hot aggregate benchmark "+JSON.stringify({events:scopedFixture.length,legacy_ms:insightsLegacy,reused_ms:insightsReuse}));
+
+import {chronologicalView} from "../app/static/research.js";

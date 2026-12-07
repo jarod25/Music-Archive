@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.92 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.93 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -552,3 +552,7 @@ The existing DEV store remains the default. An opt-in prototype divides full pac
 ## DEV Paris hourly conversion reuse (0.7.92)
 
 Normalized archive timestamps in Europe/Paris can reuse the previous UTC hour's local date/hour projection between 1970 and 2026, where the IANA Europe rules describe whole-hour offsets and hour-aligned transitions (https://data.iana.org/time-zones/tzdb/europe). The runtime supplies the first conversion and both hour endpoints must agree before reuse. Sparse hours incur no extra checks, and unsupported ranges, untrusted input or disagreeing endpoints use the general Intl path. Tests compare forward, reverse and sparse sequences spanning historical and current DST rules; a same-run 250k-event benchmark measures the effect.
+
+## Insights hot aggregate reuse (0.7.93)
+
+Reuse the most recent local-day scope, monthly aggregation record and active-day membership during listening insights; only insert track, month and platform aggregates when first created. Historical repeat tracking, event order, rankings and existing output remain unchanged. No retained global cache. Compare full results including scoped and unordered histories and a same-run 250k-event benchmark.

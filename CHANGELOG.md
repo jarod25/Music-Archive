@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.93 — insights hot aggregate reuse
+
+- Reuse the latest day scope and monthly aggregate, skipping redundant calendar and Map/Set operations.
+- Preserve historical repeats, exact rankings and public output; add parity tests and a same-run benchmark.
+
 ## 0.7.92 — Paris hourly conversion reuse
 
 - Reuse runtime-checked UTC-hour local projections for normalized Europe/Paris events in the documented historical interval.
