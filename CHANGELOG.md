@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.91 — experimental segmented archive index
+
+- Add an opt-in full-digest prefix index with bounded leaves and insertion-ordered row blocks; default DEV storage is unchanged.
+- Test prefix saturation, block boundaries, replacement, staged import parity, analytics and portable restore.
+- Compare both backends at 1M events and attempt a retained 25M-event parser/store/analytics stress test on a guarded runner.
+
 ## 0.7.90 — direct calendar counters
 
 - Reuse direct day/week/month/year aggregation references on normalized history instead of repeated calendar map lookups.
