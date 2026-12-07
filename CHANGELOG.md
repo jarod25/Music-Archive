@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.99 — scoped history collections
+
+- Avoid loading any playlist catalog for unselected history, and load only the exact selected playlist otherwise in PROD and DEV.
+- Preserve unknown-ID and exact matching semantics; test complete results against the full catalog.
+
 ## 0.7.98 — semantic production cache keys
 
 - Canonicalize only audited reducer parameters after validation and page planning, so equivalent requests reuse bounded cached results.
