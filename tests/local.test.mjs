@@ -2321,3 +2321,20 @@ test("trusted DEV research clocks match general results and warmed results acros
         }
     }finally{clearMemory();}
 });
+
+
+test("DEV history scopes collection inputs without changing exact playlist matches",async()=>{
+    clearMemory();
+    try{
+        for(const name of ["A","B","C"]){
+            const raw="Track URI,Track Name,Artist Name(s)\nspotify:track:"+name.toLowerCase()+","+name+",X\n";
+            await memoryApi("import?filename="+name+".csv",{method:"POST",body:new Blob([raw])});
+        }
+        await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([JSON.stringify([{ts:"2024-01-01T00:00:00Z",ms_played:1000,master_metadata_track_name:"A",master_metadata_album_artist_name:"X",spotify_track_uri:"spotify:track:a"}])])});
+        const snapshot=await validateBackup(await memoryApi("backup?format=gzip")),id=String(snapshot.playlists[0].id);
+        for(const selected of ["",id,"0"+id,"999999"]){
+            const p={kind:"history",tz:"UTC",id:selected};
+            assert.deepEqual(await memoryApi("analysis?"+new URLSearchParams(p)),researchAnalysis(snapshot.playlists,snapshot.events,p,{},false));
+        }
+    }finally{clearMemory();}
+});
