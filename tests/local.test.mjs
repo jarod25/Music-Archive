@@ -2338,3 +2338,21 @@ test("DEV history scopes collection inputs without changing exact playlist match
         }
     }finally{clearMemory();}
 });
+
+
+test("annual ranking scoped aggregates preserve global metadata, coverage, detail and every selected year",()=>{
+    const events=Array.from({length:7200},(_,i)=>({ts:new Date(Date.UTC(2014+Math.floor(i/600),0,1)+i%600*43200000).toISOString(),uri:i%17?"spotify:track:"+i%157:null,title:i<600?"A old "+i%157:"Z new "+i%157,artist:i%13?"Artist "+i%47:null,album:i%11?"Album "+i%31:null,ms:i%19===0?0:i%103+1}));
+    for(const source of [events,[...events].reverse()])for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"])for(const type of ["artists","tracks","albums"]){
+        for(const scope of [{from_year:"2019",to_year:"2021"},{from_year:"2022"},{to_year:"2016"},{from_year:"2028",to_year:"2029"},{}]){
+            const p={type,tz,...scope,scope:"all",limit:10,offset:12,sort:"returns",metric:"plays"};
+            assert.deepEqual(annualRankingHistory(source,p,true),annualRankingHistory(source,p,false));
+        }
+    }
+    for(const p of [{type:"tracks",entity:"spotify:track:2",from_year:"2022",to_year:"2023"},{kind:"multi-artists",type:"artists",selected:'["Artist 1","Artist 2","Unknown artist"]',from_year:"2020",to_year:"2021"},{type:"tracks",q:"A old",from_year:"2021",to_year:"2023"}]){
+        assert.deepEqual(annualRankingHistory(events,p,true),annualRankingHistory(events,p,false));
+    }
+    for(const p of [{from_year:"bad"},{from_year:"2025",to_year:"2020"},{from_year:"1900",to_year:"2020"}]){
+        assert.throws(()=>annualRankingHistory(events,p,true));assert.throws(()=>annualRankingHistory(events,p,false));
+        assert.deepEqual(annualRankingHistory([],p,true),annualRankingHistory([],p,false));
+    }
+});
