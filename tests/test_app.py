@@ -958,3 +958,35 @@ def test_library_counts_single_scan_preserves_distinct_and_membership_semantics(
         assert tuple(main.library_counts(c)) == legacy
     data = client.get("/api/stats").json()
     assert (data["library_tracks"], data["local_tracks"], data["library_entries"]) == (3, 2, 22)
+
+
+def test_projected_core_transport_matches_full_rows_and_endpoint(client):
+    from app.engine import run_analysis
+    from fastapi import HTTPException
+    records = [
+        dict(ts="2024-03-30T23:30:00Z",ms_played=1000,master_metadata_track_name="音楽",master_metadata_album_artist_name="A",master_metadata_album_album_name="Album",spotify_track_uri="spotify:track:a",shuffle=True,platform="windows"),
+        dict(ts="2024-03-31T01:30:00Z",ms_played=2000,master_metadata_track_name="B",master_metadata_album_artist_name="B",master_metadata_album_album_name="Other",shuffle=False,platform="android"),
+        dict(ts="2024-03-31T01:30:00Z",ms_played=0,master_metadata_track_name="Zero",spotify_track_uri="spotify:track:z"),
+        dict(ts="2025-01-01T00:00:00Z",ms_played=3000,master_metadata_track_name="音楽",master_metadata_album_artist_name="A",spotify_track_uri="spotify:track:a"),
+    ]
+    assert upload(client,"history.json",json.dumps(records)).status_code==200
+    rows=main._analytics_source(True)["events"]
+    script=main.ROOT/"analysis-cli.mjs"
+    full=("ts","uri","title","artist","album","ms","shuffle","platform")
+    core=("ts","uri","title","artist","ms")
+    queries=[dict(kind="archaeology",limit=180),dict(kind="archaeology",type="artists",mode="inactive",limit=90),
+             dict(kind="lifecycle",mode="tracks",type="cohorts"),dict(kind="lifecycle",mode="artists"),
+             dict(kind="concentration",mode="tracks",metric="ms"),dict(kind="concentration",mode="artists",metric="plays"),
+             dict(kind="musical-profile",mode="eras"),dict(kind="musical-profile",mode="eras",type="transitions"),dict(kind="musical-profile",mode="dna",type="persistent")]
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris"):
+        for p in queries:
+            params=dict(p,tz=tz)
+            expected=run_analysis(script,params,[],(tuple(e.get(k) for k in full) for e in rows),ordered=True,packed=True)
+            actual=run_analysis(script,params,[],(tuple(e.get(k) for k in core) for e in rows),ordered=True,packed="core")
+            assert actual==expected
+            response=client.get("/api/analysis",params=params)
+            assert response.status_code==200
+            assert response.json()==expected
+    with pytest.raises(HTTPException) as exc:
+        run_analysis(script,dict(kind="concentration"),[],[tuple(rows[0].get(k) for k in full)],ordered=True,packed="core")
+    assert exc.value.status_code==400

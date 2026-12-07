@@ -114,3 +114,30 @@ def run(count, distinct=3000):
 
 if __name__ == "__main__":
     run(int(sys.argv[1]) if len(sys.argv) > 1 else 100_000, int(sys.argv[2]) if len(sys.argv) > 2 else 3000)
+
+
+# Diagnostic helper callable independently of the full database stress test.
+def benchmark_core_transport(count=100000):
+    from app.engine import run_analysis
+    from datetime import datetime, timedelta, timezone
+    from time import perf_counter
+    from pathlib import Path
+    import json
+    start=datetime(2024,1,1,tzinfo=timezone.utc)
+    script=Path(__file__).resolve().parents[1]/"app"/"analysis-cli.mjs"
+    def rows(core):
+        for i in range(count):
+            ts=(start+timedelta(seconds=i*30)).isoformat(timespec="milliseconds").replace("+00:00","Z")
+            row=(ts,f"spotify:track:{i%10000}",f"Track {i%10000}",f"Artist {i%1000}")
+            yield (*row,1000) if core else (*row,f"Album {i%1000}",1000,False,"windows")
+    full_ms,core_ms=[],[]
+    params=dict(kind="concentration",mode="tracks",tz="UTC")
+    for order in ((False,True),(True,False)):
+        values=[]
+        for core in order:
+            t=perf_counter()
+            values.append(run_analysis(script,params,[],rows(core),ordered=True,packed="core" if core else True))
+            (core_ms if core else full_ms).append((perf_counter()-t)*1000)
+        assert values[0]==values[1]
+    size=lambda core:sum(len(json.dumps(row,ensure_ascii=False,separators=(",",":")).encode())+1 for row in rows(core))
+    print("Core transport benchmark "+json.dumps(dict(events=count,full_ms=full_ms,core_ms=core_ms,full_payload_bytes=size(False),core_payload_bytes=size(True))))

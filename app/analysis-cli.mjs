@@ -45,14 +45,15 @@ async function calculate(){
             const data=JSON.parse(line);
             if(header===null){
                 header=data;
-                if(header.event_encoding!==undefined&&header.event_encoding!=="rows-v1")throw Error("Unknown event encoding");
+                if(header.event_encoding!==undefined&&!["rows-v1","rows-core-v1"].includes(header.event_encoding))throw Error("Unknown event encoding");
                 reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];
-            }else if(header.event_encoding==="rows-v1"){
+            }else if(header.event_encoding==="rows-v1"||header.event_encoding==="rows-core-v1"){
+                const core=header.event_encoding==="rows-core-v1";
                 if(!Array.isArray(data)||data.length>256)throw Error("Invalid event batch");
                 for(const r of data){
-                    if(!Array.isArray(r)||r.length!==8)throw Error("Invalid packed history row");
-                    const [ts,uri,title,artist,album,ms,shuffle,platform]=r;
-                    accept({ts,uri,title,artist,album,ms,shuffle,platform});
+                    if(!Array.isArray(r)||r.length!==(core?5:8))throw Error("Invalid packed history row");
+                    if(core){const [ts,uri,title,artist,ms]=r;accept({ts,uri,title,artist,ms});}
+                    else{const [ts,uri,title,artist,album,ms,shuffle,platform]=r;accept({ts,uri,title,artist,album,ms,shuffle,platform});}
                 }
             }else accept(data);
         }
