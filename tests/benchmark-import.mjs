@@ -397,3 +397,13 @@ for(const modes of [[false,true],[true,false]]){
     (modes[0]?profileOwned:profileOld).push(a.ms);(modes[1]?profileOwned:profileOld).push(b.ms);
 }
 console.log("Profile track ownership benchmark "+JSON.stringify({events:120000,copy_ms:profileOld,owned_ms:profileOwned}));
+
+
+const calendarLegacy=[],calendarDirect=[];
+function calendarTrial(enabled){const t=performance.now(),value=statsForMetrics(scopedFixture,[],[],[],{tz:"UTC"},true,true,null,null,true,enabled);return {ms:performance.now()-t,value};}
+assert.deepEqual(calendarTrial(false).value,calendarTrial(true).value);
+for(const modes of [[false,true],[true,false]]){
+    const a=calendarTrial(modes[0]),b=calendarTrial(modes[1]);assert.deepEqual(a.value,b.value);
+    (modes[0]?calendarDirect:calendarLegacy).push(a.ms);(modes[1]?calendarDirect:calendarLegacy).push(b.ms);
+}
+console.log("Calendar counter reference benchmark "+JSON.stringify({events:scopedFixture.length,legacy_ms:calendarLegacy,direct_ms:calendarDirect}));
