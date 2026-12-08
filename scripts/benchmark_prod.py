@@ -2,6 +2,7 @@
 import json
 import resource
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -288,6 +289,52 @@ def benchmark_audited_history_projections(count=100000):
             print("Production audited history projection benchmark "+json.dumps(dict(params=params,events=count,**result)))
 
 
+def benchmark_bridge_clocks():
+    # Complete Python/SQLite/Node calls, not only the clock microbenchmark.
+    old_mode = main.MODE
+    try:
+        main.MODE = "prod"
+        for tz in ("Asia/Tokyo", "Europe/Paris"):
+            for kind in ("insights", "ranking-history"):
+                params = dict(kind=kind, type="artists" if kind=="ranking-history" else "",
+                              mode="", id="", entity="", q="", year="all", since="", until="",
+                              metric="ms", limit=10, start_a="", end_a="", start_b="", end_b="", tz=tz)
+                values, timing = [], {}
+                for enabled in (False, True):
+                    t = perf_counter()
+                    values.append(main._calculate_analysis(params, normalized_clock=enabled))
+                    timing["normalized_ms" if enabled else "general_ms"] = round((perf_counter()-t)*1000,3)
+                assert values[0] == values[1]
+                print("Production validated bridge benchmark "+json.dumps(dict(kind=kind,tz=tz,**timing)))
+    finally:
+        main.MODE = old_mode
+
+
+def benchmark_shared_dashboard():
+    from app.dashboard_snapshot import ZONES
+    old_mode = main.MODE
+    results = {False: [], True: []}
+    try:
+        with sqlite3.connect(main.DB) as c:
+            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            c.execute("PRAGMA journal_mode=DELETE")
+        main.MODE = "prod"
+        reference = None
+        for enabled in (False, True, True, False):
+            t, cpu = perf_counter(), process_time()
+            output = (main._calculate_dashboard_stats(ZONES) if enabled else
+                      {zone: main._calculate_stats("all", zone, "both", "", "") for zone in ZONES})
+            elapsed, used = (perf_counter()-t)*1000, (process_time()-cpu)*1000
+            if reference is None:
+                reference = output
+            assert output == reference
+            results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3)))
+        print("Production shared dashboard benchmark "+json.dumps(dict(
+            events=reference["UTC"]["common"]["events"], independent=results[False], shared=results[True])))
+    finally:
+        main.MODE = old_mode
+
+
 def benchmark_initial_import_indexes(count=100000):
     # Actual import path, including JSON decoding, hashing, deduplication, index
     # reconstruction and transaction commit. Fixture generation is outside timing.
@@ -326,13 +373,25 @@ def benchmark_initial_import_indexes(count=100000):
                     reference = value
                 assert value == reference
                 results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3),database_bytes=main.DB.stat().st_size))
+            benchmark_shared_dashboard()
+            benchmark_bridge_clocks()
     finally:
         main.DB, main.MODE, main.DEFER_HISTORY_INDEX_BYTES = old_db, old_mode, old_threshold
     print("Production initial import indexes benchmark "+json.dumps(dict(events=count, input_bytes=len(raw), legacy=results[False], deferred=results[True])))
 
 
+def benchmark_insights_stream():
+    script = main.ROOT.parent / "tests" / "benchmark-insights-stream.mjs"
+    results = []
+    for mode in ("legacy", "stream"):
+        proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script), mode, "2000000"],
+                              check=True, capture_output=True, text=True, timeout=90)
+        results.append(json.loads(proc.stdout))
+    assert results[0]["hash"] == results[1]["hash"]
+    print("Production Insights month streaming benchmark "+json.dumps(dict(legacy=results[0],stream=results[1])))
+
+
 def run(count, distinct=3000):
-    benchmark_initial_import_indexes()
     benchmark_audited_history_projections()
     benchmark_coverage_scopes()
     benchmark_collection_projection()
@@ -450,6 +509,9 @@ def run(count, distinct=3000):
             children_cpu_seconds=round(child_usage.ru_utime+child_usage.ru_stime,3),
             node_heap_limit_mib=engine.NODE_HEAP_MIB,
             analysis_slots=main.ANALYSIS_CONCURRENCY)))
+    # Keep diagnostic child processes out of the main stress RSS/CPU totals.
+    benchmark_initial_import_indexes()
+    benchmark_insights_stream()
 
 
 

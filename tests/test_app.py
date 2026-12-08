@@ -1690,3 +1690,90 @@ def test_import_request_bytearray_and_index_deferral_parity(tmp_path, monkeypatc
         with main.connect() as c:
             outputs.append((result, [tuple(r) for r in c.execute("SELECT * FROM plays ORDER BY id")]))
     assert outputs[0] == outputs[1]
+
+
+def test_shared_offline_dashboard_stats_exact_parity(client, monkeypatch):
+    import sqlite3
+    from app.dashboard_snapshot import ZONES, prepare_snapshots, load_snapshot, snapshot_path
+    # Include zero-only local years, DST transitions, missing identities,
+    # equal ranking ties, non-BMP metadata, and out-of-order import.
+    times = ("1960-12-31T23:30:00Z", "2023-12-31T23:30:00Z",
+             "2024-03-31T00:59:59.999999Z", "2024-03-31T01:00:00Z",
+             "2024-10-27T00:59:59Z", "2024-10-27T01:00:00Z",
+             "2024-12-31T23:59:00Z", "2035-01-01T00:30:00Z")
+    rows = [dict(ts=ts, ms_played=0 if i in (0, 7) else 1200,
+                 master_metadata_track_name=("🎵" if i % 2 else "曲"),
+                 master_metadata_album_artist_name=None if i%3==0 else "Artist",
+                 master_metadata_album_album_name=None if i%2 else "Album",
+                 spotify_track_uri=None if i%3==0 else "spotify:track:shared",
+                 skipped=None if i%2 else False) for i, ts in enumerate(times)]
+    assert upload(client, "history.json", json.dumps(rows[::-1])).json()["plays"] == len(rows)
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    expected = {zone: main._calculate_stats("all", zone, "both", "", "") for zone in ZONES}
+    assert main._calculate_dashboard_stats(ZONES) == expected
+    assert main._calculate_dashboard_stats(("Asia/Tokyo",)) == {"Asia/Tokyo": expected["Asia/Tokyo"]}
+    assert main._calculate_dashboard_stats(("UTC",)) == {"UTC": expected["UTC"]}
+    assert main._calculate_dashboard_stats(()) == {}
+    def forbidden(*args):
+        raise AssertionError("independent scan should not run")
+    paths = prepare_snapshots(main.DB, main.app.version, forbidden,
+                              calculate_many=main._calculate_dashboard_stats)
+    assert snapshot_path(main.DB, "UTC") in paths
+    for zone in ZONES:
+        if snapshot_path(main.DB, zone) in paths:
+            assert load_snapshot(main.DB, zone, main.app.version, main._db_revision()) == expected[zone]
+
+
+def test_shared_offline_dashboard_empty_archive(client, monkeypatch):
+    import sqlite3
+    from app.dashboard_snapshot import ZONES
+    with main.connect():
+        pass
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    assert main._calculate_dashboard_stats(ZONES) == {
+        zone: main._calculate_stats("all", zone, "both", "", "") for zone in ZONES
+    }
+
+
+def test_prod_bridge_validated_clock_matches_general_clock(client, monkeypatch):
+    import sqlite3
+    times = ("1960-12-31T23:30:00Z", "2024-03-31T00:40:00Z",
+             "2024-03-31T00:59:59.999999Z", "2024-03-31T01:00:00Z",
+             "2024-03-31T01:30:00Z", "2024-10-27T00:30:00Z",
+             "2024-10-27T00:59:59Z", "2024-10-27T01:00:00Z",
+             "2024-10-27T01:30:00Z", "2024-12-31T23:59:00Z",
+             "2035-01-01T00:30:00Z")
+    rows = [event(ts, 0 if i%5==0 else 1200, "Track", spotify_track_uri="spotify:track:1")
+            for i, ts in enumerate(times)]
+    assert upload(client, "history.json", json.dumps(rows)).json()["plays"] == len(rows)
+    # A legacy SQLite row can retain an explicit offset. The bridge must not
+    # treat its wall-clock hour as UTC; public_timestamp validates the value.
+    with main.connect() as c:
+        c.execute("UPDATE plays SET ts=? WHERE ts LIKE '2024-10-27T01:30:%'",
+                  ("2024-10-27T01:30:00+09:00",))
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    variants = (dict(kind="history"), dict(kind="insights"), dict(kind="quality"),
+                dict(kind="entity", type="artists", entity="Example Artist"),
+                dict(kind="ranking-history", type="artists"),
+                dict(kind="ranking-comparison", type="artists"), dict(kind="multi-artists"),
+                dict(kind="recap", limit=5), dict(kind="decades"),
+                dict(kind="lifecycle", mode="tracks"), dict(kind="concentration", mode="artists"),
+                dict(kind="musical-profile", mode="eras", type="transitions"),
+                dict(kind="time-machine", start_a="2024-03-31"),
+                dict(kind="classifications", mode="listening", type="genre"))
+    for tz in ("Asia/Tokyo", "Europe/Paris"):
+        for variant in variants:
+            params = dict(type="", mode="", id="", entity="", q="", year="all", since="", until="",
+                          metric="ms", limit=10, start_a="2024-01-01", end_a="2024-12-31",
+                          start_b="2023-01-01", end_b="2023-12-31", tz=tz, selected='["Example Artist"]')
+            params.update(variant)
+            assert main._calculate_analysis(params) == main._calculate_analysis(params, normalized_clock=False)

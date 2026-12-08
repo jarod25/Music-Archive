@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.123 — shared dashboard scans and bounded analysis state
+
+- Share whole-history identity rankings and calendar scans across the three offline dashboard zones.
+- Reuse validated timestamp clock paths in the private production bridge while preserving legacy offsets.
+- Release immutable Insights monthly maps during ordered scans, retaining exact global counters and results. Add parity tests and paired CPU, RSS and endpoint benchmarks.
+
 ## 0.7.122 — initial bulk import and buffer lifetime
 
 - Defer known secondary indexes transactionally for large initial history loads, retaining primary-key deduplication and rollback semantics.

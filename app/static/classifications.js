@@ -10,11 +10,11 @@ const cmp=(a,b)=>a<b?-1:a>b?1:0;
 export function classify(playlists,events,params={},notes={}){
     return consumeResearch(classificationReducer(playlists,params,notes),params.mode==="playlist"?[]:chronological(events));
 }
-export function* classificationReducer(playlists,params={},notes={}){
+export function* classificationReducer(playlists,params={},notes={},normalized=false){
     const mode=params.mode||"listening",dimension=params.type||"genre";
     if(!["playlist","listening"].includes(mode)||!dimensions.includes(dimension))throw Error("Invalid research selection.");
     const assigned=new Map((notes.classifications||[]).filter(r=>r.dimension===dimension).map(r=>[r.identity,r]));
-    const labels=new Map(),periods=new Map(),matched=new Set(),dayOf=localClock(params.tz||"UTC");
+    const labels=new Map(),periods=new Map(),matched=new Set(),dayOf=localClock(params.tz||"UTC",false,normalized);
     let entries=0,weight=0,knownEntries=0,knownWeight=0,pairs=0,knownPairs=0,changes=0;
     let exclusions={ambiguous:0,overlap:0,session_breaks:0};
     function observe(t){

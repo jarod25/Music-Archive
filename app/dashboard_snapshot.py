@@ -83,16 +83,22 @@ def load_snapshot(db, zone, version, revision):
         return None
 
 
-def prepare_snapshots(db, version, calculate):
+def prepare_snapshots(db, version, calculate, *, calculate_many=None):
     signature = _signature(db)
     if signature is None:
         raise ValueError("Checkpoint the archive before preparing dashboard snapshots.")
     written = []
-    for zone in ZONES:
-        tz = _zone_signature(zone)
-        if tz is None:
-            continue
-        result = calculate("all", zone, "both", "", "")
+    signatures = {zone: _zone_signature(zone) for zone in ZONES}
+    zones = tuple(zone for zone, value in signatures.items() if value is not None)
+    # Capture every timezone revision before the shared calculation. The
+    # independent callback remains available for compatibility and parity.
+    shared = calculate_many(zones) if calculate_many is not None else None
+    if shared is not None and (_signature(db) != signature or
+            any(_zone_signature(zone) != signatures[zone] for zone in zones)):
+        raise ValueError("Database or timezone data changed during dashboard preparation.")
+    for zone in zones:
+        tz = signatures[zone]
+        result = shared[zone] if shared is not None else calculate("all", zone, "both", "", "")
         if _signature(db) != signature or _zone_signature(zone) != tz:
             raise ValueError("Database or timezone data changed during dashboard preparation.")
         data = dict(format=FORMAT, version=version, database=signature, zone=zone, tzdata=tz, result=result)

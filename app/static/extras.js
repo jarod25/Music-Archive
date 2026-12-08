@@ -12,10 +12,10 @@ export function safeArtwork(value){
 }
 
 function valid(s){return /^\d{4}-\d{2}-\d{2}$/.test(s||"")&&Number.isFinite(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;}
-function range(params){
+function range(params,normalized=false){
     const {start_a:start,end_a:end,tz="UTC"}=params;
     if(!valid(start)||!valid(end)||start>end)throw Error("Choose valid start and end dates.");
-    return {start,end,dayOf:dateKey(tz)};
+    return {start,end,dayOf:dateKey(tz,false,normalized)};
 }
 export function archiveSearch(playlists,events,params={},optimized=true){return consumeResearch(searchReducer(playlists,params,optimized),events);}
 export function* searchReducer(playlists,params={},optimized=true){
@@ -79,8 +79,8 @@ export function* searchReducer(playlists,params={},optimized=true){
     return {rows:rows.map(simplify),total,offset,page_size:25,detail:d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
 }
 export function recap(events,params={}){return consumeResearch(recapReducer(params),events);}
-export function* recapReducer(params={}){
-    const {start,end,dayOf}=range(params),metric=params.metric||"ms",limit=Number(params.limit||5);
+export function* recapReducer(params={},normalized=false){
+    const {start,end,dayOf}=range(params,normalized),metric=params.metric||"ms",limit=Number(params.limit||5);
     if(!["ms","plays"].includes(metric)||![5,10].includes(limit))throw Error("Invalid recap settings.");
     const artists=new Map(),tracks=new Map(),albums=new Map(),days=new Map();
     let ms=0,plays=0,first=null,last=null;
@@ -99,8 +99,8 @@ export function* recapReducer(params={}){
         artists:top(artists),tracks:top(tracks),albums:top(albums),peak:peak?{day:peak[0],ms:peak[1]}:null,coverage_start:first,coverage_end:last,partial:!first||start<first||end>last};
 }
 export function listeningDecades(playlists,events,params={}){return consumeResearch(decadesReducer(playlists,params),events);}
-export function* decadesReducer(playlists,params={}){
-    const {start,end,dayOf}=range(params),metadata=new Map();
+export function* decadesReducer(playlists,params={},normalized=false){
+    const {start,end,dayOf}=range(params,normalized),metadata=new Map();
     for(const p of playlists)for(const t of p.tracks){
         if(!t.uri?.startsWith("spotify:track:"))continue;
         const y=/^\d{4}(?:-|$)/.test(t.release_date||"")?Number(t.release_date.slice(0,4)):0;

@@ -23,13 +23,15 @@ export function localClock(tz="UTC",withHour=false,normalized=false){
     };
     // IANA tzdb europe (https://data.iana.org/time-zones/tzdb/europe):
     // Paris uses whole-hour offsets and hour-aligned transitions in 1970-2026.
-    // Ask the runtime for the first row in each hour. Only on a repeated hour
+    // Validated bridge rows can still carry a legacy non-UTC offset; those
+    // retain the general conversion. Ask the runtime for the first row in
+    // each canonical UTC hour. Only on a repeated hour
     // check both endpoints; if they disagree, retain per-event Intl conversion.
     // This keeps sparse input cheap and retains only a single UTC hour.
     if(tz==="Europe/Paris"&&normalized){
         let lastHour=null,lastValue=null,state=0;
         return ts=>{
-            if(ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
+            if(typeof ts!=="string"||ts.length!==24||ts[23]!=="Z"||ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
             const hour=ts.slice(0,13);
             if(hour!==lastHour){lastHour=hour;lastValue=general(ts);state=0;return lastValue;}
             if(state===0){
@@ -59,7 +61,7 @@ export function localClock(tz="UTC",withHour=false,normalized=false){
             if(normalized){
                 let lastHour=null,lastResult=null;
                 return ts=>{
-                    if(ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
+                    if(typeof ts!=="string"||ts.length!==24||ts[23]!=="Z"||ts<"1970-01-01T00:00:00.000Z"||ts>="2027-01-01T00:00:00.000Z")return general(ts);
                     const utcHour=ts.slice(0,13);
                     if(utcHour===lastHour)return lastResult;
                     const day=ts.slice(0,10),hour=Number(ts.slice(11,13));
