@@ -132,7 +132,55 @@ def benchmark_album_transport(count=100000):
           full_payload_bytes=size(True),album_payload_bytes=size(False))))
 
 
+def benchmark_playlist_summary_pages(count=250000):
+    # Exercise real SQLite queries and the production cache decorator, but
+    # keep this synthetic database isolated from the normal history benchmark.
+    from pathlib import Path
+    import tempfile
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"playlist.sqlite3"
+        with sqlite3.connect(path) as c:
+            c.execute("CREATE TABLE playlists(id INTEGER PRIMARY KEY,name TEXT)")
+            c.execute("INSERT INTO playlists VALUES(1,'Synthetic')")
+            c.execute("CREATE TABLE entries(playlist_id INTEGER,position INTEGER,uri TEXT,title TEXT,artist TEXT,album TEXT,duration INTEGER,added TEXT,release_date TEXT,PRIMARY KEY(playlist_id,position))")
+            c.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?)", (
+                (1,i,f"spotify:track:{i}",f"Title {i}","Artist","Album",1000,
+                 None if i%7==0 else "1970-01-01T00:00:00Z" if i%11==0 else f"{2015+i%10:04d}-{i%12+1:02d}-01T00:00:00Z",None)
+                for i in range(count)))
+        def legacy():
+            output=[]
+            for offset in range(0,1000,100):
+                with main.computation_slot(), main.connect() as c:
+                    playlist=dict(c.execute("SELECT * FROM playlists WHERE id=?",(1,)).fetchone())
+                    tracks=[dict(r) for r in c.execute("SELECT * FROM entries WHERE playlist_id=? ORDER BY position LIMIT ? OFFSET ?",(1,100,offset))]
+                    for row in tracks:
+                        row["added"]=main.public_timestamp(row["added"])
+                    total,growth=main._playlist_summary(c,1)
+                    output.append(dict(playlist=playlist,tracks=tracks,total=total,growth=growth))
+            return output
+        def current():
+            return [main.playlist(1,limit=100,offset=offset) for offset in range(0,1000,100)]
+        wall,cpu={False:[],True:[]},{False:[],True:[]}
+        with patch.object(main,"DB",path),patch.object(main,"MODE","prod"):
+            for order in ((False,True),(True,False)):
+                outputs=[]
+                for enabled in order:
+                    # A new revision ensures each trial includes the cold miss.
+                    st=path.stat()
+                    import os
+                    os.utime(path,ns=(st.st_atime_ns,st.st_mtime_ns+1000000))
+                    t,p=perf_counter(),process_time()
+                    outputs.append((current if enabled else legacy)())
+                    wall[enabled].append(round((perf_counter()-t)*1000,3))
+                    cpu[enabled].append(round((process_time()-p)*1000,3))
+                assert outputs[0]==outputs[1]
+        print("Production playlist summary pages benchmark "+json.dumps(dict(entries=count,pages=10,
+              legacy_ms=wall[False],current_ms=wall[True],legacy_cpu_ms=cpu[False],current_cpu_ms=cpu[True])))
+
+
 def run(count, distinct=3000):
+    benchmark_playlist_summary_pages()
     benchmark_album_transport()
     benchmark_compact_top_rows()
     benchmark_library_counts()

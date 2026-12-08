@@ -40,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.115", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.116", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -837,6 +837,22 @@ def playlist_content_groups(c, rows):
                 result[pid] = [names[i] for i in group if i != pid]
     return result
 
+def _playlist_growth(c, pid):
+    return [dict(r) for r in c.execute("SELECT substr(added,1,7) month,count(*) count FROM entries WHERE playlist_id=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY month ORDER BY month", (pid,))]
+
+
+def _playlist_summary(c, pid):
+    total = c.execute("SELECT count(*) FROM entries WHERE playlist_id=?", (pid,)).fetchone()[0]
+    return total, _playlist_growth(c, pid)
+
+
+@bounded_result_cache(maxsize=16, maxbytes=128 * 1024)
+def _cached_playlist_summary(revision, pid):
+    # Caller already holds a computation slot. No nested slot acquisition.
+    with connect() as c:
+        return _playlist_summary(c, pid)
+
+
 @app.get("/api/playlists/{pid}")
 def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
     if len(q)>500 or not 1<=pid<=2**63-1 or offset>2**63-1:
@@ -855,8 +871,15 @@ def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):
         tracks = [dict(r) for r in c.execute(f"SELECT * FROM entries WHERE {clause} ORDER BY position LIMIT ? OFFSET ?", (*args, limit, offset))]
         for row in tracks:
             row["added"] = public_timestamp(row["added"])
-        total = c.execute(f"SELECT count(*) FROM entries WHERE {clause}", args).fetchone()[0]
-        growth = [dict(r) for r in c.execute("SELECT substr(added,1,7) month,count(*) count FROM entries WHERE playlist_id=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY month ORDER BY month", (pid,))]
+        if MODE == "prod":
+            total, growth = _cached_playlist_summary(_db_revision(), pid)
+            if q:
+                total = c.execute(f"SELECT count(*) FROM entries WHERE {clause}", args).fetchone()[0]
+        else:
+            # Keep the writable admin path uncached and avoid an extra count
+            # for filtered requests.
+            total = c.execute(f"SELECT count(*) FROM entries WHERE {clause}", args).fetchone()[0]
+            growth = _playlist_growth(c, pid)
         return dict(playlist=dict(p), tracks=tracks, total=total, growth=growth)
 
 @app.get("/api/stats")

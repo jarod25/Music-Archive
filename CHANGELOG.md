@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.116 — reuse playlist count and growth summaries
+
+- Cache only revision-scoped aggregate playlist counts and monthly addition counts, with a small separate bounded budget.
+- Preserve exact filtered counts, row pagination, admin behavior and read-only protections; add endpoint parity, invalidation and ten-page timing tests.
+
 ## 0.7.115 — album-aware production history transport
 
 - Project six fields for search, recap and album ranking/entity analytics instead of reading unused observation metadata.
