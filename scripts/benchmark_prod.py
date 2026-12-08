@@ -179,7 +179,88 @@ def benchmark_playlist_summary_pages(count=250000):
               legacy_ms=wall[False],current_ms=wall[True],legacy_cpu_ms=cpu[False],current_cpu_ms=cpu[True])))
 
 
+
+def benchmark_collection_projection(count=100000):
+    from unittest.mock import patch
+    import tracemalloc
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"projection.sqlite3"
+        with sqlite3.connect(path) as c:
+            c.execute("CREATE TABLE playlists(id INTEGER PRIMARY KEY,name TEXT)")
+            c.executemany("INSERT INTO playlists VALUES(?,?)", ((i,f"Playlist {i}") for i in range(20)))
+            c.execute("CREATE TABLE entries(playlist_id INTEGER,position INTEGER,uri TEXT,title TEXT,artist TEXT,album TEXT,duration INTEGER,added TEXT,release_date TEXT,isrc TEXT,album_uri TEXT,artist_uris TEXT,artwork TEXT,PRIMARY KEY(playlist_id,position))")
+            c.executemany("INSERT INTO entries VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                (i%20,i//20,f"spotify:track:{i%10000}",f"曲名 {i%10000}",f"Artist {i%1000}",f"Album {i%2000}",180000,
+                 "2024-03-01T00:00:00+00:00",str(1990+i%35),"USABC1234567",f"spotify:album:{i%2000}",f"spotify:artist:{i%1000}",f"https://i.scdn.co/image/abc{i%10000}")
+                for i in range(count)))
+        with patch.object(main,"DB",path),patch.object(main,"MODE","prod"):
+            for kind,fields in (("search",("uri","title","artist","album","artwork")),("decades",("uri","release_date"))):
+                full=main._analytics_source()["playlists"]
+                projected=main._analytics_source(entry_projection=kind)["playlists"]
+                assert projected==[{**p,"tracks":[{k:r[k] for k in fields} for r in p["tracks"]]} for p in full]
+                del full,projected
+                wall,cpu,sizes,peaks={False:[],True:[]},{False:[],True:[]},{},{}
+                for order in ((False,True),(True,False)):
+                    for enabled in order:
+                        t,p=perf_counter(),process_time()
+                        rows=main._analytics_source(entry_projection=kind if enabled else None)["playlists"]
+                        sizes[enabled]=len(json.dumps(rows,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+                        wall[enabled].append(round((perf_counter()-t)*1000,3))
+                        cpu[enabled].append(round((process_time()-p)*1000,3))
+                        del rows
+                for enabled in (False,True):
+                    tracemalloc.start()
+                    rows=main._analytics_source(entry_projection=kind if enabled else None)["playlists"]
+                    peaks[enabled]=tracemalloc.get_traced_memory()[1]
+                    tracemalloc.stop()
+                    del rows
+                print("Production collection projection benchmark "+json.dumps(dict(kind=kind,entries=count,
+                      legacy_ms=wall[False],projected_ms=wall[True],legacy_cpu_ms=cpu[False],projected_cpu_ms=cpu[True],
+                      legacy_payload_bytes=sizes[False],projected_payload_bytes=sizes[True],
+                      legacy_python_peak_bytes=peaks[False],projected_python_peak_bytes=peaks[True])))
+
+
+
+def benchmark_coverage_scopes(count=500000):
+    from unittest.mock import patch
+    from app.query_scope import coverage_scoped_queries
+    with tempfile.TemporaryDirectory() as temp:
+        path=Path(temp)/"coverage.sqlite3"
+        with sqlite3.connect(path) as c:
+            c.execute("CREATE TABLE plays(ts TEXT,uri TEXT,title TEXT,artist TEXT,album TEXT,ms INTEGER)")
+            c.execute("CREATE INDEX plays_ts ON plays(ts)")
+            start=datetime(2015,1,1,tzinfo=timezone.utc)
+            c.executemany("INSERT INTO plays VALUES(?,?,?,?,?,?)", (
+                ((start+timedelta(minutes=i*10)).isoformat(),f"spotify:track:{i%10000}",f"Track {i%10000}",
+                 f"Artist {i%1000}",f"Album {i%2000}",i%240000) for i in range(count)))
+        with patch.object(main,"DB",path),patch.object(main,"MODE","prod"):
+            # Compare the actual production reducer and transport, including
+            # all coverage edge rows, with the original full ordered scan.
+            for tz in ("UTC","Asia/Tokyo"):
+                params=dict(kind="ranking-comparison",type="albums",metric="ms",tz=tz,limit=10,
+                            start_a="2015-04-01",end_a="2015-04-30",start_b="2023-06-01",end_b="2023-06-30")
+                timings={False:[],True:[]}
+                for order in ((False,True),(True,False)):
+                    outputs=[]
+                    for enabled in order:
+                        t=perf_counter()
+                        if enabled:
+                            outputs.append(main._calculate_analysis(params))
+                        else:
+                            with patch.object(main,"coverage_scoped_queries",lambda c,p,clause,args:[(clause,args)]):
+                                outputs.append(main._calculate_analysis(params))
+                        timings[enabled].append(round((perf_counter()-t)*1000,3))
+                    assert outputs[0]==outputs[1]
+                with main.connect() as c:
+                    queries=coverage_scoped_queries(c,params)
+                    selected=sum(c.execute("SELECT count(*) FROM plays"+where,args).fetchone()[0] for where,args in queries)
+                print("Production coverage scope benchmark "+json.dumps(dict(tz=tz,events=count,selected_rows=selected,
+                      full_ms=timings[False],scoped_ms=timings[True])))
+
+
 def run(count, distinct=3000):
+    benchmark_coverage_scopes()
+    benchmark_collection_projection()
     benchmark_playlist_summary_pages()
     benchmark_album_transport()
     benchmark_compact_top_rows()
@@ -258,17 +339,19 @@ def run(count, distinct=3000):
             ranking = timed("/api/analysis?kind=ranking-history&type=tracks", "coverage_start", "2015-01-01")
             recap = timed("/api/analysis?kind=recap&start_a=2015-01-01&end_a="+last.date().isoformat(), "plays", count)
         # Compare on the same imported database and same bounded date range.
-        calendar_times = {True: [], False: []}
-        calendar_cpu = {True: [], False: []}
-        for order in ((False,True),(True,False)):
+        modes = ("legacy","reference","rollup")
+        calendar_times = {mode: [] for mode in modes}
+        calendar_cpu = {mode: [] for mode in modes}
+        for order in (modes, modes[::-1]):
             values = []
-            for enabled in order:
+            for mode in order:
                 t, cpu = perf_counter(), process_time()
-                values.append(main._calculate_stats("all","UTC","both","2019-12-31","2015-01-01",calendar_refs=enabled))
-                calendar_times[enabled].append(round((perf_counter()-t)*1000,3))
-                calendar_cpu[enabled].append(round((process_time()-cpu)*1000,3))
-            assert values[0] == values[1]
-        print("Production calendar reference benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=calendar_times[False],reference_ms=calendar_times[True],legacy_cpu_ms=calendar_cpu[False],reference_cpu_ms=calendar_cpu[True])))
+                values.append(main._calculate_stats("all","UTC","both","2019-12-31","2015-01-01",calendar_refs=mode!="legacy",calendar_rollup=mode=="rollup"))
+                calendar_times[mode].append(round((perf_counter()-t)*1000,3))
+                calendar_cpu[mode].append(round((process_time()-cpu)*1000,3))
+            assert values[0] == values[1] == values[2]
+        print("Production calendar reference benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=calendar_times["legacy"],reference_ms=calendar_times["reference"],legacy_cpu_ms=calendar_cpu["legacy"],reference_cpu_ms=calendar_cpu["reference"])))
+        print("Production daily calendar rollup benchmark "+json.dumps(dict(events=values[0]["common"]["events"],reference_ms=calendar_times["reference"],rollup_ms=calendar_times["rollup"],reference_cpu_ms=calendar_cpu["reference"],rollup_cpu_ms=calendar_cpu["rollup"])))
         # Compare on the same database and range; retain only public result
         # objects between trials. RSS below remains an overall process peak.
         identity_ms, identity_cpu = {False: [], True: []}, {False: [], True: []}

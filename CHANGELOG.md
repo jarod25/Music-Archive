@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.120 — index-scope period comparisons and recap
+
+- Read only disjoint date windows and coverage edges for read-only PROD recap and ranking comparison, preserving exact local coverage and positive-event semantics.
+- Merge overlapping ranges, keep a single read snapshot and fall back to full scans for unsupported or complete ranges; add API-calculation parity and end-to-end timing tests.
+
+## 0.7.119 — project collection metadata for audited reducers
+
+- Read and serialize only the playlist entry fields needed by search and listening decades, avoiding unused timestamp conversion.
+- Preserve raw admin source, legacy artwork fallback and exact analysis output; add API parity and source/serialization benchmarks.
+
+## 0.7.118 — scope ranking comparison identity work to active windows
+
+- Keep full coverage while skipping identity construction for plays outside both requested windows; reuse local-day period membership.
+- Preserve overlapping periods, exact complete ranks and stable metadata; add cross-timezone parity and narrow/wide benchmark.
+
+## 0.7.117 — roll up calendar totals from local days
+
+- Update daily listening totals in the hot PROD dashboard loop and derive month, year and ISO-week sums from positive local days after the scan.
+- Preserve exact integer totals, records, timezone boundaries and heatmap; compare legacy, reference and rollup paths on the same SQLite fixture.
+
 ## 0.7.116 — reuse playlist count and growth summaries
 
 - Cache only revision-scoped aggregate playlist counts and monthly addition counts, with a small separate bounded budget.

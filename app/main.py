@@ -32,7 +32,7 @@ from .analysis_key import semantic_analysis_params
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
 from .collection_scope import collection_scope
-from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause, local_hour_projection
+from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause, local_hour_projection, coverage_scoped_queries
 
 ROOT = Path(__file__).parent
 DB = Path(os.getenv("MUSIC_ARCHIVE_DB", "data/archive.sqlite3"))
@@ -40,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.116", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.120", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -620,7 +620,7 @@ def _calculate_playlist_snapshots(pid, params):
     finally:
         ANALYSIS_SLOTS.release()
 
-def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=False, include_entries=True):
+def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=False, include_entries=True, entry_projection=None):
     """Normalized local-only records, optionally scoped to exact collection IDs."""
     with connect() as c:
         ids = tuple(playlist_ids) if playlist_ids is not None else None
@@ -631,12 +631,24 @@ def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=
             collections = {r["id"]: dict(r, tracks=[]) for r in c.execute("SELECT * FROM playlists")}
         if include_entries and collections:
             entry_where = "" if ids is None else " WHERE playlist_id IN (" + ",".join("?" for _ in collections) + ")"
-            for r in c.execute("SELECT * FROM entries" + entry_where + " ORDER BY playlist_id,position", tuple(collections) if ids is not None else ()):
+            # Only audited reducers may request a fixed internal projection.
+            # Older read-only archives may predate the artwork migration.
+            if entry_projection == "search":
+                artwork = "artwork" if any(r[1]=="artwork" for r in c.execute("PRAGMA table_info(entries)")) else "NULL AS artwork"
+                columns = f"playlist_id,uri,title,artist,album,{artwork}"
+            elif entry_projection == "decades":
+                columns = "playlist_id,uri,release_date"
+            else:
+                columns = "*"
+            for r in c.execute(f"SELECT {columns} FROM entries" + entry_where + " ORDER BY playlist_id,position", tuple(collections) if ids is not None else ()):
                 row = dict(r)
-                row["added"] = public_timestamp(row["added"])
+                if columns == "*":
+                    row["added"] = public_timestamp(row["added"])
                 collections[row.pop("playlist_id")]["tracks"].append(row)
-        platform_column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
-        events = [dict(r) for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{platform_column} FROM plays ORDER BY ts")] if history else []
+        events = []
+        if history:
+            platform_column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+            events = [dict(r) for r in c.execute(f"SELECT ts,uri,title,artist,album,ms,shuffle,{platform_column} FROM plays ORDER BY ts")]
         for e in events:
             e["ts"] = public_timestamp(e["ts"])
         return {"playlists": list(collections.values()), "events": events}
@@ -721,7 +733,8 @@ def _calculate_analysis(params):
         if kind == "classifications":
             params = dict(params, research_notes=get_research_notes("classifications"))
         ids, fallback, entries = collection_scope(params)
-        collections = _analytics_source(False, playlist_ids=ids, fallback_all=fallback, include_entries=entries)["playlists"] if needs_library else []
+        projection = kind if kind in ("search", "decades") else None
+        collections = _analytics_source(False, playlist_ids=ids, fallback_all=fallback, include_entries=entries, entry_projection=projection)["playlists"] if needs_library else []
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
@@ -745,11 +758,17 @@ def _calculate_analysis(params):
                     clause, args = coarse_date_clause(lo, hi, params["tz"] == "UTC")
                 except ValueError:
                     pass  # The shared analytics engine validates the request.
+            queries = [(clause, args)]
+            if MODE == "prod" and kind in ("recap", "ranking-comparison"):
+                # Keep bounds and every range on the same SQLite snapshot.
+                c.execute("BEGIN")
+                queries = coverage_scoped_queries(c, params, clause, args)
             cursor = c.cursor()
             cursor.row_factory = None  # The packed bridge only uses positional values.
             def normalized_events():
-                for r in cursor.execute(f"SELECT {columns} FROM plays{clause} ORDER BY ts", args):
-                    yield (public_timestamp(r[0]), *r[1:])
+                for where, values in queries:
+                    for r in cursor.execute(f"SELECT {columns} FROM plays{where} ORDER BY ts", values):
+                        yield (public_timestamp(r[0]), *r[1:])
             try:
                 return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed)
             finally:
@@ -911,7 +930,8 @@ def library_counts(c):
         count(*) FROM entries""").fetchone()
 
 
-def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True):
+def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True, calendar_rollup=True):
+    calendar_rollup = calendar_refs and calendar_rollup
     try:
         zone = ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
@@ -1002,15 +1022,22 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
             clock = previous_clock or day_cache.get(day)
             if clock is None:
                 d = date.fromisoformat(day)
-                wk = d.isocalendar()
-                week, month, weekday = f"{wk.year}-W{wk.week:02}", day[:7], d.weekday()
-                if calendar_refs:
-                    clock = (weekday, counter(days, day), counter(years, y), counter(months, month), counter(weeks, week))
+                weekday = d.weekday()
+                if calendar_rollup:
+                    clock = (weekday, counter(days, day))
                 else:
-                    clock = (weekday, week, month)
+                    wk = d.isocalendar()
+                    week, month = f"{wk.year}-W{wk.week:02}", day[:7]
+                    if calendar_refs:
+                        clock = (weekday, counter(days, day), counter(years, y), counter(months, month), counter(weeks, week))
+                    else:
+                        clock = (weekday, week, month)
                 day_cache[day] = clock
             previous_clock = clock
-            if calendar_refs:
+            if calendar_rollup:
+                weekday, day_total = clock
+                day_total[0] += ms
+            elif calendar_refs:
                 weekday, day_total, year_total, month_total, week_total = clock
                 day_total[0] += ms
                 year_total[0] += ms
@@ -1025,7 +1052,16 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
             heat[weekday][hour] += ms
             countries[country or "??"] += ms
         cursor.close()
-        if calendar_refs:
+        if calendar_rollup:
+            # Integer sums are exact and associative. Roll up only positive
+            # local days, preserving the original ISO-week and year labels.
+            days = {k: v[0] for k, v in days.items()}
+            for day, ms in days.items():
+                wk = date.fromisoformat(day).isocalendar()
+                years[str(int(day[:4]))] += ms
+                months[day[:7]] += ms
+                weeks[f"{wk.year}-W{wk.week:02}"] += ms
+        elif calendar_refs:
             days, months, years, weeks = ({k: v[0] for k, v in mapping.items()} for mapping in (days, months, years, weeks))
         def top(d, rank):
             if not compact_identities:

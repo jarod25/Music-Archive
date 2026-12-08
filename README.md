@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.116 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.120 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -293,7 +293,7 @@ New listening lifecycle view: first observed year, later observations, annual ne
 
 ## High-cardinality scale and shared chronological order (0.7.28)
 
-DEV keeps at most one sorted event-reference index, switching between stable chronological order and descending journal order with its existing tie rule. New imports and session resets invalidate it. Multiple chronological analyses reuse the same references. The normal CI still verifies 2M events and now imports 24 collections of 10k rows each for genealogy/candidate/retention tests. A dedicated High-cardinality scale workflow exercises 5M events with 100k distinct tracks and 10k distinct artists (DEV and PROD), triggered by deliberate changes to scale harnesses or manual dispatch. Results must be read from the workflow; this is not a guarantee for all devices or real archives.
+DEV keeps at most one sorted event-reference index, switching between stable chronological order and descending journal order with its existing tie rule. New imports and session resets invalidate it. Multiple chronological analyses reuse the same references. The normal CI still verifies 2M events and now imports 24 collections of 10k rows each for genealogy/candidate/retention tests. A dedicated High-cardinality scale workflow exercises 5M events with 100k distinct tracks and 10k distinct artists (DEV and PROD), called by CI on every pull request or a 5M manual CI dispatch, and still available as a standalone manual workflow. The required `checks` job fails closed unless regular tests, security, and all applicable scale jobs succeed; ordinary main pushes retain the 2M suite. Results must be read from the workflow; this is not a guarantee for all devices or real archives.
 
 ## Packed internal analysis transport (0.7.29)
 
@@ -654,3 +654,19 @@ The search, recap and album ranking/entity reducers use a six-field internal row
 ## Production playlist summary reuse (0.7.116)
 
 Playlist pages reuse the unfiltered count and monthly addition counts for the same database revision and playlist ID. Filtered queries still count matching rows exactly; pagination, growth exclusions and row projection are unchanged. A separate bounded LRU holds at most 16 aggregate entries and 128 KiB of estimated JSON size (not a heap measurement); no tracks or history rows are stored. Admin requests bypass the cache. Tests check response parity, revision invalidation and missing playlists, and a ten-page synthetic benchmark includes the cold miss.
+
+## Production daily calendar rollup (0.7.117)
+
+The dashboard updates one daily duration accumulator per positive event rather than four calendar accumulators. After the scan it folds positive local days into monthly, calendar-year and ISO-week totals using exact integer sums; heatmap, countries, records and rankings retain their original behavior. The same-database benchmark compares the original counters, mutable references and the daily rollup. No extra retained cache or database index.
+
+## Ranking comparison window scope (0.7.118)
+
+Both editions retain complete archive coverage but skip constructing track and album identities for positive events outside both requested periods. The active periods are recomputed only when the local day changes; arbitrary input ordering and overlapping windows remain supported. Complete ranks and metadata ordering are unchanged. Tests compare both paths across time zones, and the import harness measures narrow and wide windows before the large import.
+
+## Production collection metadata projection (0.7.119)
+
+Search receives only URI, title, artist, album and artwork, while listening decades receives URI and release date. SQLite ordering and collection labels are retained, and legacy databases without artwork receive null. The raw admin source and all unaudited reducers still receive full metadata. The benchmark separately measures JSON payload size, source-building and serialization CPU/wall time, and traced Python allocation peaks (not total RSS).
+
+## Production indexed period and coverage scopes (0.7.120)
+
+Recap and ranking comparison stream disjoint indexed UTC date ranges covering the requested local periods and the archive edges. One day of padding on either side preserves local date selection, and the first/last two UTC calendar days contain the local date extrema for offsets strictly under 24 hours. UTC needs no padding. Ranges are merged before streaming to preserve order without duplicates; full or unsupported ranges retain the original scan. Bounds and rows share one read transaction. Admin remains unchanged. The benchmark compares actual full and scoped reducer outputs on the same database.

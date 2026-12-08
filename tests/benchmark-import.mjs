@@ -24,6 +24,35 @@ function measure(fn){let n=0,t=performance.now();for(let i=0;i<8;i++)for(const t
 measure(timestamp);measure(referenceTimestamp);
 const legacy=measure(referenceTimestamp),current=measure(timestamp);assert.equal(legacy.n,current.n);
 console.log("Timestamp benchmark "+JSON.stringify({normalizations:timestamps.length*8,previous_ms:legacy.ms,current_ms:current.ms}));
+
+import {rankingComparison} from "../app/static/analytics.js";
+{
+
+const rankFixture=Array.from({length:250000},(_,i)=>({
+    ts:new Date(start+i*1200000).toISOString(),ms:i%11===0?0:i%200000,
+    title:"Track "+i%10000,artist:i%19===0?null:"Artist "+i%1000,
+    album:i%17===0?null:"Album "+i%4000,uri:i%13===0?null:"spotify:track:"+i%10000
+}));
+for(const [profile,dates] of Object.entries({
+    narrow:["2015-04-01","2015-04-30","2024-01-01","2024-01-31"],
+    wide:["2015-01-01","2024-12-31","2016-01-01","2023-12-31"]
+})){
+    const [start_a,end_a,start_b,end_b]=dates;
+    const p={type:"albums",metric:"ms",start_a,end_a,start_b,end_b,limit:25,tz:"UTC"};
+    const timings={legacy:[],scoped:[]},cpu={legacy:[],scoped:[]};
+    for(const order of [[false,true],[true,false]]){
+        const results=[];
+        for(const enabled of order){
+            const k=enabled?"scoped":"legacy",t=performance.now(),before=process.cpuUsage();
+            results.push(rankingComparison(rankFixture,p,enabled));
+            const usage=process.cpuUsage(before);
+            timings[k].push(performance.now()-t);cpu[k].push((usage.user+usage.system)/1000);
+        }
+        assert.deepEqual(results[0],results[1]);
+    }
+    console.log("Ranking comparison window benchmark "+JSON.stringify({profile,events:rankFixture.length,wall_ms:timings,cpu_ms:cpu}));
+}
+}
 const baseline=process.memoryUsage().rss,t0=performance.now();
 let imported=0,bytes=0,importMs=0,duplicateMs=0,changedDuplicateMs=0;
 for(let i=0;i<count;i+=chunkSize){
