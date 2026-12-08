@@ -1629,3 +1629,64 @@ def test_audited_history_layouts_and_positive_filters_match_previous_engine(clie
         with pytest.raises(HTTPException) as exc:
             run_analysis(script,params,[],[("2024-01-01T00:00:00.000Z",)],ordered=True,packed=encoding)
         assert exc.value.status_code==400
+
+
+def test_deferred_initial_history_indexes_preserve_import_and_rollback(client, monkeypatch):
+    monkeypatch.setattr(main, "DEFER_HISTORY_INDEX_BYTES", 0)
+    original = main._defer_empty_history_indexes
+    deferred = []
+
+    def track(c):
+        result = original(c)
+        deferred.append(result)
+        return result
+
+    monkeypatch.setattr(main, "_defer_empty_history_indexes", track)
+    first = event("2024-01-01T00:00:00Z", 1, spotify_track_uri="spotify:track:a")
+    second = event("2024-01-02T00:00:00Z", 2, spotify_track_uri="spotify:track:b")
+    # Force streaming and a flushed 2048-row batch before the malformed tail.
+    monkeypatch.setattr(main, "NATIVE_HISTORY_CHARS", 0)
+    invalid_rows = [dict(first, spotify_track_uri=f"spotify:track:bad{i}") for i in range(2050)]
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("bad.json", json.dumps(invalid_rows)[:-1] + ",")
+        z.writestr("good.json", json.dumps([second, second]))
+    result = upload(client, "initial.zip", archive.getvalue()).json()
+    assert result["plays"] == 1 and len(result["warnings"]) == 1
+    assert deferred == [tuple(main._HISTORY_SECONDARY_INDEXES.values())]
+    with main.connect() as c:
+        assert c.execute("SELECT uri,ms FROM plays").fetchall()[0][:] == ("spotify:track:b", 2)
+        definitions = dict(c.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='plays'"))
+        assert all(definitions[name] == sql for name, sql in main._HISTORY_SECONDARY_INDEXES.items())
+        assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert upload(client, "again.json", json.dumps([second, first])).json()["plays"] == 1
+    assert deferred[-1] == ()
+
+
+def test_deferred_indexes_rollback_when_no_member_accepted(client, monkeypatch):
+    monkeypatch.setattr(main, "DEFER_HISTORY_INDEX_BYTES", 0)
+    assert upload(client, "invalid.json", "{}").status_code == 400
+    with main.connect() as c:
+        assert c.execute("SELECT count(*) FROM plays").fetchone()[0] == 0
+        definitions = dict(c.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='plays'"))
+        assert all(definitions[name] == sql for name, sql in main._HISTORY_SECONDARY_INDEXES.items())
+        c.execute("DROP INDEX plays_uri")
+        c.execute("CREATE UNIQUE INDEX plays_uri ON plays(uri)")
+        assert main._defer_empty_history_indexes(c) == ()
+        assert c.execute("SELECT sql FROM sqlite_master WHERE name='plays_uri'").fetchone()[0].startswith("CREATE UNIQUE")
+
+
+def test_import_request_bytearray_and_index_deferral_parity(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "MODE", "admin")
+    rows = [event("2024-01-01T00:00:00Z", i, spotify_track_uri=f"spotify:track:{i}") for i in range(2200)]
+    raw = bytearray(json.dumps(rows + rows[::19]).encode())
+    outputs = []
+    for enabled in (False, True):
+        monkeypatch.setattr(main, "DB", tmp_path / f"{enabled}.sqlite3")
+        monkeypatch.setattr(main, "DEFER_HISTORY_INDEX_BYTES", 0 if enabled else main.MAX_BYTES + 1)
+        result = main.import_archive(raw, "history.json")
+        assert result["plays"] == len(rows)
+        assert main.import_archive(raw, "history.json")["plays"] == 0
+        with main.connect() as c:
+            outputs.append((result, [tuple(r) for r in c.execute("SELECT * FROM plays ORDER BY id")]))
+    assert outputs[0] == outputs[1]

@@ -40,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.121", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.122", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -429,12 +429,39 @@ def import_json(c, raw):
         flush()
     return inserted, excluded
 
+# Defer only known non-unique secondary indexes for a large initial load.
+# The primary-key index remains active, so INSERT OR IGNORE keeps its exact
+# deduplication semantics. DDL and imports share the outer transaction.
+DEFER_HISTORY_INDEX_BYTES = 8 * 1024 * 1024
+_HISTORY_SECONDARY_INDEXES = {
+    "plays_ts": "CREATE INDEX plays_ts ON plays(ts)",
+    "plays_uri": "CREATE INDEX plays_uri ON plays(uri)",
+    "plays_artist_album": "CREATE INDEX plays_artist_album ON plays(artist,album)",
+}
+
+
+def _defer_empty_history_indexes(c):
+    if c.execute("SELECT 1 FROM plays LIMIT 1").fetchone() is not None:
+        return ()
+    definitions = dict(c.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='plays'"))
+    # Leave custom/legacy definitions intact; do not drop any unique index.
+    if any(definitions.get(name) != sql for name, sql in _HISTORY_SECONDARY_INDEXES.items()):
+        return ()
+    for name in _HISTORY_SECONDARY_INDEXES:
+        c.execute(f"DROP INDEX {name}")
+    return tuple(_HISTORY_SECONDARY_INDEXES.values())
+
+
 def import_archive(raw, filename):
     if len(raw) > MAX_BYTES:
         raise ValueError("File exceeds 150 MiB")
     result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, warnings=[])
+    deferred_indexes = ()
     def process(c, path, blob):
+        nonlocal deferred_indexes
         name, ext = Path(path).stem, Path(path).suffix.lower()
+        if ext == ".json" and len(blob) >= DEFER_HISTORY_INDEX_BYTES and not deferred_indexes:
+            deferred_indexes = _defer_empty_history_indexes(c)
         c.execute("SAVEPOINT file_import")
         try:
             if ext == ".csv":
@@ -468,6 +495,8 @@ def import_archive(raw, filename):
                 if any(i.file_size > MAX_BYTES for i in items):
                     raise ValueError("ZIP member exceeds 150 MiB; extract and split the file")
                 for i in items:
+                    # Release the previous decompressed member before allocating another.
+                    blob = None
                     try:
                         if i.flag_bits & 1 or i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                             raise ValueError("Unsupported or encrypted ZIP member")
@@ -483,6 +512,8 @@ def import_archive(raw, filename):
             accepted += process(c, filename, raw)
         if not accepted:
             raise ValueError("; ".join(result["warnings"]) or "No supported files")
+        for sql in deferred_indexes:
+            c.execute(sql)
     return result
 
 @app.post("/api/import")
@@ -493,7 +524,8 @@ async def upload(request: Request, filename: str = "export.json"):
             raise HTTPException(413, "File exceeds 150 MiB")
         raw.extend(chunk)
     try:
-        return await run_in_threadpool(import_archive, bytes(raw), filename)
+        # The request buffer is exclusively owned here and is never mutated again.
+        return await run_in_threadpool(import_archive, raw, filename)
     except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
         raise HTTPException(400, str(e)) from e
 

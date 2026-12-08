@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.122 — initial bulk import and buffer lifetime
+
+- Defer known secondary indexes transactionally for large initial history loads, retaining primary-key deduplication and rollback semantics.
+- Avoid the redundant request buffer copy and overlapping decompressed ZIP members. Add full import comparison and rollback/parity tests.
+
 ## 0.7.121 — audited history transport contracts
 
 - Group minimal SQLite projections across decades, artist rankings, artist-only research, quality and insights, and filter zero-duration rows only for audited positive-only reducers.
