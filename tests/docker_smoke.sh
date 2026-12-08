@@ -21,6 +21,8 @@ compose config --quiet
 # Always test current base layers and package updates, not a stale cached apt layer.
 docker build --pull --no-cache -t music-archive:ci .
 docker run --rm --entrypoint dpkg-query music-archive:ci -W openssl libssl3t64 openssl-provider-legacy
+# Packaging tools are build-time only; the actual application must still pass all probes.
+docker run --rm --network none --entrypoint python music-archive:ci -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("pip", "setuptools", "wheel", "ensurepip")); import fastapi, uvicorn, sqlite3'
 start() {
   compose run -d --no-deps --name "$name" --publish 127.0.0.1::8000 "$@" music-archive
   port="$(docker port "$name" 8000/tcp | head -1 | cut -d: -f2)"
