@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.121 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.122 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -674,3 +674,8 @@ Recap and ranking comparison stream disjoint indexed UTC date ranges covering th
 ## Audited history transport contracts (0.7.121)
 
 The production analysis bridge selects fixed three-, four- or seven-field row layouts for audited reducers, retaining the previous core, album and full formats. Positive-only reducers skip zero-duration rows in SQLite; quality, profile, time-machine and coverage-sensitive rankings retain them. Artist-only entity views still receive titles for their top tracks. All encoding widths are validated; legacy platform metadata remains nullable. The benchmark measures SQL plus JSON batching separately from the full analysis, with 25% zero-duration synthetic observations. Full output parity tests cover all affected families and multiple time zones.
+
+
+## Initial bulk history import (0.7.122)
+
+Large initial JSON loads on an empty archive defer only the three known nonunique secondary history indexes within the existing import transaction. The primary key remains indexed, duplicate handling is unchanged, and secondary indexes are rebuilt before committing. Existing history and custom index definitions retain the ordinary import path. The request buffer is passed directly to the import worker; ZIP members are released before decompressing the next one. The production benchmark compares complete initial imports in both modes, including exact row digest parity and integrity checks; this does not predict incremental import speed.

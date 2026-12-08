@@ -288,7 +288,51 @@ def benchmark_audited_history_projections(count=100000):
             print("Production audited history projection benchmark "+json.dumps(dict(params=params,events=count,**result)))
 
 
+def benchmark_initial_import_indexes(count=100000):
+    # Actual import path, including JSON decoding, hashing, deduplication, index
+    # reconstruction and transaction commit. Fixture generation is outside timing.
+    import hashlib
+    start = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows = [dict(ts=(start+timedelta(seconds=i*30)).isoformat(), ms_played=i%240000,
+                 master_metadata_track_name=f"Track {i%30000}",
+                 master_metadata_album_artist_name=f"Artist {i%5000}",
+                 master_metadata_album_album_name=f"Album {i%10000}",
+                 spotify_track_uri=f"spotify:track:{i%30000}", platform="android") for i in range(count)]
+    raw = bytearray(json.dumps(rows+rows[::31], separators=(",",":")).encode())
+    del rows
+    old_db, old_mode, old_threshold = main.DB, main.MODE, main.DEFER_HISTORY_INDEX_BYTES
+    results = {False: [], True: []}
+    reference = None
+    try:
+        main.MODE = "admin"
+        with tempfile.TemporaryDirectory(prefix="music-archive-index-bench-") as directory:
+            for trial, enabled in enumerate((False, True, True, False)):
+                main.DB = Path(directory)/f"{trial}.sqlite3"
+                main.DEFER_HISTORY_INDEX_BYTES = 0 if enabled else main.MAX_BYTES+1
+                t, cpu = perf_counter(), process_time()
+                result = main.import_archive(raw, "history.json")
+                elapsed, used = (perf_counter()-t)*1000, (process_time()-cpu)*1000
+                assert result["plays"] == count
+                digest = hashlib.sha256()
+                with main.connect() as c:
+                    for row in c.execute("SELECT * FROM plays ORDER BY id"):
+                        digest.update(json.dumps(tuple(row), ensure_ascii=False, separators=(",",":")).encode())
+                    assert c.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                    definitions = dict(c.execute("SELECT name,sql FROM sqlite_master WHERE type='index' AND tbl_name='plays'"))
+                    assert all(definitions[name] == sql for name,sql in main._HISTORY_SECONDARY_INDEXES.items())
+                    c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                value = digest.hexdigest()
+                if reference is None:
+                    reference = value
+                assert value == reference
+                results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3),database_bytes=main.DB.stat().st_size))
+    finally:
+        main.DB, main.MODE, main.DEFER_HISTORY_INDEX_BYTES = old_db, old_mode, old_threshold
+    print("Production initial import indexes benchmark "+json.dumps(dict(events=count, input_bytes=len(raw), legacy=results[False], deferred=results[True])))
+
+
 def run(count, distinct=3000):
+    benchmark_initial_import_indexes()
     benchmark_audited_history_projections()
     benchmark_coverage_scopes()
     benchmark_collection_projection()
