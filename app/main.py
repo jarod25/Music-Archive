@@ -40,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.120", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.121", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -716,7 +716,39 @@ def _uses_album_history(params):
             and params.get("type") == "albums")
 
 
-def _calculate_analysis(params):
+# Fixed reducer contracts: never interpolate user-provided SQL column names.
+POSITIVE_HISTORY_KINDS = frozenset((
+    "history", "insights", "search", "decades", "collection-listening",
+    "archaeology", "lifecycle", "concentration", "musical-chaos", "classifications",
+))
+
+
+def _history_row_layout(c, params, narrow=True):
+    kind, type_ = params["kind"], params.get("type")
+    mode = params.get("mode")
+    if narrow:
+        if kind == "decades":
+            return "ts,uri,ms", "date-uri"
+        if kind == "multi-artists" or kind in ("ranking-history", "ranking-comparison") and type_ == "artists":
+            return "ts,artist,ms", "date-artist"
+        if (kind in ("concentration", "lifecycle") and mode == "artists"
+                or kind == "archaeology" and type_ == "artists"
+                or kind == "musical-profile" and (mode == "dna" or (mode in ("", None, "eras") and type_ in ("transitions", "drift")))):
+            # These reducers still use URI to exclude non-music observations.
+            return "ts,uri,artist,ms", "artist-music"
+    if _uses_core_history(params):
+        return "ts,uri,title,artist,ms", "core"
+    if _uses_album_history(params):
+        return "ts,uri,title,artist,album,ms", "album"
+    column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
+    if narrow and kind == "quality":
+        return f"ts,uri,artist,album,ms,shuffle,{column}", "quality"
+    if narrow and kind == "insights":
+        return f"ts,uri,title,artist,ms,shuffle,{column}", "insights"
+    return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
+
+
+def _calculate_analysis(params, *, narrow_history=True):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
@@ -738,14 +770,7 @@ def _calculate_analysis(params):
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
-            if _uses_core_history(params):
-                columns, packed = "ts,uri,title,artist,ms", "core"
-            elif _uses_album_history(params):
-                columns, packed = "ts,uri,title,artist,album,ms", "album"
-            else:
-                packed = True
-                column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
-                columns = f"ts,uri,title,artist,album,ms,shuffle,{column}"
+            columns, packed = _history_row_layout(c, params, narrow_history)
             clause, args = "", ()
             if kind == "entity":
                 clause, args = entity_clause(params["type"], params["entity"])
@@ -758,6 +783,10 @@ def _calculate_analysis(params):
                     clause, args = coarse_date_clause(lo, hi, params["tz"] == "UTC")
                 except ValueError:
                     pass  # The shared analytics engine validates the request.
+            # Zero-duration observations are meaningful for coverage, quality,
+            # time-machine and profile reducers; never filter those families.
+            if narrow_history and kind in POSITIVE_HISTORY_KINDS:
+                clause += " AND ms>0" if clause else " WHERE ms>0"
             queries = [(clause, args)]
             if MODE == "prod" and kind in ("recap", "ranking-comparison"):
                 # Keep bounds and every range on the same SQLite snapshot.

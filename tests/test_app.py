@@ -1571,3 +1571,61 @@ def test_coverage_scoped_empty_history_and_boundary_days(client, monkeypatch):
     r=client.get("/api/analysis",params=p)
     assert r.status_code==200
     assert r.json()["coverage_start"] is None and r.json()["coverage_end"] is None
+
+
+def test_audited_history_layouts_and_positive_filters_match_previous_engine(client, monkeypatch):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from app.engine import run_analysis
+    from fastapi import HTTPException
+    start=datetime(2023,12,28,23,30,tzinfo=timezone.utc)
+    rows=[]
+    for i in range(420):
+        rows.append(dict(ts=(start+timedelta(hours=i*7)).isoformat(),ms_played=0 if i%4==0 else i%211+1,
+                         master_metadata_track_name="曲名 "+str(i%37),master_metadata_album_artist_name=None if i%9==0 else "Artist "+str(i%13),
+                         master_metadata_album_album_name=None if i%11==0 else "Album "+str(i%19),
+                         spotify_track_uri=None if i%7==0 else "spotify:episode:"+str(i%3) if i%17==0 else "spotify:track:"+str(i%41),
+                         shuffle=None if i%5==0 else bool(i%2),platform="android" if i%2 else "windows"))
+    # Keep a zero-only month: it matters to quality, profile and coverage.
+    rows.append(event("2025-01-01T00:00:00Z",0))
+    assert upload(client,"history.json",json.dumps(rows[::-1])).json()["plays"]==len(rows)
+    assert upload(client,"list.csv","Track URI,Track Name,Artist Name(s),Album Release Date\nspotify:track:1,曲名 1,Artist 1,2000\n").status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    variants=[
+        (dict(kind="decades"),"date-uri"),
+        (dict(kind="ranking-history",type="artists"),"date-artist"),
+        (dict(kind="ranking-comparison",type="artists"),"date-artist"),
+        (dict(kind="multi-artists",selected='["Artist 1"]'),"date-artist"),
+        (dict(kind="concentration",mode="artists"),"artist-music"),
+        (dict(kind="lifecycle",mode="artists"),"artist-music"),
+        (dict(kind="archaeology",type="artists",limit=180),"artist-music"),
+        (dict(kind="musical-profile",mode="dna"),"artist-music"),
+        (dict(kind="musical-profile",mode="eras",type="transitions"),"artist-music"),
+        (dict(kind="musical-profile",mode="eras",type="drift"),"artist-music"),
+        (dict(kind="quality"),"quality"),
+        (dict(kind="insights"),"insights"),
+        (dict(kind="history"),"core"),
+        (dict(kind="search",type="all",q="Artist"),"album"),
+        (dict(kind="collection-listening",mode="matched"),"core"),
+        (dict(kind="musical-chaos",mode="listening"),"core"),
+        (dict(kind="classifications",mode="listening",type="genre"),"core"),
+        (dict(kind="time-machine",start_a="2024-01-01"),"core"),
+        (dict(kind="recap",limit=5),"album"),
+        (dict(kind="ranking-comparison",type="albums"),"album"),
+    ]
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris"):
+        for variant,encoding in variants:
+            params=dict(type="",mode="",id="",entity="",q="",year="all",since="",until="",metric="ms",limit=10,
+                        start_a="2023-12-01",end_a="2024-02-01",start_b="2024-01-01",end_b="2025-01-01",tz=tz)
+            params.update(variant)
+            with main.connect() as c:
+                assert main._history_row_layout(c,params)[1]==encoding
+            assert main._calculate_analysis(params)==main._calculate_analysis(params,narrow_history=False)
+    script=main.ROOT/"analysis-cli.mjs"
+    params=dict(kind="decades",start_a="2024-01-01",end_a="2024-12-31")
+    for encoding in ("date-uri","date-artist","artist-music","quality","insights"):
+        with pytest.raises(HTTPException) as exc:
+            run_analysis(script,params,[],[("2024-01-01T00:00:00.000Z",)],ordered=True,packed=encoding)
+        assert exc.value.status_code==400

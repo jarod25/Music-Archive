@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.121 — audited history transport contracts
+
+- Group minimal SQLite projections across decades, artist rankings, artist-only research, quality and insights, and filter zero-duration rows only for audited positive-only reducers.
+- Preserve old encodings, coverage and legacy metadata fallback; test complete analysis parity and transport cost by family.
+
 ## 0.7.120 — index-scope period comparisons and recap
 
 - Read only disjoint date windows and coverage edges for read-only PROD recap and ranking comparison, preserving exact local coverage and positive-event semantics.
