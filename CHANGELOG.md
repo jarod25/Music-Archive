@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.115 — album-aware production history transport
+
+- Project six fields for search, recap and album ranking/entity analytics instead of reading unused observation metadata.
+- Preserve full and core transport compatibility; add exact endpoint/protocol parity and a same-run payload benchmark.
+
 ## 0.7.114 — numeric dashboard ranking cutoff
 
 - Select 101 numeric leaders before converting UTF-16 ranking keys; revisit only exact boundary ties when needed.
