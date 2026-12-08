@@ -38,7 +38,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.112", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.113", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -765,19 +765,39 @@ def _cached_playlists(revision):
 def _calculate_playlists():
     with computation_slot(), connect() as c:
         rows = [dict(r) for r in c.execute("SELECT p.*,count(e.position) tracks,coalesce(sum(e.duration),0) duration,min(e.added) first_added FROM playlists p LEFT JOIN entries e ON e.playlist_id=p.id GROUP BY p.id ORDER BY tracks DESC,p.name")]
-        members = {r["id"]: set() for r in rows}
-        for r in c.execute("SELECT playlist_id,uri,title,artist FROM entries"):
-            members[r["playlist_id"]].add(r["uri"] or json.dumps([r["title"], r["artist"]], ensure_ascii=False))
-        groups = {}
-        for pid, items in members.items():
-            if items:
-                groups.setdefault(frozenset(items), []).append(pid)
-        names = {r["id"]: r["name"] for r in rows}
+        same_content = playlist_content_groups(c, rows)
         for r in rows:
             r["first_added"] = public_timestamp(r["first_added"])
             r["kind"] = "liked" if r["name"].casefold() == "liked" else "playlist"
-            r["same_content"] = [names[i] for i in groups.get(frozenset(members[r["id"]]), []) if i != r["id"]]
+            r["same_content"] = same_content[r["id"]]
         return rows
+
+
+def playlist_content_groups(c, rows):
+    """Group exact nonempty identity sets, preserving catalogue order."""
+    members = {r["id"]: set() for r in rows}
+    cursor = c.cursor()
+    cursor.row_factory = None
+    try:
+        for pid, uri, title, artist in cursor.execute("SELECT playlist_id,uri,title,artist FROM entries"):
+            members[pid].add(uri or json.dumps([title, artist], ensure_ascii=False))
+    finally:
+        cursor.close()
+    groups = {}
+    # Release each mutable set as it is frozen; don't retain two complete
+    # collections of membership sets or reconstruct the keys during lookup.
+    for r in rows:
+        pid = r["id"]
+        items = members.pop(pid)
+        if items:
+            groups.setdefault(frozenset(items), []).append(pid)
+    names = {r["id"]: r["name"] for r in rows}
+    result = {pid: [] for pid in names}
+    for group in groups.values():
+        if len(group) > 1:
+            for pid in group:
+                result[pid] = [names[i] for i in group if i != pid]
+    return result
 
 @app.get("/api/playlists/{pid}")
 def playlist(pid: int, q: str = "", limit: int = 100, offset: int = 0):

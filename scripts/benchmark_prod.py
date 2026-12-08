@@ -33,8 +33,55 @@ def benchmark_library_counts():
         print("Production library counts benchmark " + json.dumps(dict(entries=250000, legacy_ms=old_ms, new_ms=new_ms)))
 
 
+def benchmark_playlist_content_groups(count=250000):
+    with sqlite3.connect(":memory:") as c:
+        c.row_factory = sqlite3.Row
+        c.execute("CREATE TABLE entries(playlist_id INTEGER,position INTEGER,uri TEXT,title TEXT,artist TEXT,PRIMARY KEY(playlist_id,position))")
+        c.execute("CREATE TABLE playlists(id INTEGER PRIMARY KEY,name TEXT)")
+        c.executemany("INSERT INTO playlists VALUES(?,?)", ((i,f"playlist {i:03}") for i in range(1,102)))
+        c.executemany("INSERT INTO entries VALUES(?,?,?,?,?)", (
+            (i%100+1,i//100,None if i%23==0 else f"spotify:track:{(i//100+((i%100)//5)*500)%60000}",
+             f"title {i//100}",f"artist {i//100%200}") for i in range(count)))
+        rows = list(c.execute("SELECT p.*,count(e.position) tracks FROM playlists p LEFT JOIN entries e ON e.playlist_id=p.id GROUP BY p.id ORDER BY tracks DESC,p.name"))
+        def legacy():
+            members = {r["id"]: set() for r in rows}
+            for r in c.execute("SELECT playlist_id,uri,title,artist FROM entries"):
+                members[r["playlist_id"]].add(r["uri"] or json.dumps([r["title"],r["artist"]],ensure_ascii=False))
+            groups = {}
+            for pid,items in members.items():
+                if items:
+                    groups.setdefault(frozenset(items),[]).append(pid)
+            names = {r["id"]:r["name"] for r in rows}
+            return {r["id"]:[names[i] for i in groups.get(frozenset(members[r["id"]]),[]) if i!=r["id"]] for r in rows}
+        def current():
+            return main.playlist_content_groups(c,rows)
+        wall, cpu = {False:[],True:[]},{False:[],True:[]}
+        for order in ((False,True),(True,False)):
+            outputs = []
+            for enabled in order:
+                t,p = perf_counter(),process_time()
+                outputs.append((current if enabled else legacy)())
+                wall[enabled].append(round((perf_counter()-t)*1000,3))
+                cpu[enabled].append(round((process_time()-p)*1000,3))
+            assert outputs[0] == outputs[1]
+        # Measure Python allocations separately to avoid distorting timings.
+        import tracemalloc
+        peaks = {}
+        for enabled in (False,True):
+            tracemalloc.start()
+            try:
+                (current if enabled else legacy)()
+                peaks[enabled] = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        print("Production playlist content groups benchmark "+json.dumps(dict(entries=count,
+              legacy_ms=wall[False],current_ms=wall[True],legacy_cpu_ms=cpu[False],current_cpu_ms=cpu[True],
+              legacy_python_peak_bytes=peaks[False],current_python_peak_bytes=peaks[True])))
+
+
 def run(count, distinct=3000):
     benchmark_library_counts()
+    benchmark_playlist_content_groups()
     benchmark_public_timestamps()
     benchmark_import_timestamps()
     if distinct not in (3000, 100000):

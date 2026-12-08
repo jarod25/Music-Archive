@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.113 — compact duplicate playlist grouping
+
+- Avoid repeated set copies and named SQLite row lookups in the PROD playlist catalogue.
+- Preserve exact nonempty identity sets and catalogue order; add endpoint parity and same-run CPU/allocation benchmark.
+
 ## 0.7.112 — revision-scoped snapshot page reuse
 
 - Reuse four-page snapshot blocks in the existing PROD result cache; avoid restarting the analysis subprocess for adjacent pages.

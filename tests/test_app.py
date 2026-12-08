@@ -1298,3 +1298,26 @@ def test_prod_snapshot_cache_blocks_match_uncached_pages(client, monkeypatch):
     os.utime(main.DB,ns=(st.st_atime_ns,st.st_mtime_ns+1000000))
     assert client.get(path,params=queries[0]).json()==expected[0]
     assert calls[-1]==(1,"shared",0,400)
+
+
+def test_playlist_content_groups_exact_order_and_empty(client, monkeypatch):
+    with main.connect() as c:
+        c.executemany("INSERT INTO playlists(id,name) VALUES (?,?)",
+                      [(1,"z"),(2,"a"),(3,"m"),(4,"empty-a"),(5,"empty-b"),(6,"different"),(7,"liked")])
+        entries = [(1,0,"spotify:track:1","One","A"),(1,1,None,"日本語","B"),
+                   (1,2,"spotify:track:1","Alias","Other"),
+                   (2,0,"","日本語","B"),(2,1,"spotify:track:1","Different title","C"),
+                   (3,0,"spotify:track:1","One","A"),(3,1,None,"日本語","B"),
+                   (6,0,"spotify:track:1","One","A"),(6,1,None,"日本語","C"),
+                   (7,0,"spotify:track:1","One","A"),(7,1,None,"日本語","B")]
+        c.executemany("INSERT INTO entries(playlist_id,position,uri,title,artist) VALUES (?,?,?,?,?)", entries)
+    expected = {"z":["a","liked","m"],"a":["z","liked","m"],"liked":["z","a","m"],
+                "m":["z","a","liked"],"different":[],"empty-a":[],"empty-b":[]}
+    for mode in ("admin","prod"):
+        monkeypatch.setattr(main,"MODE",mode)
+        response = client.get("/api/playlists")
+        assert response.status_code == 200
+        rows = response.json()
+        assert [r["name"] for r in rows] == ["z","a","different","liked","m","empty-a","empty-b"]
+        assert {r["name"]:r["same_content"] for r in rows} == expected
+        assert next(r for r in rows if r["name"]=="liked")["kind"] == "liked"
