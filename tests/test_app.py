@@ -1118,7 +1118,9 @@ def test_production_calendar_counter_references_match_original(client):
     for tz in ("UTC","Asia/Tokyo","Europe/Paris","Asia/Kathmandu","America/St_Johns"):
         for year,since,until in (("all","",""),("2024","2024-03-30","2024-04-02"),("2025","",""),("2023","","2024-01-01")):
             args=(year,tz,"both",until,since)
-            assert main._calculate_stats(*args)==main._calculate_stats(*args,calendar_refs=False)
+            expected=main._calculate_stats(*args,calendar_refs=False)
+            assert main._calculate_stats(*args,calendar_rollup=False)==expected
+            assert main._calculate_stats(*args)==expected
 
 
 def test_offline_dashboard_snapshots_bypass_cold_calculation_and_reject_stale_files(client, monkeypatch):
@@ -1453,3 +1455,119 @@ def test_playlist_summary_cache_exact_pages_and_revision(client, monkeypatch):
     result=client.get(path).json()
     assert result["growth"]==[{"month":"2024-02","count":1},{"month":"2025-03","count":1}]
     assert calls==[pid,empty_pid,pid]
+
+
+
+def test_production_calendar_rollup_positive_local_days_and_iso_boundaries(client):
+    rows = [event(ts, ms, "Track") for ts, ms in (
+        ("2020-12-31T23:30:00Z", 10), ("2021-01-01T00:30:00Z", 20),
+        ("2021-01-03T23:30:00Z", 30), ("2021-01-04T00:30:00Z", 40),
+        ("2021-02-01T00:00:00Z", 0), ("2021-03-28T01:30:00Z", 50),
+    )]
+    assert upload(client,"history.json",json.dumps(rows[::-1])).json()["plays"]==len(rows)
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris","America/St_Johns"):
+        for year, until, since in (("all","",""),("2021","2021-01-03","2021-01-01"),("2021","2021-02-01","2021-02-01"),("1999","","")):
+            args=(year,tz,"both",until,since)
+            expected=main._calculate_stats(*args,calendar_refs=False)
+            assert main._calculate_stats(*args,calendar_rollup=False)==expected
+            assert main._calculate_stats(*args)==expected
+    common=main._calculate_stats("all","UTC","both","","")["common"]
+    assert common["records"]["week"]=={"label":"2020-W53","ms":60}
+    assert common["months"]==[{"label":"2020-12","ms":10},{"label":"2021-01","ms":90},{"label":"2021-03","ms":50}]
+
+
+def test_projected_collection_analytics_preserve_full_source_and_results(client, monkeypatch):
+    import sqlite3
+    from app.engine import run_analysis
+    csv = ("Track URI,Track Name,Artist Name(s),Album Name,Album Release Date,Added At,Album Image URL\n"
+           "spotify:track:one,Été,A,Album,1999,2024-01-01T00:00:00Z,https://i.scdn.co/image/abc\n"
+           "spotify:track:two,Other,A,Album,2001,2024-02-01T00:00:00Z,\n"
+           ",Local,未知,,1970,,\n"
+           "spotify:local:x,Local,A,,2000,,\n")
+    assert upload(client,"one.csv",csv).status_code==200
+    assert upload(client,"two.csv",csv.replace(",1999,",",2010,")).status_code==200
+    records=[event("2024-01-01T00:00:00Z",1000,"Été",spotify_track_uri="spotify:track:one"),
+             event("2024-01-02T00:00:00Z",3000,"Other",spotify_track_uri="spotify:track:two")]
+    assert upload(client,"history.json",json.dumps(records)).json()["plays"]==2
+    full=main._analytics_source(True)
+    assert "added" in full["playlists"][0]["tracks"][0]
+    for kind,fields in (("search",{"uri","title","artist","album","artwork"}),("decades",{"uri","release_date"})):
+        projected=main._analytics_source(entry_projection=kind)["playlists"]
+        expected=[{**p,"tracks":[{k:r[k] for k in fields} for r in p["tracks"]]} for p in full["playlists"]]
+        assert projected==expected
+    script=main.ROOT/"analysis-cli.mjs"
+    queries=[dict(kind="search",q="été",type="all"),dict(kind="search",q="a",type="artists"),
+             dict(kind="search",q="album",type="albums"),dict(kind="search",q="local",type="tracks"),
+             dict(kind="search",q="absent",type="playlists",entity=json.dumps(["tracks","spotify:track:one"],separators=(",",":"))),
+             dict(kind="search",q="one",type="playlists"),
+             dict(kind="decades",start_a="2024-01-01",end_a="2024-12-31")]
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    for tz in ("UTC","Asia/Tokyo"):
+        for q in queries:
+            params=dict(q,tz=tz)
+            expected=run_analysis(script,params,full["playlists"],iter(full["events"]),ordered=True)
+            response=client.get("/api/analysis",params=params)
+            assert response.status_code==200
+            assert response.json()==expected
+    # Legacy read-only databases without artwork must not be migrated.
+    with sqlite3.connect(main.DB) as c:
+        c.execute("ALTER TABLE entries DROP COLUMN artwork")
+    projected=main._analytics_source(entry_projection="search")["playlists"]
+    assert all(r["artwork"] is None for p in projected for r in p["tracks"])
+    with sqlite3.connect(main.DB) as c:
+        assert "artwork" not in {r[1] for r in c.execute("PRAGMA table_info(entries)")}
+
+
+def test_prod_coverage_scoped_periods_match_full_history(client, monkeypatch):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from app.query_scope import coverage_scoped_ranges
+    start = datetime(2019,12,28,23,30,tzinfo=timezone.utc)
+    events = [event((start+timedelta(hours=i*13)).isoformat(),0 if i%19==0 else i%301+1,
+                    "Track "+str(i%23),spotify_track_uri=None if i%7==0 else "spotify:track:"+str(i%53),
+                    master_metadata_album_album_name="Album "+str(i%13)) for i in range(800)]
+    events.extend([event("2019-12-01T23:30:00Z",0),event("2025-01-01T00:30:00Z",0)])
+    assert upload(client,"history.json",json.dumps(events[::-1])).json()["plays"]==len(events)
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+        narrow=dict(kind="ranking-comparison",tz="UTC",start_a="2020-02-01",end_a="2020-02-05",
+                    start_b="2020-04-01",end_b="2020-04-05")
+        ranges=coverage_scoped_ranges(c,narrow)
+        assert len(ranges)==4
+        assert all(a<=b for a,b in ranges)
+        assert all(ranges[i][1]<ranges[i+1][0] for i in range(len(ranges)-1))
+        assert coverage_scoped_ranges(c,dict(narrow,start_a="2010-01-01",end_a="2030-01-01")) is None
+    monkeypatch.setattr(main,"MODE","prod")
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris","America/St_Johns","Pacific/Apia","Pacific/Kiritimati"):
+        for dates in [
+            ("2020-02-01","2020-02-05","2020-04-01","2020-04-05"),
+            ("2020-03-28","2020-04-05","2020-03-29","2020-04-01"),
+            ("2030-01-01","2030-01-02","2031-01-01","2031-01-02"),
+            ("2019-12-01","2019-12-02","2024-12-31","2025-01-02"),
+        ]:
+            start_a,end_a,start_b,end_b=dates
+            for kind,type_ in (("recap",""),("ranking-comparison","artists"),("ranking-comparison","tracks"),("ranking-comparison","albums")):
+                params=dict(kind=kind,type=type_,tz=tz,start_a=start_a,end_a=end_a,start_b=start_b,end_b=end_b,
+                            limit=5 if kind=="recap" else 10,metric="ms",id="",mode="",q="",entity="")
+                actual=main._calculate_analysis(params)
+                with monkeypatch.context() as patch:
+                    patch.setattr(main,"coverage_scoped_queries",lambda c,p,clause,args:[(clause,args)])
+                    expected=main._calculate_analysis(params)
+                assert actual==expected
+    assert client.get("/api/analysis",params=dict(kind="recap",start_a="2024-02-30",end_a="2024-03-01")).status_code==400
+
+
+def test_coverage_scoped_empty_history_and_boundary_days(client, monkeypatch):
+    import sqlite3
+    from app.query_scope import coverage_scoped_ranges
+    with main.connect() as c:
+        p=dict(kind="recap",tz="UTC",start_a="2024-01-01",end_a="2024-01-01")
+        assert coverage_scoped_ranges(c,p)==[]
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    r=client.get("/api/analysis",params=p)
+    assert r.status_code==200
+    assert r.json()["coverage_start"] is None and r.json()["coverage_end"] is None

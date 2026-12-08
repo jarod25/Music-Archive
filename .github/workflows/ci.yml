@@ -18,7 +18,7 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  checks:
+  regular:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -79,6 +79,32 @@ jobs:
           python tests/browser_smoke.py
   security:
     uses: ./.github/workflows/runtime-security.yml
+  scale:
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.events == '5000000') }}
+    uses: ./.github/workflows/scale.yml
+  checks:
+    needs: [regular, security, scale]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all applicable validations
+        env:
+          REGULAR_RESULT: ${{ needs.regular.result }}
+          SECURITY_RESULT: ${{ needs.security.result }}
+          SCALE_RESULT: ${{ needs.scale.result }}
+          SCALE_REQUIRED: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.events == '5000000') }}
+        run: |
+          set -eu
+          test "$REGULAR_RESULT" = success
+          test "$SECURITY_RESULT" = success
+          if [ "$SCALE_REQUIRED" = true ]; then
+            test "$SCALE_RESULT" = success
+          elif [ "$SCALE_REQUIRED" = false ]; then
+            test "$SCALE_RESULT" = skipped
+          else
+            exit 1
+          fi
   publish-static:
     needs: [checks, security]
     if: github.ref == 'refs/heads/main'

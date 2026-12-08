@@ -59,6 +59,69 @@ def coarse_date_clause(lower, upper, utc):
     return (" WHERE " + " AND ".join(terms) if terms else ""), tuple(args)
 
 
+
+def coverage_scoped_ranges(c, params):
+    """Disjoint UTC date ranges retaining exact local coverage for recap/comparison.
+
+    Imported timestamps are normalized UTC. With offsets strictly under 24h,
+    the first/last two UTC calendar days contain the local date extrema.
+    Return None to retain the original scan for invalid, extreme, or full
+    ranges. The caller holds a single read transaction for bounds and rows.
+    """
+    kind = params.get("kind")
+    if kind not in ("recap", "ranking-comparison"):
+        return None
+    fields = [("start_a", "end_a")]
+    if kind == "ranking-comparison":
+        fields.append(("start_b", "end_b"))
+    try:
+        ranges = []
+        for a, b in fields:
+            lo, hi = date.fromisoformat(params[a]), date.fromisoformat(params[b])
+            if lo.isoformat() != params[a] or hi.isoformat() != params[b] or lo > hi:
+                return None
+            ranges.append((lo, hi))
+        first, last = history_bounds(c)
+        if first is None:
+            return []
+        start, end = date.fromisoformat(first[:10]), date.fromisoformat(last[:10])
+        # Stay on the original path for noncanonical boundary rows or local
+        # dates near the JS Gregorian era / Python datetime boundaries.
+        if not all(ts.endswith("+00:00") and "T" in ts for ts in (first, last)):
+            return None
+        utc = params["tz"] == "UTC"
+        if not utc and (start.year <= 1 or end.year >= 9999):
+            return None
+    except (ValueError, TypeError, KeyError):
+        return None
+
+    padding = 0 if utc else 1
+    def before(d):
+        return d - timedelta(days=min(padding, (d - date.min).days))
+    def after(d):
+        return d + timedelta(days=min(padding, (date.max - d).days))
+    intervals = [(max(start, before(lo)), min(end, after(hi))) for lo, hi in ranges]
+    intervals.extend(((start, min(end, after(start))), (max(start, before(end)), end)))
+    merged = []
+    for lo, hi in sorted(intervals):
+        if lo > hi:
+            continue
+        if merged and (lo - merged[-1][1]).days <= 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    if merged == [(start, end)]:
+        return None
+    return merged
+
+
+def coverage_scoped_queries(c, params, clause="", args=()):
+    ranges = coverage_scoped_ranges(c, params)
+    if ranges is None:
+        return [(clause, args)]
+    return [coarse_date_clause(lo, hi, True) for lo, hi in ranges]
+
+
 def _pair(value):
     try:
         pair = json.loads(value)

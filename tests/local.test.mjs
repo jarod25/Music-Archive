@@ -2499,3 +2499,32 @@ test("snapshot internal page blocks project exactly to public pages",()=>{
         }
     }
 });
+
+
+test("ranking comparison scopes identities to active local days without changing coverage",()=>{
+    const start=Date.UTC(2023,11,28),names=["A","é","e\u0301","😀","日本語","\ue000",null];
+    const events=Array.from({length:1600},(_,i)=>({
+        ts:new Date(start+i*3600000).toISOString(),ms:i%13===0?0:i%43+1,
+        title:"Track "+i%31,artist:names[i%names.length],album:i%11===0?null:"Album "+i%17,
+        uri:i%7===0?null:"spotify:track:"+i%53
+    }));
+    const windows=[
+        ["2023-12-30","2024-01-01","2024-02-01","2024-02-03"],
+        ["2024-01-01","2024-02-15","2024-01-03","2024-02-01"],
+        ["2024-01-01","2024-01-01","2024-01-01","2024-01-01"],
+        ["2030-01-01","2030-01-02","2031-01-01","2031-01-02"]
+    ];
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","America/St_Johns"])
+        for(const type of ["artists","tracks","albums"])
+            for(const metric of ["ms","plays"])
+                for(const [start_a,end_a,start_b,end_b] of windows){
+                    const p={tz,type,metric,start_a,end_a,start_b,end_b,limit:10};
+                    for(const rows of [events,events.slice().reverse(),events.filter((_,i)=>i%2===0).concat(events.filter((_,i)=>i%2===1)),[]])
+                        assert.deepEqual(rankingComparison(rows,p),rankingComparison(rows,p,false));
+                }
+    const p={start_a:"2024-01-01",end_a:"2024-01-01",start_b:"2024-01-01",end_b:"2024-01-01"};
+    const zero=[{ts:"2023-12-01T00:00:00.000Z",ms:0},{ts:"2025-01-01T00:00:00.000Z",ms:0}];
+    const result=rankingComparison(zero,p);
+    assert.equal(result.coverage_start,"2023-12-01");assert.equal(result.coverage_end,"2025-01-01");
+    assert.equal(result.comparable,false);
+});

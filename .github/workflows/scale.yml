@@ -1,42 +1,11 @@
 name: High-cardinality scale
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/scale.yml'
-      - 'tests/benchmark-import.mjs'
-      - 'scripts/benchmark_prod.py'
-      - 'tests/benchmark-collections.mjs'
-      - 'tests/benchmark-backup.mjs'
-      - 'app/static/backup.js'
-      - 'app/static/event-store.js'
-      - 'app/static/memory-api.js'
-      - 'app/static/local-core.js'
-      - 'app/static/clock.js'
-      - 'app/static/analytics.js'
-      - 'app/static/prefetch.js'
-      - 'app/static/data-worker.js'
-      - 'app/static/worker-client.js'
-      - 'app/static/research-paging.js'
-      - 'app/static/bounded-cache.js'
-      - 'app/main.py'
-      - 'app/static/local-zip.js'
-      - 'tests/benchmark-event-store.mjs'
-      - 'app/static/backup-reader.js'
-      - 'app/engine.py'
-      - 'app/analysis-cli.mjs'
-      - 'app/result_cache.py'
-      - 'app/dashboard_snapshot.py'
-      - 'app/admin.py'
-      - 'app/query_scope.py'
-      - 'app/analysis_key.py'
-      - 'app/collection_scope.py'
-      - 'compose.yaml'
-      - 'compose.shared.yaml'
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: scale-${{ github.ref }}
+  group: scale-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   dev:

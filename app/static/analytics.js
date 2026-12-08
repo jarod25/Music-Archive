@@ -149,25 +149,31 @@ function validDay(s){
     const d=new Date(s+"T00:00:00Z");
     return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
 }
-export function rankingComparison(events,params={}){return consumeResearch(rankingComparisonReducer(params),events);}
-export function* rankingComparisonReducer(params={}){
+export function rankingComparison(events,params={},windowScope=true){return consumeResearch(rankingComparisonReducer(params,windowScope),events);}
+export function* rankingComparisonReducer(params={},windowScope=true){
     const {type="artists",metric="ms",tz="UTC",start_a,end_a,start_b,end_b}=params;
     const limit=Number(params.limit||25);
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit))throw Error("Invalid ranking comparison settings.");
     if(![start_a,end_a,start_b,end_b].every(validDay)||start_a>end_a||start_b>end_b)throw Error("Choose valid start and end dates.");
     const dayOf=localClock(tz);
     const periods=[{start:start_a,end:end_a},{start:start_b,end:end_b}].map(p=>({...p,items:new Map(),ms:0,plays:0,days:new Set(),first:null,last:null}));
-    let coverageStart=null,coverageEnd=null;
+    let coverageStart=null,coverageEnd=null,previousDay=null,activePeriods=periods;
     for(let e=yield;e!==null;e=yield){
         const day=dayOf(e.ts);
         if(!coverageStart||day<coverageStart)coverageStart=day;
         if(!coverageEnd||day>coverageEnd)coverageEnd=day;
         if(e.ms<=0)continue;
+        // Coverage must include the complete archive, including zero-duration
+        // observations. Only identities outside both windows can be skipped.
+        if(windowScope){
+            if(day!==previousDay){previousDay=day;activePeriods=periods.filter(p=>day>=p.start&&day<=p.end);}
+            if(!activePeriods.length)continue;
+        }
         const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
         const id=type==="artists"?artist:type==="tracks"?(e.uri||JSON.stringify([artist,e.title])):JSON.stringify([artist,album]);
         const name=type==="artists"?artist:type==="tracks"?e.title:album;
-        for(const p of periods){
-            if(day<p.start||day>p.end)continue;
+        for(const p of activePeriods){
+            if(!windowScope&&(day<p.start||day>p.end))continue;
             p.ms+=e.ms;p.plays++;p.days.add(day);
             if(!p.first||day<p.first)p.first=day;if(!p.last||day>p.last)p.last=day;
             const r=p.items.get(id)||{id,name,artist:type==="artists"?null:artist,ms:0,plays:0};
