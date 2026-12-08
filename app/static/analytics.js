@@ -1,4 +1,5 @@
 import {localClock} from "./clock.js";
+import {orderedYearSweep} from "./ordered-year.js";
 import {stableBestRows} from "./best-rows.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
@@ -79,24 +80,30 @@ export function similarPlaylists(playlists,params={}){
 }
 // Preserve stable ordering for equal timestamps. Already sorted arrays can be
 // reused without a second million-element array.
-export function historyAnalysis(events,playlists=[],params={},normalized=false){return consumeResearch(historyReducer(playlists,params,normalized),chronological(events));}
-export function* historyReducer(playlists=[],params={},normalized=false){
+export function historyAnalysis(events,playlists=[],params={},normalized=false){return consumeResearch(historyReducer(playlists,params,normalized,normalized),chronological(events));}
+export function* historyReducer(playlists=[],params={},normalized=false,streamYears=false){
     const {year="all",tz="UTC",until="",since="",id}=params,dayOf=localClock(tz,false,normalized);
     checkPeriod(params);
-    const firstTrack=new Map(),firstArtist=new Map(),seen=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
+    const firstTrack=new Map(),firstArtist=new Set(),active=new Set(),discovery=new Map(),annual=new Map(),repeat=new Map();
+    const annualRows=[];
+    const finalizeYear=x=>annualRows.push({year:x.year,ms:x.ms,plays:x.plays,tracks:x.tracks.size,artists:x.artists.size,active_days:x.days.size});
+    const sweep=streamYears?orderedYearSweep(annual,finalizeYear):null;
     const selected=pick(playlists,id),member=new Set(selected?selected.tracks.filter(t=>t.uri?.startsWith("spotify:track:")).map(t=>t.uri):[]);
     let plays=0,total=0,repeated=0,newTracks=0,newArtists=0,matched=0,matchedMs=0,matchedIds=new Set(),sessions=0,session=null,best=null;
     const finish=()=>{if(session){sessions++;if(!best||session.ms>best.ms)best={...session};session=null;}};
     for(let e=yield;e!==null;e=yield)if(e.ms>0){
         const day=dayOf(e.ts);if(until&&day>until)continue;
+        if(sweep)sweep(e.ts);
         const y=String(Number(day.slice(0,4))),k=key(e),artist=e.artist||null;
         const yt=annual.get(y)||{year:y,ms:0,plays:0,tracks:new Set(),artists:new Set(),days:new Set()};
         if(!since||day>=since){yt.ms+=e.ms;yt.plays++;yt.tracks.add(k);if(artist)yt.artists.add(artist);yt.days.add(day);annual.set(y,yt);}
         const isNewTrack=!firstTrack.has(k),isNewArtist=artist&&!firstArtist.has(artist);
-        if(isNewTrack)firstTrack.set(k,e.ts);if(isNewArtist)firstArtist.set(artist,e.ts);
+        if(isNewTrack)firstTrack.set(k,e.ts);if(isNewArtist)firstArtist.add(artist);
         if((since&&day<since)||(year!=="all"&&Number(year)!==Number(y)))continue;
         total+=e.ms;plays++;active.add(day);
-        if(seen.has(k))repeated++;seen.add(k);
+        // The repeat catalog is populated for every selected observation;
+        // its membership is exactly the previous redundant seen set.
+        if(repeat.has(k))repeated++;
         const month=day.slice(0,7),d=discovery.get(month)||{month,tracks:0,artists:0};
         if(isNewTrack){d.tracks++;newTracks++;}if(isNewArtist){d.artists++;newArtists++;}discovery.set(month,d);
         const item=repeat.get(k)||{title:e.title,artist:e.artist,plays:0,ms:0,first:firstTrack.get(k),last:e.ts};
@@ -113,10 +120,12 @@ export function* historyReducer(playlists=[],params={},normalized=false){
         if(prev!==null&&Date.parse(day)-Date.parse(prev)===DAY)streak++;else{streak=1;streakStart=day;}
         if(streak>longest){longest=streak;bestStart=streakStart;bestEnd=day;}prev=day;
     }
+    for(const x of annual.values())finalizeYear(x);
+    annualRows.sort((a,b)=>Number(a.year)-Number(b.year));
     return {plays,total_ms:total,active_days:active.size,average_active_day_ms:active.size?total/active.size:null,repeated_events:repeated,repeat_share:plays?repeated/plays:null,
         longest_streak:{days:longest,start:bestStart,end:bestEnd},sessions,longest_session:best?{start:new Date(best.start).toISOString(),end:new Date(best.end).toISOString(),ms:best.ms,plays:best.plays}:null,
         new_tracks:newTracks,new_artists:newArtists,discovery:[...discovery.values()].sort((a,b)=>a.month.localeCompare(b.month)),
-        annual:[...annual.values()].map(x=>({year:x.year,ms:x.ms,plays:x.plays,tracks:x.tracks.size,artists:x.artists.size,active_days:x.days.size})).sort((a,b)=>Number(a.year)-Number(b.year)),
+        annual:annualRows,
         replayed:stableBestRows(repeat.values(),(a,b)=>b.plays-a.plays||b.ms-a.ms,100),
         playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
@@ -527,7 +536,7 @@ export function analysis(playlists,events,params={},notes={},normalized=false){
         case "musical-profile":return musicalProfile(events,params,true,normalized);
         case "musical-chaos":return musicalChaos(playlists,events,params);
         case "classifications":return classify(playlists,events,params,notes);
-        case "lifecycle":return listeningLifecycle(events,params);
+        case "lifecycle":return listeningLifecycle(events,params,normalized);
         case "concentration":return listeningConcentration(events,params,normalized);
         case "playlist-diversity":return playlistDiversity(playlists,params);
         default:throw Error("Unknown analysis");

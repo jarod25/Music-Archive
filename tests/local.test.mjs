@@ -47,7 +47,7 @@ test("ZIP stored and deflated entries, CRC rejection",async()=>{
     assert.throws(()=>zipEntries(new Uint8Array([1,2,3])));
 });
 
-import {libraryAnalysis,comparePlaylists,similarPlaylists,historyAnalysis,entityAnalysis} from "../app/static/analytics.js";
+import {libraryAnalysis,comparePlaylists,similarPlaylists,historyAnalysis,historyReducer,entityAnalysis} from "../app/static/analytics.js";
 import {makeBackup,validateBackup} from "../app/static/backup.js";
 
 test("advanced playlist identities, shared tracks, recording versions and dates",()=>{
@@ -735,7 +735,7 @@ test("classification updates invalidate cached views and cannot mix with demo da
 });
 
 
-import {listeningLifecycle} from "../app/static/lifecycle.js";
+import {listeningLifecycle,lifecycleReducer} from "../app/static/lifecycle.js";
 test("lifecycle follows observed timestamps and excludes censored horizons",()=>{
     const e=(id,day,ms=1000)=>({uri:"spotify:track:"+id,title:id,artist:id,ts:day+"T00:00:00.000Z",ms});
     const rows=[e("A","2024-01-01"),e("A","2024-01-01"),e("A","2024-01-08"),e("B","2024-01-02"),e("B","2024-02-10"),e("C","2024-12-30"),e("D","2025-01-01"),e("Z","2026-01-01",0)];
@@ -885,7 +885,7 @@ test("bulk classification worker import is atomic and invalidates analysis cache
 });
 
 
-import {listeningConcentration} from "../app/static/concentration.js";
+import {listeningConcentration,concentrationReducer} from "../app/static/concentration.js";
 test("concentration measures observed identity weights and preserves unknown artist denominator",()=>{
     const e=(id,ms,artist=id,ts="2024-12-31T23:30:00.000Z")=>({uri:"spotify:track:"+id,title:id,artist,ms,ts});
     const rows=[e("A",8000),e("B",1000),e("C",1000),e("D",1000,null),e("Z",0),{...e("P",99999),uri:"spotify:episode:P"}];
@@ -2552,6 +2552,39 @@ test("ordered Insights releases only immutable months, including legacy offsets 
     for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","Pacific/Pago_Pago","America/St_Johns"]){
         for(const params of [{tz},{tz,since:"2024-03-01",until:"2024-10-31"}]){
             assert.deepEqual(run(params,true),run(params,false));
+        }
+    }
+});
+
+
+test("ordered annual research releases only immutable years and retains extreme year keys",()=>{
+    const rows=[];
+    for(let year=2015;year<=2026;year++)for(let i=0;i<80;i++){
+        rows.push({ts:new Date(Date.UTC(year,0,1)+i*30000000).toISOString(),
+                   uri:i%7?"spotify:track:"+i%40:null,title:"Track "+i%40,artist:i%11?"Artist "+i%13:null,
+                   ms:i%9?i%10+100:0});
+    }
+    for(const ts of ["1000-12-31T23:30:00.000Z","1969-12-31T23:30:00.000Z",
+                     "2020-01-01T00:01:00.000+23:30","2020-01-01T00:05:00.000-23:30",
+                     "2020-01-02T00:01:00.000+23:30","2020-01-03T00:00:00.000+23:30",
+                     "9999-12-31T23:30:00.000Z"]){
+        rows.push({ts,uri:"spotify:track:extra",title:"Extra",artist:"Rare",ms:7});
+    }
+    rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    function run(reducer){reducer.next();for(const e of rows)reducer.next(e);return reducer.next(null).value;}
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","Pacific/Pago_Pago","America/St_Johns"]){
+        for(const mode of ["tracks","artists"]){
+            for(const metric of ["ms","plays"]){
+                const p={tz,mode,metric};
+                assert.deepEqual(run(concentrationReducer(p,true,true)),run(concentrationReducer(p,true,false)));
+            }
+            for(const type of ["annual","cohorts"]){
+                const p={tz,mode,type};
+                assert.deepEqual(run(lifecycleReducer(p,true,true)),run(lifecycleReducer(p,true,false)));
+            }
+        }
+        for(const p of [{tz},{tz,year:"2020",since:"2018-01-01",until:"2025-01-01"}]){
+            assert.deepEqual(run(historyReducer([],p,true,true)),run(historyReducer([],p,true,false)));
         }
     }
 });
