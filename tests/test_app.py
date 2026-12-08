@@ -1401,3 +1401,55 @@ def test_album_transport_full_parity_and_endpoint(client, monkeypatch):
         with pytest.raises(HTTPException) as exc:
             run_analysis(script,dict(kind="recap",start_a="2024-01-01",end_a="2024-12-31"),[],[tuple(rows[0].get(k) for k in bad)],ordered=True,packed="album")
         assert exc.value.status_code==400
+
+
+def test_playlist_summary_cache_exact_pages_and_revision(client, monkeypatch):
+    import os
+    import sqlite3
+    raw = ("Track URI,Track Name,Artist Name(s),Added At\n"
+           "spotify:track:1,Été,Artist,2024-01-01T00:00:00Z\n"
+           "spotify:track:2,Other,Artist,2024-02-01T00:00:00Z\n"
+           "spotify:track:3,ÉTÉ,Artist,1970-01-01T00:00:00Z\n"
+           "spotify:track:4,Unknown,Artist,\n")
+    assert upload(client,"list.csv",raw).status_code==200
+    with main.connect() as c:
+        c.execute("INSERT INTO playlists(name) VALUES (?)",("empty",))
+        empty_pid=c.execute("SELECT id FROM playlists WHERE name='empty'").fetchone()[0]
+    pid=client.get("/api/playlists").json()[0]["id"]
+    path=f"/api/playlists/{pid}"
+    queries=[{"limit":1,"offset":0},{"limit":1,"offset":1},
+             {"limit":1,"offset":999},{"q":"ÉTÉ","limit":1},
+             {"q":"absent"},{"q":"ÉTÉ","offset":1}]
+    expected=[client.get(path,params=q).json() for q in queries]
+    assert expected[0]["total"]==4
+    assert expected[3]["total"]==2
+    assert expected[4]["total"]==0
+    assert expected[0]["growth"]==[{"month":"2024-01","count":1},{"month":"2024-02","count":1}]
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    calls=[]
+    original=main._playlist_summary
+    def counted(c,pid):
+        calls.append(pid)
+        return original(c,pid)
+    monkeypatch.setattr(main,"_playlist_summary",counted)
+    monkeypatch.setattr(main,"MODE","prod")
+    for q,want in zip(queries,expected):
+        response=client.get(path,params=q)
+        assert response.status_code==200
+        assert response.json()==want
+    assert calls==[pid]
+    empty=client.get(f"/api/playlists/{empty_pid}").json()
+    assert empty["total"]==0 and empty["growth"]==[] and empty["tracks"]==[]
+    assert client.get(f"/api/playlists/{empty_pid}",params={"q":"x"}).json()==empty
+    assert calls==[pid,empty_pid]
+    assert client.get("/api/playlists/999999").status_code==404
+    assert calls==[pid,empty_pid]
+    with sqlite3.connect(main.DB) as c:
+        c.execute("UPDATE entries SET added=? WHERE playlist_id=? AND position=(SELECT min(position) FROM entries WHERE playlist_id=?)",
+                  ("2025-03-01T00:00:00Z",pid,pid))
+    st=main.DB.stat()
+    os.utime(main.DB,ns=(st.st_atime_ns,st.st_mtime_ns+1000000))
+    result=client.get(path).json()
+    assert result["growth"]==[{"month":"2024-02","count":1},{"month":"2025-03","count":1}]
+    assert calls==[pid,empty_pid,pid]
