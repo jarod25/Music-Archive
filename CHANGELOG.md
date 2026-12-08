@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.114 — numeric dashboard ranking cutoff
+
+- Select 101 numeric leaders before converting UTF-16 ranking keys; revisit only exact boundary ties when needed.
+- Preserve stable Unicode ordering and use the original path for small collections and sampled dense ties; add parity and timing tests.
+
 ## 0.7.113 — compact duplicate playlist grouping
 
 - Avoid repeated set copies and named SQLite row lookups in the PROD playlist catalogue.
