@@ -105,7 +105,35 @@ def benchmark_compact_top_rows(count=100000):
               legacy_ms=wall[False],current_ms=wall[True],legacy_cpu_ms=cpu[False],current_cpu_ms=cpu[True])))
 
 
+def benchmark_album_transport(count=100000):
+    from itertools import islice
+    start=datetime(2024,1,1,tzinfo=timezone.utc)
+    script=main.ROOT/"analysis-cli.mjs"
+    params=dict(kind="recap",start_a="2024-01-01",end_a="2024-12-31",tz="UTC",limit=5)
+    def rows(full):
+        for i in range(count):
+            ts=(start+timedelta(seconds=i*30)).isoformat(timespec="milliseconds").replace("+00:00","Z")
+            row=(ts,f"spotify:track:{i%10000}",f"曲名 {i%10000}",f"Artist {i%1000}",f"Album {i%1000}",i%240000)
+            yield (*row,False,"windows") if full else row
+    times={True:[],False:[]}
+    for order in ((True,False),(False,True)):
+        outputs=[]
+        for full in order:
+            t=perf_counter()
+            outputs.append(engine.run_analysis(script,params,[],rows(full),ordered=True,packed=True if full else "album"))
+            times[full].append(round((perf_counter()-t)*1000,3))
+        assert outputs[0]==outputs[1]
+    def size(full):
+        iterator=iter(rows(full)); total=0
+        while batch:=list(islice(iterator,256)):
+            total+=len((json.dumps(batch,ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8"))
+        return total
+    print("Production album transport benchmark "+json.dumps(dict(events=count,full_ms=times[True],album_ms=times[False],
+          full_payload_bytes=size(True),album_payload_bytes=size(False))))
+
+
 def run(count, distinct=3000):
+    benchmark_album_transport()
     benchmark_compact_top_rows()
     benchmark_library_counts()
     benchmark_playlist_content_groups()

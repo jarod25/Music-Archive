@@ -1354,3 +1354,50 @@ def test_high_cardinality_compact_dashboard_ranking_parity(client):
     assert upload(client,"history.json",json.dumps(events)).json()["plays"] == 5000
     args = ("all","UTC","both","","")
     assert main._calculate_stats(*args,compact_identities=True) == main._calculate_stats(*args,compact_identities=False)
+
+
+def test_album_transport_full_parity_and_endpoint(client, monkeypatch):
+    from app.engine import run_analysis
+    from fastapi import HTTPException
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2024,3,30,23,30,tzinfo=timezone.utc)
+    records = [
+        dict(ts=(start+timedelta(hours=i)).isoformat(), ms_played=(i%5)*1000,
+             master_metadata_track_name=["音楽","Other","A"][i%3],
+             master_metadata_album_artist_name=None if i%7==0 else "A",
+             master_metadata_album_album_name=None if i%4==0 else ["Album","別のアルバム"][i%2],
+             spotify_track_uri=None if i%11==0 else f"spotify:track:{i%13}",
+             shuffle=i%2==0, platform="windows" if i%2 else "android")
+        for i in range(520)]
+    assert upload(client,"history.json",json.dumps(records)).json()["plays"]==len(records)
+    assert upload(client,"library.csv","Track URI,Track Name,Artist Name(s),Album Name\nspotify:track:1,音楽,A,Album\n").status_code==200
+    source=main._analytics_source(True)
+    rows,collections=source["events"],source["playlists"]
+    full=("ts","uri","title","artist","album","ms","shuffle","platform")
+    album=full[:6]
+    script=main.ROOT/"analysis-cli.mjs"
+    queries=[
+        dict(kind="search",type="all",q="a"),
+        dict(kind="search",type="artists",q="a",entity=json.dumps(["albums",json.dumps(["A","Album"],separators=(",",":"))],separators=(",",":"))),
+        dict(kind="search",type="albums",q="アルバム"),
+        dict(kind="recap",start_a="2024-03-01",end_a="2024-12-31"),
+        dict(kind="entity",type="albums",entity=json.dumps(["A","Album"],separators=(",",":"))),
+        dict(kind="ranking-history",type="albums",scope="all"),
+        dict(kind="ranking-comparison",type="albums",start_a="2024-03-01",end_a="2024-03-31",start_b="2024-04-01",end_b="2024-12-31",limit=10),
+    ]
+    for tz in ("UTC","Asia/Tokyo","Europe/Paris"):
+        for query in queries:
+            params=dict(query,tz=tz)
+            assert main._uses_album_history(params) and not main._uses_core_history(params)
+            expected=run_analysis(script,params,collections,(tuple(e.get(k) for k in full) for e in rows),ordered=True,packed=True)
+            actual=run_analysis(script,params,collections,(tuple(e.get(k) for k in album) for e in rows),ordered=True,packed="album")
+            assert actual==expected
+            response=client.get("/api/analysis",params=params)
+            assert response.status_code==200
+            assert response.json()==expected
+    for kind in ("quality","insights"):
+        assert not main._uses_album_history(dict(kind=kind))
+    for bad in (full,album[:-1]):
+        with pytest.raises(HTTPException) as exc:
+            run_analysis(script,dict(kind="recap",start_a="2024-01-01",end_a="2024-12-31"),[],[tuple(rows[0].get(k) for k in bad)],ordered=True,packed="album")
+        assert exc.value.status_code==400

@@ -40,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.114", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.115", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -696,6 +696,14 @@ def _uses_core_history(params):
             and params.get("type") in ("artists", "tracks"))
 
 
+def _uses_album_history(params):
+    # These reducers read album metadata, but neither shuffle nor platform.
+    # Search can select a category different from the active filter.
+    return (params["kind"] in ("search", "recap")
+            or params["kind"] in ("entity", "ranking-history", "ranking-comparison")
+            and params.get("type") == "albums")
+
+
 def _calculate_analysis(params):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
@@ -717,10 +725,12 @@ def _calculate_analysis(params):
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
-            core = _uses_core_history(params)
-            if core:
-                columns = "ts,uri,title,artist,ms"
+            if _uses_core_history(params):
+                columns, packed = "ts,uri,title,artist,ms", "core"
+            elif _uses_album_history(params):
+                columns, packed = "ts,uri,title,artist,album,ms", "album"
             else:
+                packed = True
                 column = "platform" if any(r[1]=="platform" for r in c.execute("PRAGMA table_info(plays)")) else "NULL AS platform"
                 columns = f"ts,uri,title,artist,album,ms,shuffle,{column}"
             clause, args = "", ()
@@ -741,7 +751,7 @@ def _calculate_analysis(params):
                 for r in cursor.execute(f"SELECT {columns} FROM plays{clause} ORDER BY ts", args):
                     yield (public_timestamp(r[0]), *r[1:])
             try:
-                return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed="core" if core else True)
+                return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed)
             finally:
                 cursor.close()
 
