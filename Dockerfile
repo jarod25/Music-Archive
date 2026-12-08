@@ -10,7 +10,13 @@ RUN node --version
 WORKDIR /app
 COPY package.json .
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Keep the package installer and its bundled libraries out of the running app.
+# The image is immutable: dependency changes require rebuilding it.
+RUN python -m pip install --no-cache-dir -r requirements.txt \
+    && python -m pip check \
+    && python -m pip uninstall -y setuptools wheel pip \
+    && python -c 'import shutil, sysconfig; from pathlib import Path; shutil.rmtree(Path(sysconfig.get_path("stdlib")) / "ensurepip")' \
+    && python -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("pip", "setuptools", "wheel", "ensurepip"))'
 COPY app ./app
 RUN groupadd --gid 10001 archive && useradd --uid 10001 --gid 10001 --no-create-home archive
 ENV MUSIC_ARCHIVE_DB=/data/archive.sqlite3 MUSIC_ARCHIVE_MODE=prod PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
