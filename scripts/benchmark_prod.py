@@ -258,7 +258,38 @@ def benchmark_coverage_scopes(count=500000):
                       full_ms=timings[False],scoped_ms=timings[True])))
 
 
+
+def benchmark_audited_history_projections(count=100000):
+    from itertools import islice
+    with sqlite3.connect(":memory:") as c:
+        c.execute("CREATE TABLE plays(ts TEXT,uri TEXT,title TEXT,artist TEXT,album TEXT,ms INTEGER,shuffle INTEGER,platform TEXT)")
+        c.execute("CREATE INDEX plays_ts ON plays(ts)")
+        start=datetime(2024,1,1,tzinfo=timezone.utc)
+        c.executemany("INSERT INTO plays VALUES(?,?,?,?,?,?,?,?)", (
+            ((start+timedelta(seconds=i*30)).isoformat(),f"spotify:track:{i%10000}",f"曲名 {i%10000}",
+             f"Artist {i%1000}",f"Album {i%2000}",0 if i%4==0 else i%240000+1,i%2,"android") for i in range(count)))
+        for params in (dict(kind="decades"),dict(kind="ranking-history",type="artists"),
+                       dict(kind="concentration",mode="artists"),dict(kind="quality"),dict(kind="insights")):
+            result={}
+            for enabled in (False,True):
+                columns,_=main._history_row_layout(c,params,enabled)
+                where=" WHERE ms>0" if enabled and params["kind"] in main.POSITIVE_HISTORY_KINDS else ""
+                times,cpus=[],[]
+                for _ in range(2):
+                    t,p=perf_counter(),process_time()
+                    cursor=c.execute(f"SELECT {columns} FROM plays{where} ORDER BY ts")
+                    size=rows=0
+                    while batch:=list(islice(cursor,256)):
+                        rows+=len(batch)
+                        size+=len((json.dumps(batch,ensure_ascii=False,separators=(",",":"))+"\n").encode("utf-8"))
+                    times.append(round((perf_counter()-t)*1000,3))
+                    cpus.append(round((process_time()-p)*1000,3))
+                result["projected" if enabled else "legacy"]=dict(rows=rows,bytes=size,ms=times,cpu_ms=cpus)
+            print("Production audited history projection benchmark "+json.dumps(dict(params=params,events=count,**result)))
+
+
 def run(count, distinct=3000):
+    benchmark_audited_history_projections()
     benchmark_coverage_scopes()
     benchmark_collection_projection()
     benchmark_playlist_summary_pages()

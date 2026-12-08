@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.120 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.121 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -670,3 +670,7 @@ Search receives only URI, title, artist, album and artwork, while listening deca
 ## Production indexed period and coverage scopes (0.7.120)
 
 Recap and ranking comparison stream disjoint indexed UTC date ranges covering the requested local periods and the archive edges. One day of padding on either side preserves local date selection, and the first/last two UTC calendar days contain the local date extrema for offsets strictly under 24 hours. UTC needs no padding. Ranges are merged before streaming to preserve order without duplicates; full or unsupported ranges retain the original scan. Bounds and rows share one read transaction. Admin remains unchanged. The benchmark compares actual full and scoped reducer outputs on the same database.
+
+## Audited history transport contracts (0.7.121)
+
+The production analysis bridge selects fixed three-, four- or seven-field row layouts for audited reducers, retaining the previous core, album and full formats. Positive-only reducers skip zero-duration rows in SQLite; quality, profile, time-machine and coverage-sensitive rankings retain them. Artist-only entity views still receive titles for their top tracks. All encoding widths are validated; legacy platform metadata remains nullable. The benchmark measures SQL plus JSON batching separately from the full analysis, with 25% zero-duration synthetic observations. Full output parity tests cover all affected families and multiple time zones.

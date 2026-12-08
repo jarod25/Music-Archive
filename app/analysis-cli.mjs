@@ -34,7 +34,10 @@ function reducerFor(h){
 }
 async function calculate(){
     if(process.argv.includes("--ndjson")){
-        let header=null,reducer=null,previous=null;
+        const widths=new Map([["rows-v1",8],["rows-core-v1",5],["rows-album-v1",6],
+            ["rows-date-uri-v1",3],["rows-date-artist-v1",3],["rows-artist-music-v1",4],
+            ["rows-quality-v1",7],["rows-insights-v1",7]]);
+        let header=null,reducer=null,previous=null,width=0;
         function accept(data){
             if(!data||typeof data!=="object"||Array.isArray(data)||typeof data.ts!=="string")throw Error("Invalid history row");
             if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
@@ -45,16 +48,25 @@ async function calculate(){
             const data=JSON.parse(line);
             if(header===null){
                 header=data;
-                if(header.event_encoding!==undefined&&!["rows-v1","rows-core-v1","rows-album-v1"].includes(header.event_encoding))throw Error("Unknown event encoding");
+                if(header.event_encoding!==undefined){
+                    width=widths.get(header.event_encoding);
+                    if(!width)throw Error("Unknown event encoding");
+                }
                 reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];
             }else if(header.event_encoding!==undefined){
-                const core=header.event_encoding==="rows-core-v1",album=header.event_encoding==="rows-album-v1";
                 if(!Array.isArray(data)||data.length>256)throw Error("Invalid event batch");
                 for(const r of data){
-                    if(!Array.isArray(r)||r.length!==(core?5:album?6:8))throw Error("Invalid packed history row");
-                    if(core){const [ts,uri,title,artist,ms]=r;accept({ts,uri,title,artist,ms});}
-                    else if(album){const [ts,uri,title,artist,album,ms]=r;accept({ts,uri,title,artist,album,ms});}
-                    else{const [ts,uri,title,artist,album,ms,shuffle,platform]=r;accept({ts,uri,title,artist,album,ms,shuffle,platform});}
+                    if(!Array.isArray(r)||r.length!==width)throw Error("Invalid packed history row");
+                    switch(header.event_encoding){
+                        case "rows-core-v1":{const [ts,uri,title,artist,ms]=r;accept({ts,uri,title,artist,ms});break;}
+                        case "rows-album-v1":{const [ts,uri,title,artist,album,ms]=r;accept({ts,uri,title,artist,album,ms});break;}
+                        case "rows-date-uri-v1":{const [ts,uri,ms]=r;accept({ts,uri,ms});break;}
+                        case "rows-date-artist-v1":{const [ts,artist,ms]=r;accept({ts,artist,ms});break;}
+                        case "rows-artist-music-v1":{const [ts,uri,artist,ms]=r;accept({ts,uri,artist,ms});break;}
+                        case "rows-quality-v1":{const [ts,uri,artist,album,ms,shuffle,platform]=r;accept({ts,uri,artist,album,ms,shuffle,platform});break;}
+                        case "rows-insights-v1":{const [ts,uri,title,artist,ms,shuffle,platform]=r;accept({ts,uri,title,artist,ms,shuffle,platform});break;}
+                        default:{const [ts,uri,title,artist,album,ms,shuffle,platform]=r;accept({ts,uri,title,artist,album,ms,shuffle,platform});}
+                    }
                 }
             }else accept(data);
         }
