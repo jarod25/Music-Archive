@@ -1,5 +1,6 @@
 // Exact observed music identities, no inferred popularity or genre.
 import {localClock} from "./clock.js";
+import {orderedYearSweep} from "./ordered-year.js";
 import {consumeResearch} from "./research.js";
 import {researchPage} from "./research-paging.js";
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
@@ -29,15 +30,20 @@ export function concentrationSummary(b){
 export function listeningConcentration(events,params={},normalized=false){
     return consumeResearch(concentrationReducer(params,normalized),events);
 }
-export function* concentrationReducer(params={},normalized=false){
+export function* concentrationReducer(params={},normalized=false,streamYears=false){
     const mode=params.mode||"tracks",metric=params.metric||"ms";
     if(!["tracks","artists"].includes(mode)||!["ms","plays"].includes(metric))throw Error("Invalid research selection.");
-    const dayOf=localClock(params.tz||"UTC",false,normalized),all=bucket(),years=new Map();
+    const dayOf=localClock(params.tz||"UTC",false,normalized),all=bucket(),years=new Map(),rows=[];
+    const finalizeYear=(b,year)=>rows.push({year,...concentrationSummary(b)});
+    const sweep=streamYears?orderedYearSweep(years,finalizeYear):null;
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         const id=mode==="artists"?e.artist:identity(e),weight=metric==="plays"?1:e.ms,year=dayOf(e.ts).slice(0,4);
+        if(sweep)sweep(e.ts);
         let b=years.get(year);if(!b){b=bucket();years.set(year,b);}
         add(all,id,weight);add(b,id,weight);
     }
-    const summary=concentrationSummary(all),rows=[...years].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([year,b])=>({year,...concentrationSummary(b)}));
+    const summary=concentrationSummary(all);
+    for(const [year,b] of years)finalizeYear(b,year);
+    rows.sort((a,b)=>a.year<b.year?-1:a.year>b.year?1:0);
     return {mode,metric,...summary,...researchPage(rows,params)};
 }

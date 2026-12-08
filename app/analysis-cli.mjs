@@ -18,10 +18,10 @@ function reducerFor(h){
         case "search":return searchReducer(c,p);
         case "recap":return recapReducer(p,normalized);
         case "decades":return decadesReducer(c,p,normalized);
-        case "history":return h.ordered?historyReducer(c,p,normalized):null;
+        case "history":return h.ordered?historyReducer(c,p,normalized,normalized):null;
         case "insights":return h.ordered?insightsReducer(p,true,normalized,normalized):null;
-        case "lifecycle":return h.ordered?lifecycleReducer(p,normalized):null;
-        case "concentration":return concentrationReducer(p,normalized);
+        case "lifecycle":return h.ordered?lifecycleReducer(p,normalized,normalized):null;
+        case "concentration":return concentrationReducer(p,normalized,h.ordered&&normalized);
         case "quality":return qualityReducer(c,p,normalized);
         case "collection-listening":return collectionReducer(c,p);
         case "time-machine":return timeMachineReducer(p,normalized);

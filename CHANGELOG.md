@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.124 — bounded annual research state
+
+- Finalize immutable annual buckets during validated ordered history scans for history, lifecycle and concentration; retain exact global aggregates and conservative timezone boundaries.
+- Reuse history repeat catalog membership and remove unused lifecycle counters. Add reducer parity tests and isolated per-process CPU/RSS benchmarks.
+
 ## 0.7.123 — shared dashboard scans and bounded analysis state
 
 - Share whole-history identity rankings and calendar scans across the three offline dashboard zones.

@@ -391,6 +391,18 @@ def benchmark_insights_stream():
     print("Production Insights month streaming benchmark "+json.dumps(dict(legacy=results[0],stream=results[1])))
 
 
+def benchmark_annual_stream():
+    script = main.ROOT.parent / "tests" / "benchmark-annual-stream.mjs"
+    for kind in ("history", "concentration", "lifecycle"):
+        results = []
+        for mode in ("legacy", "stream"):
+            proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script), kind, mode, "1000000"],
+                                  check=True, capture_output=True, text=True, timeout=90)
+            results.append(json.loads(proc.stdout))
+        assert results[0]["hash"] == results[1]["hash"]
+        print("Production annual streaming benchmark "+json.dumps(dict(kind=kind,legacy=results[0],stream=results[1])))
+
+
 def run(count, distinct=3000):
     benchmark_audited_history_projections()
     benchmark_coverage_scopes()
@@ -512,6 +524,7 @@ def run(count, distinct=3000):
     # Keep diagnostic child processes out of the main stress RSS/CPU totals.
     benchmark_initial_import_indexes()
     benchmark_insights_stream()
+    benchmark_annual_stream()
 
 
 

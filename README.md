@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.123 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.124 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -694,3 +694,8 @@ The private Python/Node NDJSON header marks timestamps already validated by `pub
 ### Bounded chronological Insights months
 
 Validated ordered histories finalize a month's distinct counts and top identities once even the conservative two-day source/target offset window makes that month immutable. Global listening, repeat and track metadata counters remain exact, and final top-track names use the same global catalog. Unvalidated input retains the original reducer path. The isolated benchmark compares separate Node processes and checks complete result digests, reporting wall time, CPU and peak RSS; this is not whole-application memory.
+
+
+### Bounded annual research state
+
+The ordered, validated transport can finalize immutable annual research buckets for history, lifecycle and concentration while retaining exact global counters. A conservative two-day offset boundary protects local-year changes; historical and extended-year keys retain the ordinary path. History reuses its repeat catalog instead of a duplicate seen set, and lifecycle retains only identity fields actually consumed by its cohort metrics. Unordered input does not opt into streaming. Separate process benchmarks measure CPU, wall time and peak RSS after the main stress summary.
