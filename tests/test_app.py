@@ -1777,3 +1777,131 @@ def test_prod_bridge_validated_clock_matches_general_clock(client, monkeypatch):
                           start_b="2023-01-01", end_b="2023-12-31", tz=tz, selected='["Example Artist"]')
             params.update(variant)
             assert main._calculate_analysis(params) == main._calculate_analysis(params, normalized_clock=False)
+
+
+def test_offline_analysis_snapshots_exact_keys_and_fallback(client, monkeypatch):
+    import os
+    import sqlite3
+    from app import analysis_snapshot as snapshots
+    from app.analysis_key import analysis_params, planned_analysis_key
+    from app.research_paging import project_page
+
+    rows = [event("2023-12-31T23:30:00Z", 1200, "曲", spotify_track_uri="spotify:track:a"),
+            event("2024-03-31T00:59:59Z", 0, "Zero"),
+            event("2024-03-31T01:00:00Z", 5000, "Other", spotify_track_uri="spotify:track:b")]
+    assert upload(client, "history.json", json.dumps(rows)).json()["plays"] == len(rows)
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    revision = main._db_revision()
+    version = main.app.version
+    quality_key, _ = planned_analysis_key(analysis_params("quality"))
+    def forbidden_runtime():
+        raise AssertionError("Missing file must not start a runtime fingerprint process")
+    with monkeypatch.context() as patch:
+        patch.setattr(snapshots, "runtime_signature", forbidden_runtime)
+        assert snapshots.load_analysis_snapshot(main.DB, version, revision, quality_key) is None
+    expected = {}
+    original = main._calculate_analysis
+    def calculate(params):
+        result = original(params)
+        expected[tuple(sorted(params.items()))] = result
+        return result
+    paths = snapshots.prepare_analysis_snapshots(main.DB, version, calculate)
+    assert len(paths) == len(snapshots.KEYS) == 15
+    for key in snapshots.KEYS:
+        assert snapshots.load_analysis_snapshot(main.DB, version, revision, key) == expected[key]
+    calls = []
+    def counted(params):
+        calls.append(params)
+        return original(params)
+    monkeypatch.setattr(main, "_calculate_analysis", counted)
+    for zone in ("UTC", "Asia/Tokyo", "Europe/Paris"):
+        for kind, options in (("quality", {}), ("history", {}), ("insights", {}),
+                              ("concentration", {"mode":"tracks", "metric":"ms", "offset":50}),
+                              ("lifecycle", {"mode":"tracks", "type":"years"})):
+            params = dict(kind=kind, tz=zone, **options)
+            key, plan = planned_analysis_key(analysis_params(**params))
+            response = client.get("/api/analysis", params=params)
+            assert response.status_code == 200
+            assert response.json() == (project_page(expected[key], plan) if plan else expected[key])
+    assert calls == []
+    # A different date scope, deep page or request family cannot use the sidecar.
+    for params in (dict(kind="insights", year="2024"),
+                   dict(kind="concentration", offset=180),
+                   dict(kind="entity", type="artists", entity="Example Artist")):
+        assert client.get("/api/analysis", params=params).status_code == 200
+    assert len(calls) == 3
+    path = snapshots.snapshot_path(main.DB, quality_key)
+    raw = path.read_bytes()
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert snapshots.load_analysis_snapshot(main.DB, "wrong", revision, quality_key) is None
+    with monkeypatch.context() as patch:
+        patch.setattr(snapshots, "runtime_signature", lambda: "wrong")
+        assert snapshots.load_analysis_snapshot(main.DB, version, revision, quality_key) is None
+    for damaged in (b"{", b"x"*(snapshots.MAX_BYTES+1), b"[]"):
+        path.write_bytes(damaged)
+        assert snapshots.load_analysis_snapshot(main.DB, version, revision, quality_key) is None
+    data = json.loads(raw)
+    data["result"] = {}
+    path.write_text(json.dumps(data))
+    assert snapshots.load_analysis_snapshot(main.DB, version, revision, quality_key) is None
+    path.write_bytes(raw)
+    st = main.DB.stat()
+    os.utime(main.DB, ns=(st.st_atime_ns, st.st_mtime_ns+1000000))
+    assert snapshots.load_analysis_snapshot(main.DB, version, main._db_revision(), quality_key) is None
+    assert client.get("/api/analysis?kind=quality").status_code == 200
+    assert len(calls) == 4
+
+
+def test_offline_analysis_snapshot_rejects_database_mutation(client, monkeypatch):
+    import sqlite3
+    from app.analysis_snapshot import prepare_analysis_snapshots
+    with main.connect():
+        pass
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main, "MODE", "prod")
+    def mutate(params):
+        result = main._calculate_analysis(params)
+        with sqlite3.connect(main.DB) as c:
+            c.execute("INSERT INTO wrapped VALUES (?,?)", (2024, 100))
+        return result
+    with pytest.raises(ValueError, match="Database changed"):
+        prepare_analysis_snapshots(main.DB, main.app.version, mutate)
+    assert not list(main.DB.parent.glob(main.DB.name+".analysis-*.json"))
+
+
+def test_reused_import_metadata_preserves_all_rows_and_legacy_hashes(tmp_path, monkeypatch):
+    import hashlib
+    from datetime import datetime, timedelta, timezone
+    monkeypatch.setattr(main, "MODE", "admin")
+    platform_values = ["Windows 11 SECRET-DEVICE", "android 13", "ios", "", " ", None,
+                       {"nested":["🎵", True]}, ["android"], "x"*257,
+                       *["Android device "+str(i) for i in range(160)]]
+    origin = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    rows, expected = [], {}
+    for i in range(2500):
+        platform = platform_values[i%len(platform_values)]
+        row = event((origin+timedelta(seconds=i)).isoformat(), i%10000, '曲 🎵 "\\',
+                    spotify_track_uri="spotify:track:"+str(i%113), platform=platform,
+                    reason_start={"a":[i%3, False, None]}, reason_end=["trackdone", i%5])
+        rows.append(row)
+        values = [main.timestamp(row["ts"]), row["spotify_track_uri"], row["master_metadata_track_name"],
+                  row["master_metadata_album_artist_name"], None, row["ms_played"], None, None, None,
+                  platform, row["reason_start"], row["reason_end"]]
+        digest = hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
+        expected[digest] = main.classify_platform(platform)
+    raw = bytearray(json.dumps(rows+rows[::17], ensure_ascii=False).encode())
+    outputs = []
+    for enabled in (False, True):
+        monkeypatch.setattr(main, "DB", tmp_path / f"metadata-{enabled}.sqlite3")
+        with main.connect() as c:
+            assert main.import_json(c, raw, reuse_metadata=enabled) == (len(rows), 0)
+            assert main.import_json(c, raw, reuse_metadata=enabled) == (0, 0)
+            assert dict(c.execute("SELECT id,platform FROM plays")) == expected
+            outputs.append([tuple(row) for row in c.execute("SELECT * FROM plays ORDER BY id")])
+        assert b"SECRET-DEVICE" not in main.DB.read_bytes()
+    assert outputs[0] == outputs[1]

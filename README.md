@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.124 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.125 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -699,3 +699,44 @@ Validated ordered histories finalize a month's distinct counts and top identitie
 ### Bounded annual research state
 
 The ordered, validated transport can finalize immutable annual research buckets for history, lifecycle and concentration while retaining exact global counters. A conservative two-day offset boundary protects local-year changes; historical and extended-year keys retain the ordinary path. History reuses its repeat catalog instead of a duplicate seen set, and lifecycle retains only identity fields actually consumed by its cohort metrics. Unordered input does not opt into streaming. Separate process benchmarks measure CPU, wall time and peak RSS after the main stress summary.
+
+
+### Optional offline analysis preparation
+
+With the public service stopped and the same Node/runtime environment as deployment, run
+`python -m app.admin --db data/archive.sqlite3 --precompute-analysis` (optionally with `--precompute-stats`).
+This prepares a fixed set of fifteen full-history/default analysis keys: quality, history,
+Insights, track concentration by time, and track lifecycle annual profiles for UTC,
+Tokyo and Paris. First-page internal research blocks can also serve their existing
+subpages. Other filters, deep pages and request families use the normal live calculation.
+
+Each sidecar is at most 2 MiB (30 MiB total for the fixed allowlist), owner-written atomically
+with mode 0600, and read only in PROD. Missing, stale, malformed or oversized sidecars fall
+back to live computation. The exact planned request key, database inode/size/timestamps,
+application version, Node runtime, ICU/tzdb and locale must match. The public server
+does not create or update these files; grant its non-root account read access only to
+the intended deployment data, just as with dashboard snapshots. Do not publish private
+archive sidecars in a repository. Preparation is optional and may take time; it trades
+offline CPU and bounded disk space for less cold-request CPU/RAM on the public host.
+The benchmark measures real preparation and cold calculation versus verified sidecar
+loading on the same fixture; the load timing excludes the one-time Node fingerprint probe.
+
+
+### Packed annual ranking counters
+
+Validated normalized histories can use one slot per observed identity/year with packed Float64 time/play counters and Uint32 ranks instead of an object per identity/year. The global catalog's identity string is reused, sorting keeps exact rank and metadata tie rules, and missing identities and timelines retain the same semantics. Unvalidated callers keep the reference object path. Paired full reducer benchmarks in separate Node processes verify output digests and report wall/CPU/RSS after the main stress summary; the static build allowlist includes the module.
+
+
+### Benchmark RSS attribution
+
+On Linux the per-executable Node high-water mark is read from `/proc/self/status` (`VmHWM`), rather than relying on `getrusage` maximum RSS, which can inherit a larger Python parent's peak across exec. Standalone reducers report the metric source. The synthetic PROD benchmark temporarily preloads an exit observer, collecting each actual Node child's RSS and CPU by endpoint, with no change to the public server or NDJSON protocol. It retains the previous aggregate child RSS metric for historical comparison but labels its limitation. The observer is not included in the production image or enabled in production. Other platforms report the fallback metric with its limitation explicitly.
+
+
+### Initial and incremental import metadata CPU
+
+Reuse one JSON encoder with the exact legacy fingerprint serialization settings per JSON member. A bounded 128-entry short-platform cache complements the previous single-value fast path for alternating devices; long and non-string values retain the original classifier behavior. Raw platform strings are never persisted, and the cache is released at member completion. Paired import-path benchmarks verify exact stored row digests and measure wall/CPU, including deduplication and SQLite insertion.
+
+
+### Early analytic search rejection
+
+Default searches without a selected detail reject nonmatching names before constructing track, album and outer JSON identities. Match-cache order, Unicode normalization, selected-detail behavior and ranking tie rules are unchanged. The full synthetic PROD stress workload now measures a targeted search endpoint and attributes its child RSS; a paired isolated reducer benchmark separately covers rare and broad queries.

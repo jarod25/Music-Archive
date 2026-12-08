@@ -29,7 +29,8 @@ from .engine import run_analysis
 from .result_cache import bounded_result_cache
 from .dashboard_snapshot import load_snapshot
 from .stats_calendar import LocalCalendar
-from .analysis_key import semantic_analysis_params
+from .analysis_key import analysis_params, planned_analysis_key
+from .analysis_snapshot import load_analysis_snapshot
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
 from .collection_scope import collection_scope
@@ -41,7 +42,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.124", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.125", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -372,11 +373,40 @@ def iter_history_records(raw, *, native_limit=None):
         raise ValueError("Unexpected data after JSON array")
 
 
-def import_json(c, raw):
+def _member_platform_classifier(*, bounded=True):
+    # Device strings can contain private metadata. Retain only short values
+    # for this member, never persist or log them. Keep the one-entry fast path
+    # for long homogeneous runs and a small bounded cache for alternating devices.
+    previous_platform = previous_category = None
+    categories = {}
+    def category(raw):
+        nonlocal previous_platform, previous_category
+        if not isinstance(raw, str):
+            return None
+        if len(raw) > 256:
+            previous_platform = None
+            return classify_platform(raw)
+        if raw != previous_platform:
+            if bounded and raw in categories:
+                previous_category = categories[raw]
+            else:
+                previous_category = classify_platform(raw)
+                if bounded and len(categories) < 128:
+                    categories[raw] = previous_category
+            previous_platform = raw
+        return previous_category
+    return category
+
+
+def import_json(c, raw, *, reuse_metadata=True):
     vals = []
     excluded = inserted = count = 0
     recognized = False
-    previous_platform, previous_category = None, None
+    # Same JSONEncoder defaults as json.dumps(..., ensure_ascii=False):
+    # preserve every legacy SHA including arbitrary nested platform/reason values.
+    encode_identity = (json.JSONEncoder(ensure_ascii=False).encode if reuse_metadata else
+                       lambda value: json.dumps(value, ensure_ascii=False))
+    platform_category = _member_platform_classifier(bounded=reuse_metadata)
     def flush():
         nonlocal inserted
         before = c.total_changes
@@ -410,17 +440,8 @@ def import_json(c, raw):
         sh = sh if isinstance(sh, bool) else None
         country = country if isinstance(country, str) and country else None
         raw_platform = r.get("platform")
-        key = hashlib.sha256(json.dumps([ts, uri, title, artist, album, ms, sk, sh, country, raw_platform, r.get("reason_start"), r.get("reason_end")], ensure_ascii=False).encode()).hexdigest()
-        # Only the latest short string is reused, and only for this member.
-        if not isinstance(raw_platform, str):
-            category = None
-        elif len(raw_platform) > 256:
-            previous_platform = None
-            category = classify_platform(raw_platform)
-        else:
-            if raw_platform != previous_platform:
-                previous_platform, previous_category = raw_platform, classify_platform(raw_platform)
-            category = previous_category
+        key = hashlib.sha256(encode_identity([ts, uri, title, artist, album, ms, sk, sh, country, raw_platform, r.get("reason_start"), r.get("reason_end")]).encode()).hexdigest()
+        category = platform_category(raw_platform)
         vals.append((key, ts, uri, title, artist, album, ms, sk, sh, country, category))
         if len(vals)>=2048:
             flush()
@@ -723,6 +744,9 @@ def _cached_analysis(revision, key):
     params = dict(key)
     if params["kind"] == "snapshots":
         return _calculate_playlist_snapshots(params.pop("pid"), params)
+    ready = load_analysis_snapshot(DB, app.version, revision, key)
+    if ready is not None:
+        return ready
     return _calculate_analysis(params)
 
 CORE_HISTORY_KINDS = frozenset((
@@ -845,15 +869,11 @@ def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str
         raise HTTPException(400, "Invalid analysis request")
     if any(len(value) > bound for value, bound in ((year,4),(until,10),(since,10),(id,32),(a,32),(b,32),(mode,16),(type,16),(metric,5),(start_a,10),(end_a,10),(start_b,10),(end_b,10),(from_year,4),(to_year,4),(sort,16),(scope,16))) or abs(offset)>2**53-1 or (limit is not None and abs(limit)>10000):
         raise HTTPException(400, "Invalid analysis request")
-    type = type or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
-    limit = limit if limit is not None else (5 if kind == "recap" else 180 if kind == "archaeology" else 25)
     try:
-        params = dict(kind=kind, year=year, tz=tz, until=until, since=since, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope, selected=selected)
+        params = analysis_params(kind, year=year, tz=tz, until=until, since=since, id=id, a=a, b=b, mode=mode, q=q, offset=offset, type=type, entity=entity, metric=metric, limit=limit, start_a=start_a, end_a=end_a, start_b=start_b, end_b=end_b, from_year=from_year, to_year=to_year, sort=sort, scope=scope, selected=selected)
         if MODE == "prod":
-            plan = plan_page(kind, offset)
-            if plan:
-                params["offset"], params["_page_size"] = plan[1:]
-            result = _cached_analysis(_db_revision(), tuple(sorted(semantic_analysis_params(params).items())))
+            key, plan = planned_analysis_key(params)
+            result = _cached_analysis(_db_revision(), key)
             return project_page(result, plan) if plan else result
         return _calculate_analysis(params)
     except subprocess.TimeoutExpired as exc:

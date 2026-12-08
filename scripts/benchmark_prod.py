@@ -11,6 +11,7 @@ from time import perf_counter, process_time
 
 from fastapi.testclient import TestClient
 from app import main, engine
+from scripts.node_profile import node_endpoint_profile
 
 
 def benchmark_library_counts():
@@ -335,6 +336,76 @@ def benchmark_shared_dashboard():
         main.MODE = old_mode
 
 
+def benchmark_analysis_snapshots():
+    from app.analysis_snapshot import KEYS, prepare_analysis_snapshots, load_analysis_snapshot
+    old_mode = main.MODE
+    observed = {}
+    try:
+        main.MODE = "prod"
+        def calculate(params):
+            t = perf_counter()
+            result = main._calculate_analysis(params)
+            observed[tuple(sorted(params.items()))] = (result, (perf_counter()-t)*1000)
+            return result
+        start = perf_counter()
+        paths = prepare_analysis_snapshots(main.DB, main.app.version, calculate)
+        preparation_ms = (perf_counter()-start)*1000
+        revision = main._db_revision()
+        timings = []
+        for key in KEYS:
+            t = perf_counter()
+            value = load_analysis_snapshot(main.DB, main.app.version, revision, key)
+            elapsed = (perf_counter()-t)*1000
+            if value is None:
+                continue
+            expected, cold_ms = observed[key]
+            assert value == expected
+            timings.append(dict(kind=dict(key)["kind"], tz=dict(key)["tz"],
+                                calculate_ms=round(cold_ms,3), load_ms=round(elapsed,3)))
+        print("Production offline analysis benchmark "+json.dumps(dict(
+            keys=len(timings), preparation_ms=round(preparation_ms,3),
+            bytes=sum(p.stat().st_size for p in paths), timings=timings)))
+    finally:
+        main.MODE = old_mode
+
+
+def benchmark_import_metadata(count=100000):
+    import hashlib
+    origin = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    platforms = ("android 13", "Windows 11", "ios", "web player", "Linux", "Sonos", None, "android tv")
+    rows = [dict(ts=(origin+timedelta(seconds=i)).isoformat(), ms_played=i%240000,
+                 master_metadata_track_name=f"Track {i%30000}", master_metadata_album_artist_name=f"Artist {i%5000}",
+                 master_metadata_album_album_name=f"Album {i%10000}", spotify_track_uri=f"spotify:track:{i%30000}",
+                 platform=platforms[i%len(platforms)], reason_start="trackdone", reason_end="trackdone")
+            for i in range(count)]
+    raw = bytearray(json.dumps(rows+rows[::31], ensure_ascii=False, separators=(",",":")).encode())
+    del rows
+    old_db, old_mode = main.DB, main.MODE
+    results = {False: [], True: []}
+    reference = None
+    try:
+        main.MODE = "admin"
+        with tempfile.TemporaryDirectory(prefix="music-archive-metadata-bench-") as directory:
+            for trial, enabled in enumerate((False, True, True, False)):
+                main.DB = Path(directory)/f"{trial}.sqlite3"
+                t, cpu = perf_counter(), process_time()
+                with main.connect() as c:
+                    assert main.import_json(c, raw, reuse_metadata=enabled) == (count, 0)
+                elapsed, used = (perf_counter()-t)*1000, (process_time()-cpu)*1000
+                digest = hashlib.sha256()
+                with main.connect() as c:
+                    for row in c.execute("SELECT * FROM plays ORDER BY id"):
+                        digest.update(json.dumps(tuple(row), ensure_ascii=False, separators=(",",":")).encode())
+                value = digest.hexdigest()
+                if reference is None:
+                    reference = value
+                assert value == reference
+                results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3)))
+    finally:
+        main.DB, main.MODE = old_db, old_mode
+    print("Production import metadata benchmark "+json.dumps(dict(events=count,legacy=results[False],reused=results[True])))
+
+
 def benchmark_initial_import_indexes(count=100000):
     # Actual import path, including JSON decoding, hashing, deduplication, index
     # reconstruction and transaction commit. Fixture generation is outside timing.
@@ -375,6 +446,7 @@ def benchmark_initial_import_indexes(count=100000):
                 results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3),database_bytes=main.DB.stat().st_size))
             benchmark_shared_dashboard()
             benchmark_bridge_clocks()
+            benchmark_analysis_snapshots()
     finally:
         main.DB, main.MODE, main.DEFER_HISTORY_INDEX_BYTES = old_db, old_mode, old_threshold
     print("Production initial import indexes benchmark "+json.dumps(dict(events=count, input_bytes=len(raw), legacy=results[False], deferred=results[True])))
@@ -401,6 +473,31 @@ def benchmark_annual_stream():
             results.append(json.loads(proc.stdout))
         assert results[0]["hash"] == results[1]["hash"]
         print("Production annual streaming benchmark "+json.dumps(dict(kind=kind,legacy=results[0],stream=results[1])))
+
+
+def benchmark_packed_annual():
+    script = main.ROOT.parent / "tests" / "benchmark-packed-annual.mjs"
+    for scope, metric in (("top", "ms"), ("all", "plays")):
+        results = []
+        for mode in ("legacy", "packed"):
+            proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script),
+                                   mode, scope, metric, "1000000"],
+                                  check=True, capture_output=True, text=True, timeout=90)
+            results.append(json.loads(proc.stdout))
+        assert results[0]["hash"] == results[1]["hash"]
+        print("Production packed annual ranking benchmark "+json.dumps(dict(legacy=results[0],packed=results[1])))
+
+
+def benchmark_search_early_filter():
+    script = main.ROOT.parent / "tests" / "benchmark-search-early.mjs"
+    for query in ("Rare", "Song"):
+        results = []
+        for mode in ("legacy", "early"):
+            proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script),
+                                   mode, query, "1000000"], check=True, capture_output=True, text=True, timeout=90)
+            results.append(json.loads(proc.stdout))
+        assert results[0]["hash"] == results[1]["hash"]
+        print("Production early search benchmark "+json.dumps(dict(legacy=results[0],early=results[1])))
 
 
 def run(count, distinct=3000):
@@ -455,13 +552,18 @@ def run(count, distinct=3000):
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             conn.execute("PRAGMA journal_mode=DELETE")
         main.MODE = "prod"
-        with TestClient(main.app) as client:
+        node_profiles = []
+        with node_endpoint_profile(Path(directory)/"node-metrics.jsonl") as collect, TestClient(main.app) as client:
             def timed(path, field, expected):
                 start_time = perf_counter()
                 response = client.get(path)
                 assert response.status_code == 200, (response.status_code, response.text[:300])
                 assert response.json()[field] == expected
-                return round((perf_counter() - start_time) * 1000)
+                elapsed = round((perf_counter() - start_time) * 1000)
+                children = collect()
+                if path.startswith("/api/analysis"):
+                    node_profiles.append(dict(request=path, elapsed_ms=elapsed, children=children))
+                return elapsed
             utc = timed("/api/stats", "total_ms", count * 1000)
             tokyo = timed("/api/stats?tz=Asia%2FTokyo", "events", count)
             metric_switch = timed("/api/stats?tz=Asia%2FTokyo&metric=plays", "events", count)
@@ -483,6 +585,8 @@ def run(count, distinct=3000):
             concentration = timed("/api/analysis?kind=concentration&mode=tracks", "events", count)
             # Verify whole-history ranking and recap paths now stream rather than materialize events.
             ranking = timed("/api/analysis?kind=ranking-history&type=tracks", "coverage_start", "2015-01-01")
+            expected_matches = sum("42" in str(i) or "42" in str(i%artist_count) for i in range(min(count, distinct)))
+            search = timed("/api/analysis?kind=search&type=tracks&q=Song%2042", "total", expected_matches)
             recap = timed("/api/analysis?kind=recap&start_a=2015-01-01&end_a="+last.date().isoformat(), "plays", count)
         # Compare on the same imported database and same bounded date range.
         modes = ("legacy","reference","rollup")
@@ -510,21 +614,36 @@ def run(count, distinct=3000):
                 identity_cpu[enabled].append(round((process_time()-cpu)*1000,3))
             assert values[0] == values[1]
         print("Production compact identity benchmark " + json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=identity_ms[False],compact_ms=identity_ms[True],legacy_cpu_ms=identity_cpu[False],compact_cpu_ms=identity_cpu[True],legacy_row_bytes=sys.getsizeof(dict(key="",name="",artist=None,ms=0,plays=0)),compact_row_bytes=sys.getsizeof(["","",None,0,0]))))
+        # The synthetic fixture issues eleven distinct cold Node analyses and
+        # one cached repeat. Record actual executable HWM, not inherited
+        # parent maxRSS; a missing child record must not silently look like 0.
+        measured = [child for item in node_profiles for child in item["children"]]
+        if sys.platform.startswith("linux"):
+            assert len(measured) == 11, node_profiles
+            assert all(child["exit_code"] == 0 and child["rss_source"] == "linux-vmhwm" for child in measured)
+        actual_peaks = [child["max_rss_kib"] for child in measured if child["rss_source"] == "linux-vmhwm"]
+        print("Production Node endpoint profiles "+json.dumps(dict(profiles=node_profiles)))
         parent_usage = resource.getrusage(resource.RUSAGE_SELF)
         child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("Production benchmark " + json.dumps(dict(
             events=count, distinct_track_fixture=distinct, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, tokyo_metric_switch_ms=metric_switch, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, recap_ms=recap,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, tokyo_metric_switch_ms=metric_switch, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, search_ms=search, recap_ms=recap,
             python_peak_rss_mib=round(parent_usage.ru_maxrss / 1024),
             child_peak_rss_mib=round(child_usage.ru_maxrss / 1024),
+            child_peak_rss_source="getrusage-children-parent-peak-possible",
+            node_peak_rss_mib=round(max(actual_peaks)/1024,2) if actual_peaks else None,
+            node_peak_rss_source="linux-vmhwm" if actual_peaks else None,
             python_cpu_seconds=round(parent_usage.ru_utime+parent_usage.ru_stime,3),
             children_cpu_seconds=round(child_usage.ru_utime+child_usage.ru_stime,3),
             node_heap_limit_mib=engine.NODE_HEAP_MIB,
             analysis_slots=main.ANALYSIS_CONCURRENCY)))
     # Keep diagnostic child processes out of the main stress RSS/CPU totals.
     benchmark_initial_import_indexes()
+    benchmark_import_metadata()
     benchmark_insights_stream()
     benchmark_annual_stream()
+    benchmark_packed_annual()
+    benchmark_search_early_filter()
 
 
 

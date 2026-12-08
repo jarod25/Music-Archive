@@ -7,6 +7,7 @@ from pathlib import Path
 from . import main
 from .research_notes import NOTE_BYTES
 from .dashboard_snapshot import prepare_snapshots
+from .analysis_snapshot import prepare_analysis_snapshots
 
 def run():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -17,6 +18,7 @@ def run():
     parser.add_argument("--wrapped-details", type=Path, help="JSON array of manually transcribed official annual top lists")
     parser.add_argument("--research-notes", type=Path, help="Explicitly public research annotations JSON; replaces existing annotations")
     parser.add_argument("--precompute-stats", action="store_true", help="Prepare optional read-only dashboard results after checkpointing; stop the public service first")
+    parser.add_argument("--precompute-analysis", action="store_true", help="Prepare bounded default analysis results offline; stop the public service first")
     args = parser.parse_args()
     main.MODE = "admin"
     main.DB = args.db
@@ -67,6 +69,15 @@ def run():
                                           calculate_many=main._calculate_dashboard_stats):
                 print("Dashboard snapshot ready:", path)
         except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        finally:
+            main.MODE = "admin"
+    if args.precompute_analysis:
+        main.MODE = "prod"
+        try:
+            for path in prepare_analysis_snapshots(main.DB, main.app.version, main._calculate_analysis):
+                print("Analysis snapshot ready:", path)
+        except (OSError, ValueError, RecursionError) as exc:
             parser.error(str(exc))
         finally:
             main.MODE = "admin"
