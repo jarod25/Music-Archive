@@ -14,9 +14,11 @@ if not 256 <= NODE_HEAP_MIB <= 8192:
     raise RuntimeError("MUSIC_ARCHIVE_NODE_HEAP_MIB must be between 256 and 8192")
 
 
-def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False, packed=False):
+def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False, packed=False, normalized_timestamps=False):
     command = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), "--ndjson"]
     header = dict(params=params, playlists=playlists, ordered=ordered)
+    if normalized_timestamps:
+        header["normalized_timestamps"] = True
     if packed:
         header["event_encoding"] = {"core": "rows-core-v1", "album": "rows-album-v1",
                                     "date-uri": "rows-date-uri-v1", "date-artist": "rows-date-artist-v1",

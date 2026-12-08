@@ -10,8 +10,8 @@ function horizonRows(){return HORIZONS.map(days=>({days,eligible:0,returned:0}))
 export function listeningLifecycle(events,params={}){
     return consumeResearch(lifecycleReducer(params),chronological(events));
 }
-export function* lifecycleReducer(params={}){
-    const dayOf=localClock(params.tz||"UTC"),mode=params.mode||"tracks";
+export function* lifecycleReducer(params={},normalized=false){
+    const dayOf=localClock(params.tz||"UTC",false,normalized),mode=params.mode||"tracks";
     if(!["tracks","artists"].includes(mode))throw Error("Invalid research selection.");
     const identities=new Map(),years=new Map();let first=null,last=null,events=0,ms=0,unknown=0;
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){

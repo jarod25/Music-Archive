@@ -28,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis
 from .result_cache import bounded_result_cache
 from .dashboard_snapshot import load_snapshot
+from .stats_calendar import LocalCalendar
 from .analysis_key import semantic_analysis_params
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
@@ -40,7 +41,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.122", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.123", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -780,7 +781,7 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
-def _calculate_analysis(params, *, narrow_history=True):
+def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
@@ -831,7 +832,8 @@ def _calculate_analysis(params, *, narrow_history=True):
                     for r in cursor.execute(f"SELECT {columns} FROM plays{where} ORDER BY ts", values):
                         yield (public_timestamp(r[0]), *r[1:])
             try:
-                return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed)
+                return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed,
+                                    normalized_timestamps=normalized_clock)
             finally:
                 cursor.close()
 
@@ -991,7 +993,22 @@ def library_counts(c):
         count(*) FROM entries""").fetchone()
 
 
-def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True, calendar_rollup=True):
+def _calculate_dashboard_stats(zones):
+    """Owner-only preparation: one full scan, one identity aggregation."""
+    zones = tuple(zones)
+    if not zones:
+        return {}
+    extra = tuple(z for z in zones if z != "UTC")
+    if not extra:
+        return {"UTC": _calculate_stats("all", "UTC", "both", "", "")}
+    results = _calculate_stats("all", "UTC", "both", "", "", extra_zones=extra)
+    return {z: results[z] for z in zones}
+
+
+def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True, calendar_rollup=True, extra_zones=()):
+    if extra_zones and (year, tz, metric, until, since) != ("all", "UTC", "both", "", ""):
+        raise ValueError("Shared calendars require unfiltered UTC statistics")
+    extra_calendars = tuple(LocalCalendar(ZoneInfo(z)) for z in extra_zones)
     calendar_rollup = calendar_refs and calendar_rollup
     try:
         zone = ZoneInfo(tz)
@@ -1012,6 +1029,9 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
     if metric not in ("ms", "plays", "both"):
         raise HTTPException(400, "Invalid metric")
     with computation_slot(), connect() as c:
+        if extra_calendars:
+            # One consistent read snapshot for shared calendar and identity output.
+            c.execute("BEGIN")
         wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
         artists, tracks, albums = {}, {}, {}
         days, months, years, weeks, countries = (Counter() for _ in range(5))
@@ -1059,6 +1079,9 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
         cursor = c.cursor()
         cursor.row_factory = None  # No named lookups in the hot aggregation loop.
         for ts, uri, title, artist, album, ms, skipped, country in cursor.execute("SELECT ts,uri,title,artist,album,ms,skipped,country FROM plays"+clause, args):
+            if extra_calendars:
+                for calendar in extra_calendars:
+                    calendar.add(ts, ms)
             if tz == "UTC":
                 day, hour = ts[:10], int(ts[11:13])
             else:
@@ -1141,5 +1164,13 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
         saved = c.execute("SELECT count(*) FROM saved_albums").fetchone()[0]
         common = dict(wrapped=wrapped, available_years=sorted(all_years, key=int), events=events, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), playlists=pcount, library_tracks=ecount, local_tracks=local, saved_albums=saved, library_entries=memberships, history_start=public_timestamp(bounds[0]), history_end=public_timestamp(bounds[1]), until=until, since=since, months=series(months), years=series(years), days=series(days), records={k: record(v) for k,v in (("day",days),("week",weeks),("month",months),("year",years))}, skip_rate=skips/skip_known if skip_known else None, heat=heat, countries=series(countries), tz=tz)
         if metric == "both":
-            return dict(common=common, ms=rankings("ms"), plays=rankings("plays"))
+            result = dict(common=common, ms=rankings("ms"), plays=rankings("plays"))
+            if not extra_calendars:
+                return result
+            shared = {"UTC": result}
+            for calendar in extra_calendars:
+                zone_common = {**common, **calendar.fields(),
+                               "available_years": sorted(available_years(c, calendar.zone, bounds[0]), key=int)}
+                shared[calendar.zone.key] = dict(common=zone_common, ms=result["ms"], plays=result["plays"])
+            return shared
         return {**common, **rankings(metric)}

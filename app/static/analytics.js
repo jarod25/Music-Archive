@@ -121,8 +121,8 @@ export function* historyReducer(playlists=[],params={},normalized=false){
         playlist:selected?{name:selected.name,display_name:selected.display_name||null,unique_tracks:member.size,matched_tracks:matchedIds.size,matched_events:matched,matched_ms:matchedMs}:null};
 }
 export function entityAnalysis(events,params={}){return consumeResearch(entityReducer(params),events);}
-export function* entityReducer(params={}){
-    const {type,entity,year="all",tz="UTC",until="",since=""}=params,dayOf=localClock(tz);
+export function* entityReducer(params={},normalized=false){
+    const {type,entity,year="all",tz="UTC",until="",since=""}=params,dayOf=localClock(tz,false,normalized);
     checkPeriod(params);
     if(!["artists","tracks","albums"].includes(type))throw Error("Unknown ranking category");
     const monthly=new Map(),tracks=new Map(),days=new Set();
@@ -150,12 +150,12 @@ function validDay(s){
     return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s;
 }
 export function rankingComparison(events,params={},windowScope=true){return consumeResearch(rankingComparisonReducer(params,windowScope),events);}
-export function* rankingComparisonReducer(params={},windowScope=true){
+export function* rankingComparisonReducer(params={},windowScope=true,normalized=false){
     const {type="artists",metric="ms",tz="UTC",start_a,end_a,start_b,end_b}=params;
     const limit=Number(params.limit||25);
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit))throw Error("Invalid ranking comparison settings.");
     if(![start_a,end_a,start_b,end_b].every(validDay)||start_a>end_a||start_b>end_b)throw Error("Choose valid start and end dates.");
-    const dayOf=localClock(tz);
+    const dayOf=localClock(tz,false,normalized);
     const periods=[{start:start_a,end:end_a},{start:start_b,end:end_b}].map(p=>({...p,items:new Map(),ms:0,plays:0,days:new Set(),first:null,last:null}));
     let coverageStart=null,coverageEnd=null,previousDay=null,activePeriods=periods;
     for(let e=yield;e!==null;e=yield){
@@ -204,11 +204,11 @@ export function* rankingComparisonReducer(params={},windowScope=true){
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
 export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries),events);}
-export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true){
+export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
-    const dayOf=localClock(tz),annual=new Map(),catalog=new Map();
+    const dayOf=localClock(tz,false,normalized),annual=new Map(),catalog=new Map();
     // Keep full-history coverage and global metadata tie-breaking, but do not
     // retain identity counters for years that cannot appear in the response.
     const lower=params.from_year?Number(params.from_year):1,upper=params.to_year?Number(params.to_year):9999;
@@ -318,13 +318,40 @@ function checkPeriod({year="all",since="",until=""}={}){
 function inPeriod(day,{year="all",since="",until=""}){
     return (!since||day>=since)&&(!until||day<=until)&&(year==="all"||Number(year)===Number(day.slice(0,4)));
 }
-export function listeningInsights(events,params={},reuseAggregates=true,normalized=false){return consumeResearch(insightsReducer(params,reuseAggregates,normalized),chronological(events));}
-export function* insightsReducer(params={},reuseAggregates=true,normalized=false){
+export function listeningInsights(events,params={},reuseAggregates=true,normalized=false){return consumeResearch(insightsReducer(params,reuseAggregates,normalized,normalized),chronological(events));}
+export function* insightsReducer(params={},reuseAggregates=true,normalized=false,streamMonths=false){
     checkPeriod(params);
     const dayOf=localClock(params.tz||"UTC",false,normalized),artists=new Map(),tracks=new Map(),months=new Map(),seen=new Map();
     const platforms=new Map();
     let lastDay,lastSelected,lastMonth,lastMonthRow,lastActiveDay;
     let ms=0,plays=0,repeat=0,gapSum=0,gaps=0,consecutive=0,previous=null,shuffleOn=0,shuffleOff=0,shuffleUnknown=0;
+    const top=map=>{let best;for(const entry of map)if(!best||entry[1]>best[1]||entry[1]===best[1]&&orderedText(entry[0],best[0])<0)best=entry;return best;};
+    const finished=[];
+    let nextSweep="";
+    function finishMonth(m){
+        return {month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,
+                tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,
+                top_track_id:top(m.tracks)?.[0]};
+    }
+    function sweep(ts){
+        // Only trusted, lexically ordered ISO dates opt in. Even a legacy
+        // source offset and a target IANA offset together differ by <48h.
+        // On source day 3 no previous local month can receive another row;
+        // on days 1/2 retain the previous month. Keep calendar extremes on
+        // the original path to avoid Intl era / extended-year ambiguities.
+        const source=ts.slice(0,7),edge=ts.slice(8,10)>="03";
+        const year=Number(source.slice(0,4)),month=Number(source.slice(5,7));
+        if(year<3){nextSweep="0003-01-01";return;}
+        if(year>9997||month<1||month>12){nextSweep="~";return;}
+        const previous=month===1?String(year-1).padStart(4,"0")+"-12":source.slice(0,5)+String(month-1).padStart(2,"0");
+        const following=month===12?String(year+1).padStart(4,"0")+"-01":source.slice(0,5)+String(month+1).padStart(2,"0");
+        const before=edge?source:previous;
+        nextSweep=edge?following+"-01":source+"-03";
+        for(const [key,m] of months)if(key<before){
+            finished.push(finishMonth(m));months.delete(key);
+            if(m===lastMonthRow){lastMonthRow=null;lastMonth=null;}
+        }
+    }
     for(let e=yield;e!==null;e=yield)if(e.ms>0){
         const day=dayOf(e.ts),artist=e.artist||"Unknown artist",id=e.uri||JSON.stringify([artist,e.title]),time=Date.parse(e.ts);
         const prior=seen.get(id);seen.set(id,time);
@@ -336,8 +363,9 @@ export function* insightsReducer(params={},reuseAggregates=true,normalized=false
         p.ms+=e.ms;p.plays++;if(!reuseAggregates)platforms.set(platform,p);
         let t=tracks.get(id);if(!t){t={name:e.title,artist,ms:0,plays:0};tracks.set(id,t);}
         t.ms+=e.ms;t.plays++;if(!reuseAggregates)tracks.set(id,t);
-        // Keep only a single hot month and active day; no additional catalog.
-        // Revisiting an earlier day/month still uses its original Map/Set.
+        if(streamMonths&&e.ts>=nextSweep)sweep(e.ts);
+        // Keep only a single hot month and active day; a still-live earlier
+        // month retains its original Map/Set.
         const month=day.slice(0,7);
         let m=reuseAggregates&&month===lastMonth?lastMonthRow:months.get(month);
         if(!m){m={month,ms:0,plays:0,days:new Set(),artists:new Map(),tracks:new Map(),discoveries:0};months.set(month,m);}
@@ -353,11 +381,15 @@ export function* insightsReducer(params={},reuseAggregates=true,normalized=false
     const concentration=ms?artistTimes.reduce((a,b)=>a+(b/ms)**2,0):0;
     const thresholds=[1,10,50,100].map(hours=>({hours,tracks:0}));
     for(const t of tracks.values())for(const threshold of thresholds)if(t.ms>=threshold.hours*3600000)threshold.tracks++;
-    const top=map=>{let best;for(const entry of map)if(!best||entry[1]>best[1]||entry[1]===best[1]&&orderedText(entry[0],best[0])<0)best=entry;return best;};
+    let monthly;
+    if(streamMonths){
+        for(const m of months.values())finished.push(finishMonth(m));
+        monthly=finished.sort((a,b)=>orderedText(a.month,b.month)).map(({top_track_id,...rest})=>({...rest,top_track:tracks.get(top_track_id)?.name||null}));
+    }else monthly=[...months.values()].sort((a,b)=>orderedText(a.month,b.month)).map(m=>({month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,top_track:tracks.get(top(m.tracks)?.[0])?.name||null}));
     return {ms,plays,distinct_artists:artists.size,distinct_tracks:tracks.size,top1:share(1),top5:share(5),top10:share(10),effective_artists:concentration?1/concentration:null,
         repeat_events:repeat,mean_repeat_gap_ms:gaps?gapSum/gaps:null,consecutive_repeats:consecutive,
         shuffle:{on:shuffleOn,off:shuffleOff,unknown:shuffleUnknown},thresholds,platforms:[...platforms.values()].sort((a,b)=>b.ms-a.ms||orderedText(a.platform,b.platform)),
-        months:[...months.values()].sort((a,b)=>orderedText(a.month,b.month)).map(m=>({month:m.month,ms:m.ms,plays:m.plays,active_days:m.days.size,artists:m.artists.size,tracks:m.tracks.size,discoveries:m.discoveries,top_artist:top(m.artists)?.[0]||null,top_track:tracks.get(top(m.tracks)?.[0])?.name||null})),
+        months:monthly,
         most_replayed:stableBestRows(tracks.values(),(a,b)=>b.plays-a.plays||b.ms-a.ms||orderedText(a.name,b.name),25)};
 }
 // Private DEV journal only; never exposed by the public server.

@@ -9,26 +9,26 @@ import {profileReducer,chaosReducer} from "./static/musical-profile.js";
 import {classificationReducer} from "./static/classifications.js";
 
 function reducerFor(h){
-    const p=h.params,c=h.playlists;
+    const p=h.params,c=h.playlists,normalized=h.normalized_timestamps===true;
     switch(p.kind){
-        case "entity":return entityReducer(p);
-        case "ranking-comparison":return rankingComparisonReducer(p);
-        case "ranking-history":return annualRankingReducer(p);
-        case "multi-artists":return annualRankingReducer({...p,type:"artists"});
+        case "entity":return entityReducer(p,normalized);
+        case "ranking-comparison":return rankingComparisonReducer(p,true,normalized);
+        case "ranking-history":return annualRankingReducer(p,true,true,normalized);
+        case "multi-artists":return annualRankingReducer({...p,type:"artists"},true,true,normalized);
         case "search":return searchReducer(c,p);
-        case "recap":return recapReducer(p);
-        case "decades":return decadesReducer(c,p);
-        case "history":return h.ordered?historyReducer(c,p):null;
-        case "insights":return h.ordered?insightsReducer(p):null;
-        case "lifecycle":return h.ordered?lifecycleReducer(p):null;
-        case "concentration":return concentrationReducer(p);
-        case "quality":return qualityReducer(c,p);
+        case "recap":return recapReducer(p,normalized);
+        case "decades":return decadesReducer(c,p,normalized);
+        case "history":return h.ordered?historyReducer(c,p,normalized):null;
+        case "insights":return h.ordered?insightsReducer(p,true,normalized,normalized):null;
+        case "lifecycle":return h.ordered?lifecycleReducer(p,normalized):null;
+        case "concentration":return concentrationReducer(p,normalized);
+        case "quality":return qualityReducer(c,p,normalized);
         case "collection-listening":return collectionReducer(c,p);
-        case "time-machine":return timeMachineReducer(p);
-        case "musical-profile":return profileReducer(p);
+        case "time-machine":return timeMachineReducer(p,normalized);
+        case "musical-profile":return profileReducer(p,true,normalized);
         case "archaeology":return h.ordered?archaeologyReducer(p):null;
         case "musical-chaos":return p.mode==="listening"&&h.ordered?chaosReducer(c,p):null;
-        case "classifications":return p.mode!=="playlist"&&h.ordered?classificationReducer(c,p,p.research_notes):null;
+        case "classifications":return p.mode!=="playlist"&&h.ordered?classificationReducer(c,p,p.research_notes,normalized):null;
         default:return null;
     }
 }

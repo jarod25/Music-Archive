@@ -63,7 +63,8 @@ def run():
     if args.precompute_stats:
         main.MODE = "prod"
         try:
-            for path in prepare_snapshots(main.DB, main.app.version, main._calculate_stats):
+            for path in prepare_snapshots(main.DB, main.app.version, main._calculate_stats,
+                                          calculate_many=main._calculate_dashboard_stats):
                 print("Dashboard snapshot ready:", path)
         except (OSError, ValueError) as exc:
             parser.error(str(exc))

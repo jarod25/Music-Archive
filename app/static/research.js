@@ -151,10 +151,10 @@ export function* archaeologyReducer(s={},bounded=true){
     return {threshold_days:days,first:date(first),last:date(last),identities:map.size,rediscovered,inactive,...resultPage};
 }
 export function timeMachine(events,s={}){return consumeResearch(timeMachineReducer(s),events);}
-export function* timeMachineReducer(s={}){
+export function* timeMachineReducer(s={},normalized=false){
     const day=s.start_a||"",tz=s.tz||"UTC";
     if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day+"T00:00:00Z").toISOString().slice(0,10)!==day)throw Error("Choose a valid calendar date.");
-    const suffix=day.slice(5),dayOf=localClock(tz),years=new Map();let first=null,last=null;
+    const suffix=day.slice(5),dayOf=localClock(tz,false,normalized),years=new Map();let first=null,last=null;
     for(let e=yield;e!==null;e=yield)if(music(e)){
         const d=dayOf(e.ts);if(!first||d<first)first=d;if(!last||d>last)last=d;
         if(d.slice(5)!==suffix)continue;

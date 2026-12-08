@@ -293,7 +293,7 @@ test("invalid calendar dates, equal rank tie-breaking and literal playlist searc
     assert.equal(playlistDetail(p,"100% artist").total,1);
 });
 
-import {listeningInsights,listeningJournal} from "../app/static/analytics.js";
+import {listeningInsights,listeningJournal,insightsReducer} from "../app/static/analytics.js";
 test("inclusive date range and insights preserve pre-period discoveries and repeat context",()=>{
     const e=(ts,artist,uri,ms,shuffle)=>({ts,artist,uri,title:uri,album:"Album",ms,shuffle,skipped:null});
     const rows=[e("2024-01-01T00:00:00.000Z","A","a",3600000,true),e("2024-02-01T00:00:00.000Z","A","a",3600000,false),e("2024-02-01T01:00:00.000Z","A","a",3600000,true),e("2024-02-02T00:00:00.000Z","B","b",7200000,null),e("2024-02-03T00:00:00.000Z","B","b",0,false)];
@@ -2527,4 +2527,31 @@ test("ranking comparison scopes identities to active local days without changing
     const result=rankingComparison(zero,p);
     assert.equal(result.coverage_start,"2023-12-01");assert.equal(result.coverage_end,"2025-01-01");
     assert.equal(result.comparable,false);
+});
+
+
+test("ordered Insights releases only immutable months, including legacy offsets and sparse boundaries",()=>{
+    const rows=[];
+    for(let month=0;month<12;month++)for(let i=0;i<100;i++){
+        const ts=new Date(Date.UTC(2024,month,1)+i*2000000).toISOString();
+        rows.push({ts,uri:i%7?"spotify:track:"+(i%40):null,title:"Track "+i%40,artist:i%11?"Artist "+i%13:null,
+                   ms:i%9?i%10+100:0,shuffle:i%2,platform:"android"});
+    }
+    for(const ts of ["2024-03-01T00:01:00.000+23:30","2024-03-01T00:05:00.000-23:30",
+                     "2024-03-02T00:01:00.000+23:30","2024-03-03T00:00:00.000+23:30",
+                     "2024-03-31T00:59:59.999Z","2024-03-31T01:00:00.000Z",
+                     "2024-10-27T00:59:59.999Z","2024-10-27T01:00:00.000Z",
+                     "2035-01-01T00:30:00.000Z"]){
+        rows.push({ts,uri:"spotify:track:extra",title:"Extra",artist:"Rare",ms:7});
+    }
+    rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    function run(params,stream){
+        const reducer=insightsReducer(params,true,true,stream);
+        reducer.next();for(const e of rows)reducer.next(e);return reducer.next(null).value;
+    }
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","Pacific/Pago_Pago","America/St_Johns"]){
+        for(const params of [{tz},{tz,since:"2024-03-01",until:"2024-10-31"}]){
+            assert.deepEqual(run(params,true),run(params,false));
+        }
+    }
 });

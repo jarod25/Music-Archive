@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.122 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.123 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -679,3 +679,18 @@ The production analysis bridge selects fixed three-, four- or seven-field row la
 ## Initial bulk history import (0.7.122)
 
 Large initial JSON loads on an empty archive defer only the three known nonunique secondary history indexes within the existing import transaction. The primary key remains indexed, duplicate handling is unchanged, and secondary indexes are rebuilt before committing. Existing history and custom index definitions retain the ordinary import path. The request buffer is passed directly to the import worker; ZIP members are released before decompressing the next one. The production benchmark compares complete initial imports in both modes, including exact row digest parity and integrity checks; this does not predict incremental import speed.
+
+
+### Shared offline dashboard preparation
+
+The owner-only `--precompute-stats` path computes the UTC, Tokyo and Paris full-history dashboards from one SQLite read transaction, sharing identity rankings, counters and library metadata. Local calendar and available-year aggregates remain exact for each timezone, including DST boundaries and zero-duration coverage. Snapshot formats, revision and timezone fingerprints and read-only HTTP paths are unchanged. Extra calendar state is temporary; no new persistent database tables are required. The production benchmark compares complete independent versus shared dashboard outputs on one imported fixture.
+
+
+### Validated clock transport
+
+The private Python/Node NDJSON header marks timestamps already validated by `public_timestamp`. Date-aware reducers reuse the existing normalized clock path for documented UTC-hour intervals in Tokyo and Paris. Legacy offset timestamps and dates outside the interval retain the general conversion; other transports do not opt in. Complete bridge parity and timing are measured separately from the clock microbenchmark.
+
+
+### Bounded chronological Insights months
+
+Validated ordered histories finalize a month's distinct counts and top identities once even the conservative two-day source/target offset window makes that month immutable. Global listening, repeat and track metadata counters remain exact, and final top-track names use the same global catalog. Unvalidated input retains the original reducer path. The isolated benchmark compares separate Node processes and checks complete result digests, reporting wall time, CPU and peak RSS; this is not whole-application memory.
