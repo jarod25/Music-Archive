@@ -1321,3 +1321,36 @@ def test_playlist_content_groups_exact_order_and_empty(client, monkeypatch):
         assert [r["name"] for r in rows] == ["z","a","different","liked","m","empty-a","empty-b"]
         assert {r["name"]:r["same_content"] for r in rows} == expected
         assert next(r for r in rows if r["name"]=="liked")["kind"] == "liked"
+
+
+def test_compact_top_rows_numeric_cutoff_preserves_utf16_and_stability():
+    import heapq
+    import random
+    rng = random.Random(192)
+    names = ["A", "日本語", "😀", "\ue000", "\ud800", "é", "e\u0301", ""]
+    for count in (0, 99, 100, 101, 4095, 4096, 10000):
+        for profile in ("mixed", "all-tie", "late-tie", "sparse-high", "ascending", "descending"):
+            rows = []
+            for i in range(count):
+                score = (1 if profile == "all-tie" else
+                         100 if profile == "late-tie" and i >= 256 else
+                         (100 if i % 1000 == 0 else 1) if profile == "sparse-high" else
+                         i if profile == "ascending" else count-i if profile == "descending" else
+                         rng.randrange(30))
+                rows.append([rng.choice(names)+str(i%47), rng.choice(names),
+                             i, score, score if i%3 else 1])
+            if profile == "mixed":
+                rng.shuffle(rows)
+            for index in (3,4):
+                expected = heapq.nsmallest(100, rows, key=lambda row:(-row[index],main.utf16(row[1]),main.utf16(row[0])))
+                assert main.compact_top_rows(dict(enumerate(rows)).values(), index) == expected
+
+
+def test_high_cardinality_compact_dashboard_ranking_parity(client):
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2024,1,1,tzinfo=timezone.utc)
+    events = [event((start+timedelta(minutes=i)).isoformat(), (i%43+1)*1000,
+                    f"曲名{i}", spotify_track_uri=f"spotify:track:{i}") for i in range(5000)]
+    assert upload(client,"history.json",json.dumps(events)).json()["plays"] == 5000
+    args = ("all","UTC","both","","")
+    assert main._calculate_stats(*args,compact_identities=True) == main._calculate_stats(*args,compact_identities=False)

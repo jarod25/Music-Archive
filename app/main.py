@@ -16,6 +16,8 @@ import zlib
 from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+from itertools import islice
+from operator import itemgetter
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -38,7 +40,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.113", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.114", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -196,6 +198,32 @@ def public_timestamp(value, *, fast=True):
 
 def utf16(value):
     return value.encode("utf-16-be", errors="surrogatepass")
+
+def compact_top_rows(rows, rank_index):
+    """Exact stable top 100 from a reiterable collection of compact rows."""
+    key = lambda row: (-row[rank_index], utf16(row[1]), utf16(row[0]))
+    if len(rows) < 4096:
+        return heapq.nsmallest(100, rows, key=key)
+    # Play counts often have dense ties; keep the original single pass
+    # when the sample suggests that a numeric cutoff would not help.
+    sample = [row[rank_index] for row in islice(rows, 256)]
+    if sample.count(max(sample)) >= 128:
+        return heapq.nsmallest(100, rows, key=key)
+    # The 101st score determines whether any omitted row could tie at
+    # the boundary. nlargest preserves input order among equal scores.
+    leaders = heapq.nlargest(101, rows, key=itemgetter(rank_index))
+    cutoff = leaders[99][rank_index]
+    if leaders[100][rank_index] < cutoff:
+        return sorted(leaders[:100], key=key)
+    above = [row for row in leaders[:100] if row[rank_index] > cutoff]
+    above.sort(key=key)
+    # Only the numeric boundary needs the full collection revisited.
+    # Include all cutoff ties and retain the original name/key ordering.
+    ties = heapq.nsmallest(100 - len(above),
+                           (row for row in rows if row[rank_index] == cutoff),
+                           key=lambda row: (utf16(row[1]), utf16(row[0])))
+    return above + ties
+
 
 def num(value):
     if type(value) is int and 0 <= value <= 2**53 - 1:
@@ -970,7 +998,7 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
             if not compact_identities:
                 return heapq.nsmallest(100, d.values(), key=lambda x: (-x[rank], utf16(x["name"]), utf16(x["key"])))
             index = 3 if rank == "ms" else 4
-            rows = heapq.nsmallest(100, d.values(), key=lambda x: (-x[index], utf16(x[1]), utf16(x[0])))
+            rows = compact_top_rows(d.values(), index)
             return [dict(key=key, name=name, artist=artist, ms=ms, plays=plays) for key, name, artist, ms, plays in rows]
         def rankings(rank):
             return dict(artists=top(artists, rank), tracks=top(tracks, rank), albums=top(albums, rank))

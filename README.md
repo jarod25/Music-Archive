@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.113 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.114 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -642,3 +642,7 @@ Read-only production snapshot queries reuse bounded four-page blocks in the exis
 ## Production duplicate playlist groups (0.7.113)
 
 Use positional SQLite rows, release mutable identity sets as they are frozen, and reuse the resulting groups instead of reconstructing set keys for every playlist. Preserve exact URI and fallback identities, duplicate ordering, empty-playlist behavior and public results. A same-run 250k-membership benchmark compares CPU, wall time and peak traced Python allocations (not total RSS).
+
+## Production dashboard numeric ranking cutoff (0.7.114)
+
+High-cardinality compact dashboard rankings select the 101 highest numeric scores before formatting UTF-16 tie keys. If the 101st score is strictly below the 100th, no second scan is needed. Otherwise only identities tied at the numeric boundary are revisited. Small collections and sampled dense ties retain the original path; late dense ties may incur a second scan. Exact stable name/key ordering is preserved. The benchmark measures varied, ordered and tied scores separately; no additional retained index or cache.

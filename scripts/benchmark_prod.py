@@ -79,7 +79,34 @@ def benchmark_playlist_content_groups(count=250000):
               legacy_python_peak_bytes=peaks[False],current_python_peak_bytes=peaks[True])))
 
 
+def benchmark_compact_top_rows(count=100000):
+    import heapq
+    import random
+    rng = random.Random(99)
+    for profile in ("varied","mixed","all-tie","late-tie","ascending","descending"):
+        rows = []
+        for i in range(count):
+            score = (1 if profile == "all-tie" else
+                     1000000000 if profile == "late-tie" and i >= 256 else
+                     i if profile == "ascending" else count-i if profile == "descending" else
+                     rng.randrange(100 if profile == "mixed" else 1000000000))
+            rows.append([f"key{i}",f"曲名{i}",None,score,1])
+        rows = dict(enumerate(rows)).values()
+        wall, cpu = {False:[],True:[]},{False:[],True:[]}
+        for order in ((False,True),(True,False)):
+            outputs = []
+            for enabled in order:
+                t,p = perf_counter(),process_time()
+                outputs.append(main.compact_top_rows(rows,3) if enabled else heapq.nsmallest(100,rows,key=lambda x:(-x[3],main.utf16(x[1]),main.utf16(x[0]))))
+                wall[enabled].append(round((perf_counter()-t)*1000,3))
+                cpu[enabled].append(round((process_time()-p)*1000,3))
+            assert outputs[0] == outputs[1]
+        print("Production compact top ranking benchmark "+json.dumps(dict(profile=profile,identities=count,
+              legacy_ms=wall[False],current_ms=wall[True],legacy_cpu_ms=cpu[False],current_cpu_ms=cpu[True])))
+
+
 def run(count, distinct=3000):
+    benchmark_compact_top_rows()
     benchmark_library_counts()
     benchmark_playlist_content_groups()
     benchmark_public_timestamps()
