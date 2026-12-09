@@ -39,5 +39,14 @@ def bounded_result_cache(maxsize, maxbytes):
             finally:
                 with lock:
                     active.discard(args)
+        def peek(*args):
+            """Read only an already-published result; never compute or wait."""
+            with lock:
+                value = values.get(args)
+                if value is None:
+                    return None
+                values.move_to_end(args)
+                return value[0]
+        cached.peek = peek
         return cached
     return decorate

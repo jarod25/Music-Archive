@@ -8,7 +8,9 @@ from .query_scope import local_hour_projection
 class LocalCalendar:
     def __init__(self, zone):
         self.zone = zone
-        self.project = local_hour_projection(zone)
+        # UTC statistics intentionally use the stored wall-clock date/hour,
+        # including legacy offsets; match that path rather than converting.
+        self.project = (lambda ts: (ts[:10], int(ts[11:13]))) if zone.key == "UTC" else local_hour_projection(zone)
         self.days = {}
         self.heat = [[0] * 24 for _ in range(7)]
         self.last_day = self.last_bucket = None

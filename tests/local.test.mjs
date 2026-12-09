@@ -2678,3 +2678,23 @@ test("ordered era accumulator preserves segmentation, transitions, drift and rep
         const p={mode:"eras",tz,type,offset};assert.deepEqual(run(p,true,reuse,true),run(p,false,reuse,false));
     }
 });
+
+
+test("sealed annual ranking years preserve late metadata and exact timelines",()=>{
+    const rows=[];
+    for(let year=1970;year<=1995;year++)for(let i=0;i<500;i++){
+        const id=(i*17+year)%183;
+        rows.push({ts:new Date(Date.UTC(year,0,1)+i*3600000).toISOString(),uri:i%13?"spotify:track:"+id:null,title:(year===1995?"A":"Z")+id,artist:i%7?"Artist "+(id+year)%53:null,album:i%5?"Album "+id%27:null,ms:i%19?(i%23===0?Number.MAX_SAFE_INTEGER:1000+i%17):0});
+    }
+    for(let year=1980;year<1990;year++)for(const suffix of ["01-01T00:01:00+23:30","01-01T00:05:00-23:30","01-02T00:01:00+23:30","01-03T00:00:00+23:30"]){
+        rows.push({ts:year+"-"+suffix,uri:"spotify:track:0",title:"Boundary",artist:"Artist 1",album:"Album 1",ms:500});
+    }
+    rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    function run(p,seal){const g=annualRankingReducer(p,true,true,true,true,seal);g.next();for(const e of rows)g.next(e);return g.next(null).value;}
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","America/Adak"]){
+        for(const type of ["artists","tracks","albums"])for(const metric of ["ms","plays"])for(const opts of [{},{scope:"all"},{q:"artist 1"},{entity:type==="tracks"?"spotify:track:0":"Artist 1"},{from_year:"1975",to_year:"1986",offset:25,sort:"returns"}]){
+            const p={kind:"ranking-history",tz,type,metric,limit:10,...opts};assert.deepEqual(run(p,true),run(p,false));
+        }
+        for(const q of ["","Artist 1"]){const p={kind:"multi-artists",tz,type:"artists",selected:JSON.stringify(["Artist 1","Artist 2","Missing"]),q,limit:10};assert.deepEqual(run(p,true),run(p,false));}
+    }
+});

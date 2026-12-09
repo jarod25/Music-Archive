@@ -406,6 +406,43 @@ def benchmark_import_metadata(count=100000):
     print("Production import metadata benchmark "+json.dumps(dict(events=count,legacy=results[False],reused=results[True])))
 
 
+def benchmark_cached_dashboard_zone():
+    from app.dashboard_snapshot import ZONES
+    revision = main._db_revision()
+    base = main._calculate_stats("all","UTC","both","","")
+    for zone in ZONES:
+        if zone == "UTC":
+            continue
+        results = {False: [], True: []}
+        reference = None
+        for enabled in (False,True,True,False):
+            t,cpu=perf_counter(),process_time()
+            result = (main._calculate_dashboard_zone_from_cached(revision,zone,base) if enabled
+                      else main._calculate_stats("all",zone,"both","",""))
+            elapsed,used=(perf_counter()-t)*1000,(process_time()-cpu)*1000
+            if reference is None:
+                reference=result
+            assert result == reference
+            results[enabled].append(dict(ms=round(elapsed,3),cpu_ms=round(used,3)))
+        print("Production cached dashboard zone benchmark "+json.dumps(dict(zone=zone,events=base["common"]["events"],independent=results[False],reused=results[True])))
+
+
+def benchmark_native_quality():
+    from app.analysis_key import analysis_params
+    params = analysis_params("quality")
+    results = {False: [], True: []}
+    reference = None
+    for enabled in (False, True, True, False):
+        t, cpu = perf_counter(), process_time()
+        value = main._calculate_analysis(params, quality_native=enabled)
+        elapsed, used = (perf_counter()-t)*1000, (process_time()-cpu)*1000
+        if reference is None:
+            reference = value
+        assert value == reference
+        results[enabled].append(dict(ms=round(elapsed,3),python_cpu_ms=round(used,3)))
+    print("Production native UTC quality benchmark "+json.dumps(dict(events=reference["history"]["events"],legacy=results[False],native=results[True])))
+
+
 def benchmark_initial_import_indexes(count=100000):
     # Actual import path, including JSON decoding, hashing, deduplication, index
     # reconstruction and transaction commit. Fixture generation is outside timing.
@@ -447,6 +484,15 @@ def benchmark_initial_import_indexes(count=100000):
             benchmark_shared_dashboard()
             benchmark_bridge_clocks()
             benchmark_analysis_snapshots()
+            with sqlite3.connect(main.DB) as c:
+                c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                c.execute("PRAGMA journal_mode=DELETE")
+            main.MODE = "prod"
+            try:
+                benchmark_native_quality()
+                benchmark_cached_dashboard_zone()
+            finally:
+                main.MODE = "admin"
     finally:
         main.DB, main.MODE, main.DEFER_HISTORY_INDEX_BYTES = old_db, old_mode, old_threshold
     print("Production initial import indexes benchmark "+json.dumps(dict(events=count, input_bytes=len(raw), legacy=results[False], deferred=results[True])))
@@ -510,6 +556,18 @@ def benchmark_profile_stream():
             results.append(json.loads(proc.stdout))
         assert results[0]["hash"] == results[1]["hash"]
         print("Production profile streaming benchmark "+json.dumps(dict(legacy=results[0],stream=results[1])))
+
+
+def benchmark_sealed_rankings():
+    script = main.ROOT.parent / "tests" / "benchmark-sealed-ranking.mjs"
+    for variant in ("sequential", "permuted"):
+        results = []
+        for mode in ("packed", "sealed"):
+            proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script),
+                                   mode, variant, "1000000"], check=True, capture_output=True, text=True, timeout=90)
+            results.append(json.loads(proc.stdout))
+        assert results[0]["hash"] == results[1]["hash"]
+        print("Production sealed ranking benchmark "+json.dumps(dict(packed=results[0],sealed=results[1])))
 
 
 def run(count, distinct=3000):
@@ -585,6 +643,7 @@ def run(count, distinct=3000):
             filtered = timed("/api/stats?year=2016","events",expected_year)
             artist_events = max(0,(count-1-42)//artist_count+1)
             entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
+            quality = timed("/api/analysis?kind=quality", "observed_months", (datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).year*12+(datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).month-2015*12)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
             collection = timed("/api/analysis?kind=collection-listening&mode=outside", "history_events", count)
@@ -626,12 +685,23 @@ def run(count, distinct=3000):
                 identity_cpu[enabled].append(round((process_time()-cpu)*1000,3))
             assert values[0] == values[1]
         print("Production compact identity benchmark " + json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=identity_ms[False],compact_ms=identity_ms[True],legacy_cpu_ms=identity_cpu[False],compact_cpu_ms=identity_cpu[True],legacy_row_bytes=sys.getsizeof(dict(key="",name="",artist=None,ms=0,plays=0)),compact_row_bytes=sys.getsizeof(["","",None,0,0]))))
-        # The synthetic fixture issues eleven distinct cold Node analyses and
+        # Fixed metadata identity path: compare with the existing compact counters.
+        fixed_times, fixed_cpu = {False: [], True: []}, {False: [], True: []}
+        for order in ((False,True),(True,False)):
+            values = []
+            for enabled in order:
+                t, cpu = perf_counter(), process_time()
+                values.append(main._calculate_stats("all","UTC","both","2019-12-31","2015-01-01",fixed_identity_metadata=enabled))
+                fixed_times[enabled].append(round((perf_counter()-t)*1000,3))
+                fixed_cpu[enabled].append(round((process_time()-cpu)*1000,3))
+            assert values[0] == values[1]
+        print("Production fixed identity metadata benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=fixed_times[False],fixed_ms=fixed_times[True],legacy_cpu_ms=fixed_cpu[False],fixed_cpu_ms=fixed_cpu[True])))
+        # The synthetic fixture issues twelve distinct cold Node analyses and
         # one cached repeat. Record actual executable HWM, not inherited
         # parent maxRSS; a missing child record must not silently look like 0.
         measured = [child for item in node_profiles for child in item["children"]]
         if sys.platform.startswith("linux"):
-            assert len(measured) == 11, node_profiles
+            assert len(measured) == 12, node_profiles
             assert all(child["exit_code"] == 0 and child["rss_source"] == "linux-vmhwm" for child in measured)
         actual_peaks = [child["max_rss_kib"] for child in measured if child["rss_source"] == "linux-vmhwm"]
         print("Production Node endpoint profiles "+json.dumps(dict(profiles=node_profiles)))
@@ -639,7 +709,7 @@ def run(count, distinct=3000):
         child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         print("Production benchmark " + json.dumps(dict(
             events=count, distinct_track_fixture=distinct, import_ms=import_ms, database_bytes=main.DB.stat().st_size,
-            utc_stats_ms=utc, tokyo_stats_ms=tokyo, tokyo_metric_switch_ms=metric_switch, filtered_year_stats_ms=filtered, entity_ms=entity, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, search_ms=search, recap_ms=recap,
+            utc_stats_ms=utc, tokyo_stats_ms=tokyo, tokyo_metric_switch_ms=metric_switch, filtered_year_stats_ms=filtered, entity_ms=entity, quality_ms=quality, insights_ms=insights, cached_insights_ms=cached, collection_ms=collection, archaeology_ms=archaeology, chaos_ms=chaos, profile_ms=profile, lifecycle_ms=lifecycle, concentration_ms=concentration, ranking_history_ms=ranking, search_ms=search, recap_ms=recap,
             python_peak_rss_mib=round(parent_usage.ru_maxrss / 1024),
             child_peak_rss_mib=round(child_usage.ru_maxrss / 1024),
             child_peak_rss_source="getrusage-children-parent-peak-possible",
@@ -657,6 +727,7 @@ def run(count, distinct=3000):
     benchmark_packed_annual()
     benchmark_search_early_filter()
     benchmark_profile_stream()
+    benchmark_sealed_rankings()
 
 
 

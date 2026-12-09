@@ -214,11 +214,16 @@ export function* rankingComparisonReducer(params={},windowScope=true,normalized=
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
 export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true,normalized=false){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries,normalized,normalized),events);}
-export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false,compactItems=false){
+export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false,compactItems=false,sealYears=false){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
     const dayOf=localClock(tz,false,normalized),annual=new Map(),catalog=new Map();
+    // Binary lookup in sealed arrays is economical for the bounded top view
+    // and selected multi-artist timelines; broad search retains hash lookup.
+    const seal=compactItems&&normalized&&sealYears&&(params.kind==="multi-artists"||scope==="top"&&!q&&!entity);
+    const catalogRows=[],liveYears=new Map();
+    const sweep=seal?orderedYearSweep(liveYears,items=>items.seal(catalog,catalogRows)):null;
     // Keep full-history coverage and global metadata tie-breaking, but do not
     // retain identity counters for years that cannot appear in the response.
     const lower=params.from_year?Number(params.from_year):1,upper=params.to_year?Number(params.to_year):9999;
@@ -228,7 +233,12 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         const day=dayOf(e.ts);
         if(!first||day<first)first=day;if(!last||day>last)last=day;
         const year=Number(day.slice(0,4));
-        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:!scoped||year>=lower&&year<=upper?(compactItems?new PackedAnnualItems():new Map()):null,first:day,last:day});
+        if(sweep)sweep(e.ts);
+        if(!annual.has(year)){
+            const items=!scoped||year>=lower&&year<=upper?(compactItems?new PackedAnnualItems():new Map()):null;
+            annual.set(year,{year,ms:0,plays:0,items,first:day,last:day});
+            if(sweep&&items)liveYears.set(year,items);
+        }
         const p=annual.get(year);
         if(day<p.first)p.first=day;if(day>p.last)p.last=day;
         if(e.ms<=0)continue;
@@ -239,7 +249,11 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         // Reuse the catalog's canonical string in every year to avoid
         // retaining a newly constructed identity string for each year.
         const canonicalId=compactItems?(existing?.id??id):id;
-        if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||"")))catalog.set(id,{id:canonicalId,name,artist:type==="artists"?null:artist});
+        if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||""))){
+            const item={id:canonicalId,name,artist:type==="artists"?null:artist};
+            if(seal){item.ordinal=existing?.ordinal??catalogRows.length;catalogRows[item.ordinal]=item;}
+            catalog.set(id,item);
+        }
         if(!p.items)continue;
         if(compactItems)p.items.add(canonicalId,e.ms);
         else{
@@ -248,6 +262,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         }
         p.ms+=e.ms;p.plays++;
     }
+    if(sweep)for(const items of liveYears.values())items.seal(catalog,catalogRows);
     const available=[...annual.keys()].sort((a,b)=>a-b);
     if(!available.length)return {years:[],rows:[],total:0,offset:0,detail:null,coverage_start:null,coverage_end:null};
     const start=Number(params.from_year||available[0]),end=Number(params.to_year||available.at(-1));
@@ -277,7 +292,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
             const items=annual.get(y.year)?.items;
             let rank=null,rowMs=0,rowPlays=0,heard=false;
             if(compactItems){
-                const slot=items?.slots.get(id);
+                const slot=items?.lookup(id,item.ordinal);
                 if(slot!==undefined){heard=true;rank=items.ranks?.[slot]??null;rowMs=items.values[slot*2];rowPlays=items.values[slot*2+1];}
             }else{
                 const r=items?.get(id);
@@ -305,7 +320,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
             if(withTimeline)timeline.push({year:y.year,rank,ms:y.observed?(rowMs||0):null,plays:y.observed?(rowPlays||0):null,share,top,status,delta});
             previous={observed:y.observed,rank,top};
         }
-        return {...item,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
+        return {id:item.id,name:item.name,artist:item.artist,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
     }
     if(params.kind==="multi-artists"){
         let selected;try{selected=JSON.parse(params.selected||"[]");}catch{throw Error("Invalid artist selection");}

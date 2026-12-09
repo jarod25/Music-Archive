@@ -25,9 +25,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
-from .engine import run_analysis
+from .engine import run_analysis, TIMEOUT_SECONDS
+from .quality_history import quality_history_utc
 from .result_cache import bounded_result_cache
-from .dashboard_snapshot import load_snapshot
+from .dashboard_snapshot import load_snapshot, ZONES as DASHBOARD_ZONES, _signature as dashboard_signature
 from .stats_calendar import LocalCalendar
 from .analysis_key import analysis_params, planned_analysis_key
 from .analysis_snapshot import load_analysis_snapshot
@@ -42,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.126", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.127", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -805,7 +806,7 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
-def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True):
+def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
@@ -827,13 +828,31 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
-            profile_stream_safe = False
-            if kind == "musical-profile" and normalized_clock and stream_profiles:
+            profile_stream_safe = ranking_stream_safe = False
+            wants_profile = kind == "musical-profile" and stream_profiles
+            wants_ranking = seal_rankings and (kind == "multi-artists" or kind == "ranking-history"
+                              and params.get("scope", "top") == "top" and not params.get("q") and not params.get("entity"))
+            if normalized_clock and (wants_profile or wants_ranking):
                 # The indexed bounds and streamed rows must share a read snapshot.
                 c.execute("BEGIN")
                 first, last = history_bounds(c)
-                profile_stream_safe = bool(first and last and first >= "1970-01-01" and last < "9998-01-01")
+                safe_years = bool(first and last and first >= "1970-01-01" and last < "9998-01-01")
+                profile_stream_safe = wants_profile and safe_years
+                ranking_stream_safe = wants_ranking and safe_years
             columns, packed = _history_row_layout(c, params, narrow_history)
+            if quality_native and packed == "quality" and (params.get("tz") or "UTC") == "UTC":
+                # All quality counts and lexical UTC coverage are order-independent.
+                # A table scan avoids an unnecessary timestamp-index traversal.
+                cursor = c.cursor()
+                cursor.row_factory = None
+                try:
+                    history = quality_history_utc(cursor.execute(f"SELECT {columns} FROM plays"),
+                                                  public_timestamp, timeout=TIMEOUT_SECONDS)
+                finally:
+                    cursor.close()
+                if history is not None:
+                    result = run_analysis(ROOT / "analysis-cli.mjs", params, collections)
+                    return {**result, **history}
             clause, args = "", ()
             if kind == "entity":
                 clause, args = entity_clause(params["type"], params["entity"])
@@ -863,7 +882,8 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
                         yield (public_timestamp(r[0]), *r[1:])
             try:
                 return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed,
-                                    normalized_timestamps=normalized_clock, profile_stream_safe=profile_stream_safe)
+                                    normalized_timestamps=normalized_clock, profile_stream_safe=profile_stream_safe,
+                                    ranking_stream_safe=ranking_stream_safe)
             finally:
                 cursor.close()
 
@@ -1008,7 +1028,47 @@ def _cached_stats(revision, year, tz, until, since):
         ready = load_snapshot(DB, tz, app.version, revision)
         if ready is not None:
             return ready
+        if tz in DASHBOARD_ZONES:
+            for source_zone in DASHBOARD_ZONES:
+                if source_zone == tz:
+                    continue
+                base = _cached_stats.peek(revision, "all", source_zone, "", "")
+                if base is not None:
+                    result = _calculate_dashboard_zone_from_cached(revision, tz, base)
+                    if result is not None:
+                        return result
+                    break
     return _calculate_stats(year, tz, "both", until, since)
+
+
+def _calculate_dashboard_zone_from_cached(revision, tz, base):
+    """Reuse only published full-history, same-revision rankings.
+    
+    No second retained identity map; a narrow calendar-only scan supplies
+    all timezone-dependent fields. A live writer or changed file disallows
+    reuse. The caller owns the target cache miss.
+    """
+    if MODE != "prod" or tz not in DASHBOARD_ZONES:
+        return None
+    with computation_slot(), connect() as c:
+        signature = dashboard_signature(DB)
+        if signature is None or tuple(signature) != tuple(revision[1:]) or str(DB.resolve()) != revision[0]:
+            return None
+        c.execute("BEGIN")
+        calendar = LocalCalendar(ZoneInfo(tz))
+        bounds = history_bounds(c)
+        years = sorted(available_years(c, calendar.zone, bounds[0]), key=int)
+        cursor = c.cursor()
+        cursor.row_factory = None
+        try:
+            for ts, ms in cursor.execute("SELECT ts,ms FROM plays"):
+                calendar.add(ts, ms)
+        finally:
+            cursor.close()
+        if dashboard_signature(DB) != signature:
+            return None
+        common = {**base["common"], **calendar.fields(), "available_years": years}
+        return dict(common=common, ms=base["ms"], plays=base["plays"])
 
 def library_counts(c):
     # FILTER excludes irrelevant rows before each DISTINCT operation, unlike
@@ -1031,7 +1091,7 @@ def _calculate_dashboard_stats(zones):
     return {z: results[z] for z in zones}
 
 
-def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True, calendar_rollup=True, extra_zones=()):
+def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, compact_identities=True, calendar_rollup=True, extra_zones=(), fixed_identity_metadata=True):
     if extra_zones and (year, tz, metric, until, since) != ("all", "UTC", "both", "", ""):
         raise ValueError("Shared calendars require unfiltered UTC statistics")
     extra_calendars = tuple(LocalCalendar(ZoneInfo(z)) for z in extra_zones)
@@ -1097,6 +1157,7 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
             x[3] += ms
             x[4] += 1
         add = add_compact if compact_identities else add_legacy
+        fixed_metadata = compact_identities and fixed_identity_metadata
         project_local = local_hour_projection(zone) if tz != "UTC" else None
         day_cache = {}
         previous_day = previous_year = previous_clock = None
@@ -1126,9 +1187,27 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
                 continue
             positive += 1
             artist, album = artist or "Unknown artist", album or "Unknown album"
-            add(artists, artist, artist, ms)
-            add(tracks, uri or (artist, title), title, ms, artist)
-            add(albums, (artist, album), album, ms, artist)
+            if fixed_metadata:
+                # Artist and album keys already determine every metadata field.
+                # Only a track URI can acquire different names/artist metadata.
+                item = artists.get(artist)
+                if item is None:
+                    artists[artist] = [artist, artist, None, ms, 1]
+                else:
+                    item[3] += ms
+                    item[4] += 1
+                add(tracks, uri or (artist, title), title, ms, artist)
+                album_key = (artist, album)
+                item = albums.get(album_key)
+                if item is None:
+                    albums[album_key] = [json.dumps(album_key, ensure_ascii=False, separators=(",", ":")), album, artist, ms, 1]
+                else:
+                    item[3] += ms
+                    item[4] += 1
+            else:
+                add(artists, artist, artist, ms)
+                add(tracks, uri or (artist, title), title, ms, artist)
+                add(albums, (artist, album), album, ms, artist)
             clock = previous_clock or day_cache.get(day)
             if clock is None:
                 d = date.fromisoformat(day)
