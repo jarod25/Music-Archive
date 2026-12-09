@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.11 — performance-phase closure and verification
+
+- Isolate JSON decoder depth failures to the affected archive member, preserving rollback and valid siblings.
+- Validate portable backups with both listening history and collections; compare JSON values independently of object property order.
+- Report independent full cold-dashboard wall and CPU timing with exact public response parity after normal stress measurements.
+
 ## 0.8.10 — reduce cold dashboard work
 
 - Reuse a bounded 24-hour calendar table for audited Tokyo/Paris dates, preserving exact conversion on transition days and unsupported timestamps.
