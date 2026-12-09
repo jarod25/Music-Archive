@@ -730,17 +730,30 @@ function imports(){
         panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are imported into your private working archive. Review the changes before publishing them.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="backup-gzip">'+tr("Download compressed backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json,.gz,application/gzip" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
     if(!localMode&&!production){
         const area=document.createElement("div");
-        area.hidden=true;
-        area.innerHTML=panel("Publish archive","Publish the working archive after review. The previous public version is retained.",'<div class="toolbar"><button class="primary" id="publish-archive">'+tr("Publish public archive")+'</button><button id="restore-public" disabled>'+tr("Restore previous public archive")+'</button><button id="refresh-public" disabled>'+tr("Refresh public statistics")+'</button></div><p role="status" aria-live="polite" id="publication-status"></p>');
+        area.innerHTML=panel("Publish archive","Publish the working archive after review. The previous public version is retained.",'<div class="toolbar"><button class="primary" id="publish-archive" disabled>'+tr("Publish public archive")+'</button><button id="restore-public" disabled>'+tr("Restore previous public archive")+'</button><button id="refresh-public" disabled>'+tr("Refresh public statistics")+'</button></div><p role="status" aria-live="polite" id="publication-controls-status"></p><button id="retry-publication-status" hidden>'+tr("Retry publication status")+'</button><p role="status" aria-live="polite" id="publication-status"></p>');
         root.append(area);
-        const buttons=Array.from(area.querySelectorAll("button")),status=area.querySelector("[role=status]");
+        const buttons=["#publish-archive","#restore-public","#refresh-public"].map(id=>area.querySelector(id)),
+            status=area.querySelector("#publication-status"),controlsStatus=area.querySelector("#publication-controls-status"),
+            retry=area.querySelector("#retry-publication-status");
         async function updateControls(){
-            const value=await api("publication");
-            if(!area.isConnected)return;
-            area.hidden=!value.enabled;
-            buttons[0].disabled=!value.enabled;buttons[1].disabled=!value.previous_available;buttons[2].disabled=!value.published;
+            buttons.forEach(b=>b.disabled=true);
+            retry.hidden=true;
+            controlsStatus.textContent=t("Checking publication status…");
+            try{
+                const value=await api("publication");
+                if(!area.isConnected)return;
+                area.hidden=!value.enabled;
+                buttons[0].disabled=!value.enabled;buttons[1].disabled=!value.enabled||!value.previous_available;buttons[2].disabled=!value.enabled||!value.published;
+                controlsStatus.textContent="";
+            }catch(error){
+                if(!area.isConnected)return;
+                area.hidden=false;
+                controlsStatus.textContent=t("Publication status unavailable.")+" "+translateError(error);
+                retry.hidden=false;
+            }
         }
-        updateControls().catch(()=>{});
+        retry.onclick=()=>{if(!importing)void updateControls();};
+        void updateControls();
         const actions=[
             ["publication","Publish this working archive to the public site?","Publishing archive…","Archive published: {n} events, {p} playlists."],
             ["publication/restore","Restore the previous public archive? Your working archive will not change.","Restoring public archive…","Public archive restored: {n} events, {p} playlists."],
@@ -754,7 +767,7 @@ function imports(){
                 const result=await api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:true})});
                 status.textContent=done?t(done,{n:fmt(result.events),p:fmt(result.playlists)})+(result.durable?"":" "+t("Publication completed; disk synchronization could not be confirmed.")):t("Statistics prepared: {n} dashboards, {p} analyses.",{n:fmt(result.dashboard),p:fmt(result.analysis)});
             }catch(error){status.textContent=translateError(error);}
-            finally{importing=false;await updateControls().catch(()=>{status.textContent+=" "+t("Reload this page to update the available actions.");});}
+            finally{importing=false;if(area.isConnected)await updateControls();}
         });
     }
     if(localMode){
