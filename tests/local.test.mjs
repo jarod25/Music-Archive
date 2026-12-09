@@ -2732,3 +2732,16 @@ test("musical profiles use chronological metadata and exact sums for unordered a
         assert.deepEqual(result,musicalProfile(rows,{mode:"eras",type:"eras"}));
     }finally{clearMemory();}
 });
+
+test("playlist comparisons retain exact identities, enriched page metadata and counts",()=>{
+    const track=(i,extra={})=>({uri:`spotify:track:${i}`,title:`Track ${i}`,artist:"Artist",album:null,duration:0,...extra});
+    const a={id:1,name:"A",tracks:[...Array.from({length:250},(_,i)=>track(i)),track(149,{album:"Enriched",duration:42}),{uri:null,title:"Fallback",artist:"Artist"},track(0,{uri:"spotify:episode:0"})]};
+    const b={id:2,name:"B",tracks:[...Array.from({length:200},(_,i)=>track(i+100)),{uri:null,title:"Fallback",artist:"Artist"}]};
+    const lists=[a,b];
+    const shared=comparePlaylists(lists,{a:1,b:2,offset:49});
+    assert.deepEqual([shared.a,shared.b,shared.shared,shared.only_a,shared.only_b,shared.results],[251,201,151,100,50,151]);
+    assert.equal(shared.tracks.length,100);assert.equal(shared.tracks[0].album,"Enriched");assert.equal(shared.tracks[0].duration,42);
+    const last=comparePlaylists(lists,{a:1,b:2,offset:150});assert.equal(last.tracks[0].title,"Fallback");
+    const only=comparePlaylists(lists,{a:1,b:2,mode:"only_b",q:"Track 29"});assert.equal(only.results,10);
+    assert.deepEqual(similarPlaylists(lists,{id:1}),[{id:2,name:"B",display_name:null,a:251,b:201,shared:151,only_a:100,only_b:50,similarity:151/301}]);
+});

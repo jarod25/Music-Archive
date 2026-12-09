@@ -35,6 +35,7 @@ def collection_scope(params):
 # and ordering of playlist containers unchanged; only project entry fields.
 ENTRY_PROJECTIONS = {
     "search": ("uri", "title", "artist", "album", "artwork"),
+    "similar": ("uri", "title", "artist"),
     "decades": ("uri", "release_date"),
     "history": ("uri",),
     "quality": ("uri", "artist", "album", "duration", "added", "release_date", "isrc"),

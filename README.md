@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.2 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.3 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -795,3 +795,8 @@ Longer foreground refreshes show an accent-colored sticky loading pill after 160
 ### Optional edition reconciliation on private archives
 
 Add `--compare-editions` to the private validation command to import the original ZIP into the actual temporary DEV memory engine twice and compare 44 complete API responses against the disposable read-only PROD database. The matrix covers dashboards, both ranking metrics, date filters, UTC/Tokyo/Paris, history, quality, insights, ranking history/comparison, search and entity details, recap, all six musical profile views, lifecycle, concentration and other research views. Search terms and years are chosen from the archive locally. Temporary subprocess output is private and bounded per response; no raw results or personal query terms are printed. The comparison is exact, not tolerance-based. Musical profiles now use the observed chronological order in DEV as in PROD, including representative metadata and floating-point sum order. The extra subprocess is opt-in and synthetic in public tests.
+
+
+### Private backup reconciliation
+
+Add `--check-backups` to the local private-export validator to exercise a disposable SQLite backup using the SQLite backup API, compare the complete schema and every stored row, and roundtrip DEV JSON and gzip backups. The normalized DEV backup content (excluding its creation timestamp) is compared by a streamed SHA-256 digest, and an invalid restore must leave the active archive unchanged. The optional `--show-summary` flag includes private sizes and timings; do not publish them. These checks validate the application's portable data and SQLite copy, not the host's production backup schedule, encryption or disaster recovery. CI uses synthetic data only.
