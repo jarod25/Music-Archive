@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.5", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.6", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -789,6 +789,11 @@ def _history_row_layout(c, params, narrow=True):
     if narrow:
         if kind == "decades":
             return "ts,uri,ms", "date-uri"
+        if kind == "concentration" and mode in (None, "", "tracks"):
+            # URI-backed identities do not use the exported names. Preserve
+            # both names for URI-less identities, including legacy empty URIs.
+            return ("ts,uri,CASE WHEN uri IS NULL OR uri='' THEN title END,"
+                    "CASE WHEN uri IS NULL OR uri='' THEN artist END,ms"), "core"
         if kind == "multi-artists" or kind in ("ranking-history", "ranking-comparison") and type_ == "artists":
             return "ts,artist,ms", "date-artist"
         if (kind in ("concentration", "lifecycle") and mode == "artists"
