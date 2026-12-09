@@ -2847,3 +2847,46 @@ test("alphabetical annual ranking pages preserve complete summaries and explicit
         }
     }
 });
+
+
+test("MVP 0 manual fixtures reconcile in the real DEV memory engine",async()=>{
+    clearMemory();
+    try{
+        const load=async relative=>{
+            const input=readFileSync(new URL("./fixtures/mvp0/"+relative,import.meta.url));
+            const result=await memoryApi("import?filename="+encodeURIComponent(relative.split("/").pop()),{method:"POST",body:new Blob([input])});
+            assert.deepEqual(result.warnings,[]);
+            return result;
+        };
+        assert.equal((await load("history.json")).plays,5);
+        const duplicate=await load("history.json");
+        assert.equal(duplicate.plays,0);
+        assert.equal(duplicate.duplicates,5);
+        assert.equal((await load("initial/Acceptance.csv")).entries,2);
+        const baseline=await memoryApi("stats");
+        assert.deepEqual([baseline.events,baseline.positive_events,baseline.total_ms],[5,4,600000]);
+        assert.deepEqual([baseline.playlists,baseline.library_tracks],[1,2]);
+        assert.equal(baseline.artists[0].name,"Fixture Artist A");
+        assert.equal(baseline.artists[0].ms,360000);
+        assert.equal(baseline.tracks[0].name,"Long night");
+        assert.equal(baseline.tracks[0].ms,240000);
+        assert.equal((await memoryApi("stats?metric=plays")).artists[0].plays,3);
+        for(const [tz,year,expected] of [["UTC","2024",360000],["Europe/Paris","2024",360000],["Asia/Tokyo","2024",240000],["Asia/Tokyo","2025",360000]]){
+            const params=new URLSearchParams({tz,year});
+            assert.equal((await memoryApi("stats?"+params)).total_ms,expected);
+        }
+        assert.equal((await memoryApi("playlists/1/snapshots")).versions.length,1);
+        const update=await load("history-update.json");
+        assert.equal(update.plays,1);
+        assert.equal(update.duplicates,1);
+        assert.equal((await load("history-update.json")).plays,0);
+        assert.equal((await load("updated/Acceptance.csv")).entries,3);
+        const snapshots=await memoryApi("playlists/1/snapshots");
+        assert.equal(snapshots.versions.length,2);
+        await load("updated/Acceptance.csv");
+        assert.deepEqual(await memoryApi("playlists/1/snapshots"),snapshots);
+        const final=await memoryApi("stats");
+        assert.deepEqual([final.events,final.positive_events,final.total_ms,final.playlists,final.library_tracks],[6,5,660000,1,3]);
+    }finally{clearMemory();}
+    assert.equal((await memoryApi("stats")).events,0);
+});
