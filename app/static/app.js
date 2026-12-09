@@ -713,7 +713,36 @@ function imports(){
     root.innerHTML=(localMode?panel("Explore with demo data","Fictional listening history and playlists. Only available in an empty session.",'<button id="load-demo" '+(demoActive?"disabled":"")+' >'+tr("Load fictional demo")+'</button>'):"")+panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
         panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Changed playlists with the same filename retain a new historical version.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
         panel("Wrapped archive","Optional official minutes",'<form id="wrapped" class="toolbar"><input name="year" type="number" min="1000" max="9999" placeholder="'+tr("Year")+'" aria-label="'+tr("Year")+'" required><input name="minutes" type="number" min="0" max="600000" placeholder="'+tr("Minutes")+'" aria-label="'+tr("Minutes")+'" required><button>'+tr("Save")+'</button></form>'+bars(wrappedSeries()))+
-        panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are uploaded to the server running this application. Never expose this version directly to the public internet; it has no authentication or per-user isolation.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="backup-gzip">'+tr("Download compressed backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json,.gz,application/gzip" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
+        panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are imported into your private working archive. Review the changes before publishing them.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="backup-gzip">'+tr("Download compressed backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json,.gz,application/gzip" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
+    if(!localMode&&!production){
+        const area=document.createElement("div");
+        area.hidden=true;
+        area.innerHTML=panel("Publish archive","Publish the working archive after review. The previous public version is retained.",'<div class="toolbar"><button class="primary" id="publish-archive">'+tr("Publish public archive")+'</button><button id="restore-public" disabled>'+tr("Restore previous public archive")+'</button><button id="refresh-public" disabled>'+tr("Refresh public statistics")+'</button></div><p role="status" aria-live="polite" id="publication-status"></p>');
+        root.append(area);
+        const buttons=Array.from(area.querySelectorAll("button")),status=area.querySelector("[role=status]");
+        async function updateControls(){
+            const value=await api("publication");
+            if(!area.isConnected)return;
+            area.hidden=!value.enabled;
+            buttons[0].disabled=!value.enabled;buttons[1].disabled=!value.previous_available;buttons[2].disabled=!value.published;
+        }
+        updateControls().catch(()=>{});
+        const actions=[
+            ["publication","Publish this working archive to the public site?","Publishing archive…","Archive published: {n} events, {p} playlists."],
+            ["publication/restore","Restore the previous public archive? Your working archive will not change.","Restoring public archive…","Public archive restored: {n} events, {p} playlists."],
+            ["publication/precompute","Refresh public precomputed statistics? This may take several minutes.","Preparing public statistics…",null]
+        ];
+        buttons.forEach((button,i)=>button.onclick=async()=>{
+            const [path,question,progress,done]=actions[i];
+            if(importing||!confirm(t(question)))return;
+            importing=true;buttons.forEach(b=>b.disabled=true);status.textContent=t(progress);
+            try{
+                const result=await api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:true})});
+                status.textContent=done?t(done,{n:fmt(result.events),p:fmt(result.playlists)})+(result.durable?"":" "+t("Publication completed; disk synchronization could not be confirmed.")):t("Statistics prepared: {n} dashboards, {p} analyses.",{n:fmt(result.dashboard),p:fmt(result.analysis)});
+            }catch(error){status.textContent=translateError(error);}
+            finally{importing=false;await updateControls().catch(()=>{status.textContent+=" "+t("Reload this page to update the available actions.");});}
+        });
+    }
     if(localMode){
         $("#load-demo").onclick=async()=>{if(importing)return;importing=true;try{await api("demo",{method:"POST"});setDemo(true);location.hash="overview";}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;}};
         const backupDownload=async compressed=>{if(importing)return;importing=true;try{$("#status").textContent=t("Preparing backup…");const blob=await api(compressed?"backup?format=gzip":"backup");downloadBlob(blob,"music-archive-backup-"+new Date().toISOString().slice(0,10)+(compressed?".json.gz":".json"));$("#status").textContent=t("Backup prepared.");}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;}};

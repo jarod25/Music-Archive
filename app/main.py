@@ -10,7 +10,7 @@ import os
 import sqlite3
 import subprocess
 import re
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 import zipfile
 import zlib
 from collections import Counter
@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis, TIMEOUT_SECONDS
 from .owner_auth import load_owner_auth
+from .publication import publish_archive, restore_previous, refresh_public_snapshots, PublicationError
 from .quality_history import quality_history_utc
 from .result_cache import bounded_result_cache
 from .dashboard_snapshot import load_snapshot, ZONES as DASHBOARD_ZONES, _signature as dashboard_signature
@@ -47,11 +48,13 @@ if MODE not in ("prod", "admin"):
 # HTTP admin fails closed at startup. Offline CLI and tests can use the
 # existing internal writable mode without starting an unauthenticated server.
 OWNER_AUTH = load_owner_auth(os.getenv("MUSIC_ARCHIVE_ADMIN_ORIGIN"), os.getenv("MUSIC_ARCHIVE_ADMIN_HASH_FILE")) if MODE == "admin" else None
-app = FastAPI(title="Music Archive", version="0.9.0", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Music Archive", version="0.9.1", docs_url=None, redoc_url=None, openapi_url=None)
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
 ANALYSIS_SLOTS = BoundedSemaphore(ANALYSIS_CONCURRENCY)
+OWNER_WRITES = Lock()
+PUBLICATION_TARGET = os.getenv("MUSIC_ARCHIVE_PUBLICATION_DB")
 
 def security_headers(response, path):
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -106,8 +109,29 @@ async def reject_cross_site(request: Request, call_next):
             length = request.headers.get("content-length")
             if length and (not length.isdecimal() or len(length)>10 or int(length)>1024*1024):
                 return reject("Request body too large.",413)
-    response = await call_next(request)
-    return security_headers(response,path)
+    owner_write = OWNER_AUTH is not None and request.method not in ("GET", "HEAD", "OPTIONS")
+    if owner_write and not OWNER_WRITES.acquire(blocking=False):
+        return reject("Another owner operation is in progress.", 409)
+    try:
+        # An atomic publication can happen while a public request has several
+        # SQLite connections open. Reject successful mixed-generation results.
+        track_revision = MODE == "prod" and path.startswith("/api/")
+        before = _publication_revision() if track_revision else None
+        response = await call_next(request)
+        if track_revision and response.status_code < 300 and before != _publication_revision():
+            response = reject("Archive updated during request. Retry.", 503)
+            response.headers["Retry-After"] = "1"
+        return security_headers(response,path)
+    finally:
+        if owner_write:
+            OWNER_WRITES.release()
+
+
+def _publication_revision():
+    try:
+        return _db_revision()
+    except (HTTPException, OSError):
+        return None
 
 
 @app.exception_handler(Exception)
@@ -611,6 +635,44 @@ async def read_admin_json(request: Request):
         return json.loads(raw)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise HTTPException(400, "Invalid JSON request.") from exc
+
+
+@app.get("/api/publication")
+def publication_status():
+    if OWNER_AUTH is None or MODE != "admin":
+        raise HTTPException(404, "Not found")
+    target = Path(PUBLICATION_TARGET) if PUBLICATION_TARGET else None
+    return {"enabled": target is not None,
+            "published": target is not None and target.is_file(),
+            "previous_available": target is not None and target.with_name(target.name + ".previous").is_file()}
+
+
+async def owner_publication_action(request, action):
+    if OWNER_AUTH is None or MODE != "admin" or not PUBLICATION_TARGET:
+        raise HTTPException(404, "Publication is not configured.")
+    payload = await read_admin_json(request)
+    if not isinstance(payload, dict) or set(payload) != {"confirm"} or payload["confirm"] is not True:
+        raise HTTPException(400, "Explicit publication confirmation is required.")
+    try:
+        with computation_slot():
+            return await run_in_threadpool(action, DB, Path(PUBLICATION_TARGET))
+    except PublicationError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@app.post("/api/publication")
+async def publish_http(request: Request):
+    return await owner_publication_action(request, publish_archive)
+
+
+@app.post("/api/publication/restore")
+async def restore_public_http(request: Request):
+    return await owner_publication_action(request, restore_previous)
+
+
+@app.post("/api/publication/precompute")
+async def refresh_public_http(request: Request):
+    return await owner_publication_action(request, refresh_public_snapshots)
 
 
 @app.post("/api/wrapped")

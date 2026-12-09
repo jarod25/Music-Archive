@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1 — explicit archive publication and recovery
+
+- Publish a validated working copy atomically, retain the previous public generation, and reject mixed-revision responses.
+- Restore the retained public archive without changing working data, and refresh bounded public precomputations in an isolated read-only process.
+- Expose the three actions only in the authenticated owner workspace; preserve strict public read-only access.
+
 ## 0.9.0 — owner-only browser authentication
 
 - Protect the separate writable administration HTTP service with a generated high-entropy credential, mandatory origin configuration and strict write-origin checks. Public PROD remains read-only; publication workflow is still separate.
