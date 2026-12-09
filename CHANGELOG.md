@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7 — streamline annual ranking summaries
+
+- Avoid temporary per-year summary objects and defer full summaries for alphabetically ordered all-identity pages.
+
 ## 0.8.6 — portable offline snapshots and narrow concentration transport
 
 - Verify archive and snapshot bytes offline before rebinding transferred snapshot identities, retaining existing runtime checks.

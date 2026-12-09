@@ -2825,3 +2825,25 @@ test("history retains discovery context before a filtered period and counts repe
     const empty=historyAnalysis(rows,[],{tz:"UTC",since:"2023-01-01"},true);
     assert.equal(empty.plays,0);assert.deepEqual(empty.annual,[]);assert.deepEqual(empty.discovery,[]);
 });
+
+test("alphabetical annual ranking pages preserve complete summaries and explicit detail",()=>{
+    const events=[];
+    for(const year of [2017,2018,2020,2021,2023]){
+        for(let i=0;i<123;i++)if((i+year)%3!==0){
+            events.push({ts:`${year}-01-01T00:00:00.000Z`,uri:`spotify:track:${i}`,title:`${i%2?"曲":"Song"} ${i%20}`,artist:`Artist ${i%5}`,album:`Album ${i%7}`,ms:i+year});
+        }
+    }
+    events.push({ts:"2019-01-01T00:00:00.000Z",uri:"spotify:track:zero",title:"Zero",artist:"Unknown",ms:0});
+    const cmp=(a,b)=>a<b?-1:a>b?1:0;
+    for(const type of ["tracks","artists","albums"])for(const metric of ["ms","plays"])for(const q of ["","song","missing"]){
+        const entity=type==="tracks"?"spotify:track:8":type==="artists"?"Artist 3":JSON.stringify(["Artist 3","Album 1"]);
+        const p={type,metric,scope:"all",q,entity,from_year:"2017",to_year:"2023",limit:10,tz:"Asia/Tokyo"};
+        const baseline=annualRankingHistory(events,{...p,sort:"best"}),all=[...baseline.rows];
+        for(let offset=25;offset<baseline.total;offset+=25)all.push(...annualRankingHistory(events,{...p,sort:"best",offset}).rows);
+        all.sort((a,b)=>cmp(a.name,b.name)||cmp(a.id,b.id));
+        for(const offset of [0,24,50,125,5000]){
+            const expected={...baseline,rows:all.slice(offset,offset+25),offset};
+            for(const bounded of [true,false])assert.deepEqual(annualRankingHistory(events,{...p,sort:"name",offset},true,bounded,true),expected);
+        }
+    }
+});
