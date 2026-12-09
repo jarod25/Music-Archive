@@ -195,7 +195,7 @@ def home():
     from fastapi.responses import HTMLResponse
     html = (ROOT / "static/index.html").read_text(encoding="utf-8")
     if OWNER_AUTH is not None and MODE == "admin":
-        html = html.replace("</aside>", '<form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></aside>')
+        html = html.replace("</aside>", '<nav><a href="/sessions" data-i18n="Security sessions">Security sessions</a></nav><form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></aside>')
     return HTMLResponse(html.replace('<html lang="en">', f'<html lang="en" data-mode="{MODE}">'), headers={"Cache-Control": "no-store"})
 
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")

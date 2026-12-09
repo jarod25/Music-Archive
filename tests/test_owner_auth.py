@@ -168,3 +168,72 @@ def test_generated_credential_and_configured_startup(tmp_path):
             load_owner_auth(invalid, path)
     local = load_owner_auth("http://127.0.0.1:8001", path)
     assert cookie_name(local) == "music-owner-local"
+
+
+def test_revoke_other_sessions_rotates_current_without_extending(owner, monkeypatch):
+    now = [0.0]
+    sessions = main.OWNER_AUTH.sessions
+    monkeypatch.setattr(sessions, "clock", lambda: now[0])
+    assert owner.get("/sessions").status_code == 303
+    assert owner.post("/sessions/revoke-others", headers={"Origin": ORIGIN}).status_code == 401
+    assert login(owner).status_code == 303
+    old = owner.cookies[COOKIE]
+    with TestClient(main.app, base_url=ORIGIN, follow_redirects=False) as other:
+        assert login(other).status_code == 303
+        second = other.cookies[COOKIE]
+        assert "Active sessions: 2" in owner.get("/sessions").text
+        assert owner.get("/sessions/revoke-others").status_code == 405
+        for headers in ({}, {"Origin": "https://other.example.test"},
+                        {"Origin": ORIGIN, "Sec-Fetch-Site": "cross-site"}):
+            assert owner.post("/sessions/revoke-others", headers=headers).status_code == 403
+        assert other.get("/api/session").status_code == 204
+        now[0] = 120
+        response = owner.post("/sessions/revoke-others", headers={"Origin": ORIGIN})
+        assert response.status_code == 303 and response.headers["location"] == "/sessions"
+        assert "Max-Age=28680" in response.headers["set-cookie"]
+        current = owner.cookies[COOKIE]
+        assert current != old
+        page = owner.get("/sessions", headers={"Accept-Language": "fr-FR"})
+        assert "Sessions actives : 1" in page.text
+        assert "Durée maximale restante : 478 min" in page.text
+        assert all(value not in page.text for value in (old, second, current, TOKEN))
+        assert owner.get("/api/session").status_code == 204
+        assert other.get("/api/session").status_code == 401
+        assert owner.get("/api/session", headers={"Cookie": f"{COOKIE}={old}"}).status_code == 401
+        assert other.post("/sessions/revoke-others", headers={"Origin": ORIGIN}).status_code == 401
+        assert not main.DB.exists()
+    monkeypatch.setattr(main, "OWNER_AUTH", None)
+    monkeypatch.setattr(main, "MODE", "prod")
+    assert owner.get("/sessions").status_code == 404
+    assert owner.post("/sessions/revoke-others", headers={"Origin": ORIGIN}).status_code == 405
+    assert 'href="/sessions"' not in owner.get("/").text
+
+
+def test_revoke_others_preserves_absolute_expiry_and_is_atomic():
+    from concurrent.futures import ThreadPoolExecutor
+    now = [0.0]
+    sessions = OwnerSessions(lambda: now[0])
+    old, _ = sessions.login("owner", TOKEN, DIGEST)
+    for seconds in range(IDLE_SECONDS - 1, MAX_SECONDS, IDLE_SECONDS - 1):
+        now[0] = seconds
+        assert sessions.valid(old)
+    now[0] = MAX_SECONDS - 1
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: sessions.revoke_others(old), range(20)))
+    success = [result for result in results if result is not None]
+    assert len(success) == 1
+    new, remaining = success[0]
+    assert remaining == 1 and sessions.valid(new)
+    now[0] = MAX_SECONDS
+    assert not sessions.valid(new) and sessions.revoke_others(new) is None
+
+
+def test_session_summary_does_not_extend_idle_timeout(owner, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(main.OWNER_AUTH.sessions, "clock", lambda: now[0])
+    assert login(owner).status_code == 303
+    now[0] = IDLE_SECONDS - 1
+    assert owner.get("/sessions").status_code == 200
+    now[0] += 1
+    assert owner.get("/sessions").status_code == 303
+    assert owner.post("/sessions/revoke-others", headers={"Origin": ORIGIN}).status_code == 401

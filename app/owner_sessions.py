@@ -70,6 +70,34 @@ class OwnerSessions:
                 self._sessions.move_to_end(key)
             return True
 
+    def summary(self, token):
+        """Return only counts and remaining lifetime, never session identifiers."""
+        with self._lock:
+            now = self.clock()
+            self._prune(now)
+            current = self._sessions.get(_key(token))
+            if current is None:
+                return None
+            return len(self._sessions), max(1, math.ceil((MAX_SECONDS - (now - current[0])) / 60))
+
+    def revoke_others(self, token):
+        """Atomically revoke every old token, including the current one.
+
+        Keep the current session's original absolute expiry on rotation.
+        A stale or revoked token cannot revive itself or revoke other sessions.
+        """
+        with self._lock:
+            now = self.clock()
+            self._prune(now)
+            current = self._sessions.get(_key(token))
+            if current is None:
+                return None
+            created, _ = current
+            replacement = secrets.token_urlsafe(32)
+            self._sessions.clear()
+            self._sessions[_key(replacement)] = (created, now)
+            return replacement, max(1, math.ceil(MAX_SECONDS - (now - created)))
+
     def revoke(self, token):
         with self._lock:
             self._sessions.pop(_key(token), None)
@@ -79,12 +107,12 @@ def cookie_name(auth):
     return "__Host-music-owner" if auth.origin.startswith("https://") else "music-owner-local"
 
 
-def _cookie(response, auth, token, *, revoke=False):
+def _cookie(response, auth, token, *, revoke=False, max_age=MAX_SECONDS):
     options = dict(path="/", secure=auth.origin.startswith("https://"), httponly=True, samesite="strict")
     if revoke:
         response.delete_cookie(cookie_name(auth), **options)
     else:
-        response.set_cookie(cookie_name(auth), token, max_age=MAX_SECONDS, **options)
+        response.set_cookie(cookie_name(auth), token, max_age=max_age, **options)
     return response
 
 
@@ -105,6 +133,22 @@ def _login_page(request, error=None, status=200, retry=0):
     if retry:
         response.headers["Retry-After"] = str(retry)
     return response
+
+
+def _sessions_page(request, count, minutes):
+    french = request.headers.get("accept-language", "").lower().startswith("fr")
+    lang = "fr" if french else "en"
+    title, active, remaining, explanation, revoke, logout, back = (
+        ("Sessions de sécurité", f"Sessions actives : {count}", f"Durée maximale restante : {minutes} min",
+         "Déconnecte les autres appareils et renouvelle le jeton de cet appareil, sans prolonger la session.",
+         "Déconnecter les autres sessions", "Se déconnecter", "Retour à l’administration") if french else
+        ("Security sessions", f"Active sessions: {count}", f"Maximum remaining lifetime: {minutes} min",
+         "Sign out other devices and rotate this device's token without extending the session.",
+         "Sign out other sessions", "Sign out", "Back to administration"))
+    # Fixed translations and bounded integers only; no token or device metadata.
+    return HTMLResponse(f'''<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>Music Archive — {title}</title><style>
+    *{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0B111C;color:#F1F5F9;font:16px system-ui,sans-serif}}main{{width:min(100%,480px);background:#131D2B;border:1px solid #253247;border-radius:12px;padding:clamp(20px,5vw,36px)}}p{{color:#B0BED0;line-height:1.5}}form{{margin:16px 0}}button{{font:inherit;width:100%;padding:12px;border:1px solid #708196;border-radius:7px;background:#0B111C;color:#F1F5F9;cursor:pointer}}a{{color:#42D9A0}}:focus-visible{{outline:3px solid #42D9A0;outline-offset:3px}}
+    </style></head><body><main><h1>{title}</h1><p>{active}</p><p>{remaining}</p><p>{explanation}</p><form method="post" action="/sessions/revoke-others"><button type="submit">{revoke}</button></form><form method="post" action="/logout"><button type="submit">{logout}</button></form><a href="/">{back}</a></main></body></html>''')
 
 
 async def owner_gate(request, auth):
@@ -145,6 +189,21 @@ async def owner_gate(request, auth):
             return reject("Method not allowed", 405)
         auth.sessions.revoke(token)
         return _cookie(RedirectResponse("/login", 303), auth, "", revoke=True)
+    if path == "/sessions/revoke-others":
+        if method != "POST":
+            return reject("Method not allowed", 405)
+        rotated = auth.sessions.revoke_others(token)
+        if rotated is None:
+            return reject("Owner authentication required.", 401)
+        replacement, remaining = rotated
+        return _cookie(RedirectResponse("/sessions", 303), auth, replacement, max_age=remaining)
+    if path == "/sessions":
+        if method != "GET":
+            return reject("Method not allowed", 405)
+        info = auth.sessions.summary(token)
+        if info is None:
+            return RedirectResponse("/login", 303)
+        return _sessions_page(request, *info)
     # A passive browser check or asset load must not extend an idle session.
     passive = path == "/api/session" or path.startswith("/assets/")
     if not auth.sessions.valid(token, touch=not passive):
