@@ -98,6 +98,36 @@ def expected_stats(rows, zone, year="all"):
     return dict(events=count, positive_events=positive, total_ms=total, unique_tracks=len(tracks), unique_artists=len(artists), days=series(days), months=series(months), years=series(years), countries=series(countries), heat=heat, skip_rate=skipped/known if known else None)
 
 
+def expected_rankings(rows, zone, year="all"):
+    # Group integer counters independently, choose metadata once per identity
+    # after observing every variant, and sort the entire catalog (not heap top-k).
+    groups = {kind: {} for kind in ("artists", "tracks", "albums")}
+    tz = ZoneInfo(zone)
+    for ts, uri, title, artist, album, ms, *_ in rows:
+        if ms <= 0 or (year != "all" and datetime.fromisoformat(ts).astimezone(tz).year != int(year)):
+            continue
+        artist, album = artist or "Unknown artist", album or "Unknown album"
+        for kind, identity, name, credit in (("artists", artist, artist, None), ("tracks", uri or (artist, title), title, artist), ("albums", (artist, album), album, artist)):
+            group = groups[kind].setdefault(identity, [0, 0, set()])
+            group[0] += ms
+            group[1] += 1
+            group[2].add((name, credit))
+
+    def utf16(value):
+        return value.encode("utf-16-be", errors="surrogatepass")
+
+    result = {"ms": {}, "plays": {}}
+    for kind, groups_by_id in groups.items():
+        catalog = []
+        for identity, (ms, plays, metadata) in groups_by_id.items():
+            name, artist = min(metadata, key=lambda pair: (utf16(pair[0]), utf16(pair[1] or "")))
+            key = json.dumps(identity, ensure_ascii=False, separators=(",", ":")) if isinstance(identity, tuple) else identity
+            catalog.append(dict(key=key, name=name, artist=artist, ms=ms, plays=plays))
+        for metric in result:
+            result[metric][kind] = sorted(catalog, key=lambda row: (-row[metric], utf16(row["name"]), utf16(row["key"])))[:100]
+    return result
+
+
 def require(condition, label):
     if not condition:
         raise ValueError("Validation failed: "+label)
@@ -135,10 +165,13 @@ def validate(path):
                 for year in ("all", *([years[-1]["label"]] if years else [])):
                     reference = expected if year == "all" else expected_stats(rows.values(), zone, year)
                     start = perf_counter()
-                    result = main._calculate_stats(year, zone, "both", "", "")["common"]
+                    result = main._calculate_stats(year, zone, "both", "", "")
                     timings[zone+"/"+year+"_ms"] = round((perf_counter()-start)*1000, 2)
                     for field, value in reference.items():
-                        require(result[field] == value, "dashboard "+zone+"/"+field)
+                        require(result["common"][field] == value, "dashboard "+zone+"/"+field)
+                    for metric, categories in expected_rankings(rows.values(), zone, year).items():
+                        for category, ranking in categories.items():
+                            require(result[metric][category] == ranking, "ranking "+zone+"/"+metric+"/"+category)
             return dict(events=len(rows), excluded=excluded, duplicates=duplicates, total_ms=sum(r[5] for r in rows.values()), timings=timings)
     finally:
         main.DB, main.MODE = old_db, old_mode

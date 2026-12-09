@@ -2698,3 +2698,19 @@ test("sealed annual ranking years preserve late metadata and exact timelines",()
         for(const q of ["","Artist 1"]){const p={kind:"multi-artists",tz,type:"artists",selected:JSON.stringify(["Artist 1","Artist 2","Missing"]),q,limit:10};assert.deepEqual(run(p,true),run(p,false));}
     }
 });
+
+
+// A delayed foreground indicator cannot be dismissed by a superseded request.
+test("loading controller delays fast views and ignores stale completion", async()=>{
+    const {createLoadingController}=await import("../app/static/loading.js");
+    const calls=[],pending=new Map();let next=0;
+    const controller=createLoadingController({show:()=>calls.push("show"),hide:()=>calls.push("hide"),busy:value=>calls.push(value),schedule:(fn,delay)=>{assert.equal(delay,160);pending.set(++next,fn);return next;},cancel:id=>pending.delete(id)});
+    controller.start(1);const stale=pending.get(1);controller.finish(1);stale();
+    assert.deepEqual(calls,[true,"hide",false]);assert.equal(pending.size,0);
+    calls.length=0;
+    controller.start(2);const old=pending.get(2);controller.start(3);old();controller.finish(2);
+    assert.deepEqual(calls,[true,true]);assert.equal(pending.size,1);
+    const current=pending.get(3);pending.delete(3);current();controller.start(4);controller.finish(3);
+    assert.deepEqual(calls,[true,true,"show",true]);assert.equal(pending.size,0);
+    controller.finish(4);assert.deepEqual(calls,[true,true,"show",true,"hide",false]);
+});

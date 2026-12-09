@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.1 — responsive loading states and ranking reconciliation
+
+- Add inline analysis spinners and delayed sticky foreground loading feedback, including report preparation.
+- Keep loading ownership with the newest refresh, clear error placeholders and respect reduced-motion preferences.
+- Verify loading lifecycle in deterministic unit and delayed-worker browser tests.
+- Extend private-export validation to independently sort exact top-100 rankings across identity categories, time zones and metrics.
+
 ## 0.8.0 — private real-export validation
 
 - Start the real-export correctness phase after the final 0.7 performance batch.
