@@ -2137,3 +2137,32 @@ def test_core_analysis_semantic_keys_preserve_validated_fields(client, monkeypat
         assert planned_analysis_key(a)[0] != planned_analysis_key({**a,field:value})[0]
     assert client.get("/api/analysis",params=dict(kind="history",tz="")).status_code==400
     assert client.get("/api/analysis",params=dict(kind="ranking-history",type="tracks",tz="")).status_code==400
+
+
+def test_musical_profile_dev_prod_parity_for_unordered_history(client, monkeypatch):
+    import subprocess
+    from datetime import datetime, timezone, timedelta
+    from pathlib import Path
+    from urllib.parse import urlencode
+    import sqlite3
+    rows = []
+    for i in range(120):
+        ts = datetime(2024, 1+i//60, 1+(i%60)//20, tzinfo=timezone.utc)+timedelta(minutes=i%20)
+        rows.append(dict(ts=ts.isoformat(), spotify_track_uri=f"spotify:track:{i%6}",
+                         master_metadata_track_name=("Old " if i<30 else "New ")+str(i%6),
+                         master_metadata_album_artist_name=f"Artist {i%5}", ms_played=1001+i*37))
+    raw=json.dumps(rows[::-1])
+    paths=["analysis?"+urlencode(dict(kind="musical-profile", mode=mode, type=type_, tz=zone))
+           for zone in ("UTC","Asia/Tokyo","Europe/Paris")
+           for mode,type_ in (("eras","eras"),("eras","transitions"),("eras","drift"),("dna","years"),("dna","persistent"),("dna","movement"))]
+    fixture=dict(files=[dict(name="history.json",text=raw)],wrapped={},paths=paths)
+    dev=json.loads(subprocess.run(["node",str(Path(__file__).with_name("dev-parity.mjs"))],
+                                  input=json.dumps(fixture),capture_output=True,text=True,check=True,timeout=60).stdout)
+    assert upload(client,"history.json",raw).json()["plays"]==len(rows)
+    with sqlite3.connect(main.DB) as conn:
+        conn.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    for path,expected in zip(paths,dev["results"]):
+        response=client.get("/api/"+path)
+        assert response.status_code==200
+        assert response.json()==expected,path

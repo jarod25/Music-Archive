@@ -2714,3 +2714,21 @@ test("loading controller delays fast views and ignores stale completion", async(
     assert.deepEqual(calls,[true,true,"show",true]);assert.equal(pending.size,0);
     controller.finish(4);assert.deepEqual(calls,[true,true,"show",true,"hide",false]);
 });
+
+
+// Profile sums and representative metadata must follow observed timestamps,
+// not the arbitrary file/member import order.
+test("musical profiles use chronological metadata and exact sums for unordered archives", async()=>{
+    const rows=Array.from({length:120},(_,i)=>({ts:new Date(Date.UTC(2024,Math.floor(i/60),1+Math.floor(i%60/20),0,i%20)).toISOString(),uri:"spotify:track:"+i%6,title:(i<30?"Old ":"New ")+i%6,artist:"Artist "+i%5,ms:1001+i*37}));
+    const reverse=[...rows].reverse();
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"])for(const [mode,type] of [["eras","eras"],["eras","transitions"],["eras","drift"],["dna","years"],["dna","persistent"],["dna","movement"]]){
+        const p={mode,type,tz};assert.deepEqual(musicalProfile(reverse,p),musicalProfile(rows,p));
+    }
+    clearMemory();
+    try{
+        const raw=JSON.stringify(reverse.map(e=>({ts:e.ts,spotify_track_uri:e.uri,master_metadata_track_name:e.title,master_metadata_album_artist_name:e.artist,ms_played:e.ms})));
+        assert.equal((await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([raw])})).plays,rows.length);
+        const result=await memoryApi("analysis?kind=musical-profile&mode=eras&type=eras");
+        assert.deepEqual(result,musicalProfile(rows,{mode:"eras",type:"eras"}));
+    }finally{clearMemory();}
+});

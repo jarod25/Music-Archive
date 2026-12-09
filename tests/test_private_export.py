@@ -18,7 +18,8 @@ def test_private_validation_synthetic_zip(tmp_path):
         z.writestr("history-b.json", json.dumps([first]))
     rows, excluded, duplicates = reference_rows(path)
     assert (len(rows), excluded, duplicates) == (3, 1, 1)
-    result = validate(path)
+    result = validate(path, compare_editions=True)
+    assert result["edition_comparisons"] == 44
     assert result["events"] == 3 and result["total_ms"] == 6200
     assert result["duplicates"] == result["excluded"] == 1
 

@@ -133,7 +133,7 @@ def require(condition, label):
         raise ValueError("Validation failed: "+label)
 
 
-def validate(path):
+def validate(path, *, compare_editions=False):
     from app import main
     rows, excluded, duplicates = reference_rows(path)
     require(bool(rows), "no importable music records")
@@ -172,7 +172,13 @@ def validate(path):
                     for metric, categories in expected_rankings(rows.values(), zone, year).items():
                         for category, ranking in categories.items():
                             require(result[metric][category] == ranking, "ranking "+zone+"/"+metric+"/"+category)
-            return dict(events=len(rows), excluded=excluded, duplicates=duplicates, total_ms=sum(r[5] for r in rows.values()), timings=timings)
+            summary = dict(events=len(rows), excluded=excluded, duplicates=duplicates, total_ms=sum(r[5] for r in rows.values()), timings=timings)
+            if compare_editions:
+                from scripts.validate_private_editions import compare_private_editions
+                start = perf_counter()
+                summary["edition_comparisons"] = compare_private_editions(path, len(rows), excluded, duplicates)
+                timings["compare_editions_ms"] = round((perf_counter()-start)*1000, 2)
+            return summary
     finally:
         main.DB, main.MODE = old_db, old_mode
 
@@ -181,13 +187,16 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("export", type=Path)
     parser.add_argument("--show-summary", action="store_true", help="Print private aggregate counts and timings locally")
+    parser.add_argument("--compare-editions", action="store_true", help="Compare actual DEV and PROD API responses locally (requires Node)")
     args = parser.parse_args()
     try:
-        result = validate(args.export)
+        result = validate(args.export, compare_editions=args.compare_editions)
     except Exception:
         # Exception text from parsing/SQLite may contain private values.
         parser.exit(1, "Private validation failed; inspect locally with a debugger. Do not publish private logs.\n")
     print("Private import, repeat import, row and dashboard reconciliation passed.")
+    if args.compare_editions:
+        print("Private DEV/PROD response reconciliation passed.")
     if args.show_summary:
         print(json.dumps(result, ensure_ascii=False, indent=2))
 

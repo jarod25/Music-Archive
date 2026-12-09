@@ -274,7 +274,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         if(kind==="journal"){
             return listeningJournal(historyOrder("journal"),params,true,true);
         }
-        const needsChronology=["history","insights","archaeology","lifecycle"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
+        const needsChronology=["history","insights","archaeology","lifecycle","musical-profile"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         let collections=[];
         if(kind==="history"){
             if(params.id)for(const collection of playlists.values())if(String(collection.id)===String(params.id)){collections=[collection];break;}
