@@ -804,7 +804,14 @@ test("bounded research cache blocks preserve exact pages and arbitrary offsets",
         const plan=researchBlock("archaeology",offset),block=researchPage(rows,{offset:plan.start,_page_size:plan.size});
         assert.deepEqual(projectResearchPage(block,plan),researchPage(rows,{offset}));
     }
-    assert.equal(researchBlock("track-candidates",0),null);
+    for(const kind of ["track-candidates","genealogy"]){
+        for(const offset of [-1,0,50,150,175,200,300]){
+            const plan=researchBlock(kind,offset);
+            assert.ok(plan);
+            assert.deepEqual(projectResearchPage(researchPage(rows,{offset:plan.start,_page_size:plan.size}),plan),researchPage(rows,{offset}));
+        }
+    }
+    assert.equal(researchBlock("not-audited",0),null);
 });
 test("DEV cached research pages preserve results and invalidate after import",async()=>{
     clearMemory();
