@@ -243,3 +243,10 @@ button:not(.text-button):not(.primary):not(.calendar-day),input,select{border-co
 .research-overlap{margin:12px 0;padding:10px;border:1px solid var(--border);border-radius:8px}.research-overlap h3{margin:0 0 8px;font-size:1rem;overflow-wrap:anywhere}.research-meter{display:grid;grid-template-columns:minmax(0,1fr) minmax(55px,1fr) auto;gap:8px;align-items:center;margin:6px 0}.research-meter meter{width:100%;accent-color:var(--accent)}.research-meter span{overflow-wrap:anywhere}.research-meter strong{font-variant-numeric:tabular-nums}
 
 #import-elapsed{margin:6px 0 0;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+
+/* Owner-only controls: keep actions legible and usable on narrow screens. */
+.owner-controls{display:grid;gap:6px;margin:12px 4px 0;padding-top:12px;border-top:1px solid var(--line);min-width:0}
+.owner-controls nav a,.owner-controls button{min-height:44px;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.owner-controls button{width:100%}
+#publish-archive,#restore-public,#refresh-public{min-height:44px;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+@media(max-width:720px){.owner-controls{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0 0}.owner-controls nav{display:block}.owner-controls nav a{display:flex;align-items:center}.owner-controls form{min-width:0}.toolbar:has(#publish-archive)>button{flex:1 1 100%}}

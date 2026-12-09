@@ -25,18 +25,22 @@ def owner(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB", source)
     monkeypatch.setattr(main, "PUBLICATION_TARGET", str(public))
     with TestClient(main.app, base_url=ORIGIN) as client:
+        response = client.post("/login", data={"username": AUTH[0], "password": AUTH[1]},
+                               headers={"Origin": ORIGIN}, follow_redirects=False)
+        assert response.status_code == 303
+        client.owner_headers = {"Cookie": "__Host-music-owner=" + client.cookies["__Host-music-owner"]}
+        client.cookies.clear()
         yield client, source, public
 
 
 def add(client, n):
     data = [dict(ts="2024-01-01T00:00:00Z", ms_played=1000,
                  master_metadata_track_name="Synthetic", spotify_track_uri=f"spotify:track:{n}")]
-    assert client.post("/api/import?filename=history.json", auth=AUTH,
-                       headers={"Origin": ORIGIN}, content=json.dumps(data)).status_code == 200
+    assert client.post("/api/import?filename=history.json", headers={**client.owner_headers, "Origin": ORIGIN}, content=json.dumps(data)).status_code == 200
 
 
 def publish(client):
-    return client.post("/api/publication", auth=AUTH, headers={"Origin": ORIGIN}, json={"confirm": True})
+    return client.post("/api/publication", headers={**client.owner_headers, "Origin": ORIGIN}, json={"confirm": True})
 
 
 def count(path):
@@ -48,11 +52,11 @@ def count(path):
 def test_authenticated_publication_preserves_live_and_previous(owner, monkeypatch):
     client, source, public = owner
     assert client.get("/api/publication").status_code == 401
-    assert client.get("/api/publication", auth=AUTH).json() == {"enabled": True, "published": False, "previous_available": False}
+    assert client.get("/api/publication", headers=client.owner_headers).json() == {"enabled": True, "published": False, "previous_available": False}
     assert publish(client).status_code == 409
     add(client, 1)
-    assert client.post("/api/publication", auth=AUTH, json={"confirm": True}).status_code == 403
-    assert client.post("/api/publication", auth=AUTH, headers={"Origin": ORIGIN}, json={}).status_code == 400
+    assert client.post("/api/publication", headers=client.owner_headers, json={"confirm": True}).status_code == 403
+    assert client.post("/api/publication", headers={**client.owner_headers, "Origin": ORIGIN}, json={}).status_code == 400
     assert not public.exists()
     with closing(sqlite3.connect(source)) as working:
         working.execute("PRAGMA journal_mode=WAL")
@@ -117,7 +121,7 @@ def test_revision_change_returns_retry(owner, monkeypatch):
 
 
 def action(client, name, payload=None):
-    return client.post("/api/publication/" + name, auth=AUTH, headers={"Origin": ORIGIN},
+    return client.post("/api/publication/" + name, headers={**client.owner_headers, "Origin": ORIGIN},
                        json={"confirm": True} if payload is None else payload)
 
 
@@ -130,10 +134,10 @@ def test_restore_retains_working_and_backup_and_rejects_invalid(owner, monkeypat
     assert publish(client).status_code == 200
     previous = public.with_name(public.name + ".previous")
     prior = previous.read_bytes()
-    assert client.get("/api/publication", auth=AUTH).json()["previous_available"]
-    assert client.post("/api/publication/restore", json={"confirm": True}).status_code == 401
+    assert client.get("/api/publication", headers=client.owner_headers).json()["previous_available"]
+    assert client.post("/api/publication/restore", headers={"Origin": ORIGIN}, json={"confirm": True}).status_code == 401
     assert action(client, "restore", {"confirm": 1}).status_code == 400
-    assert client.post("/api/publication/restore", auth=AUTH, json={"confirm": True}).status_code == 403
+    assert client.post("/api/publication/restore", headers=client.owner_headers, json={"confirm": True}).status_code == 403
     with closing(sqlite3.connect(public.as_uri()+"?mode=ro", uri=True)) as old:
         old.execute("BEGIN")
         assert old.execute("SELECT count(*) FROM plays").fetchone()[0] == 2
@@ -162,7 +166,7 @@ def test_precompute_reads_public_only_and_invalidates_after_publish(owner):
     add(client, 1)
     assert publish(client).status_code == 200
     add(client, 2)
-    assert client.post("/api/publication/precompute", json={"confirm": True}).status_code == 401
+    assert client.post("/api/publication/precompute", headers={"Origin": ORIGIN}, json={"confirm": True}).status_code == 401
     assert action(client, "precompute", {"confirm": 1}).status_code == 400
     original = public.read_bytes()
     result = action(client, "precompute")

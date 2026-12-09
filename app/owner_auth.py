@@ -1,17 +1,14 @@
 """Owner-only HTTP authentication, separate from the public archive."""
 import argparse
-import base64
-import binascii
 import hashlib
-import hmac
 import os
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
+from .owner_sessions import OwnerSessions
 
-_TOKEN = re.compile(rb"[A-Za-z0-9_-]{43}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
@@ -20,21 +17,7 @@ class OwnerAuth:
     origin: str
     digest: bytes
 
-    def accepts(self, authorization):
-        if not authorization or len(authorization) > 256:
-            return False
-        scheme, _, encoded = authorization.partition(" ")
-        if scheme.lower() != "basic":
-            return False
-        try:
-            username, _, token = base64.b64decode(encoded, validate=True).partition(b":")
-        except (ValueError, binascii.Error):
-            return False
-        if not _TOKEN.fullmatch(token):
-            return False
-        matches = hmac.compare_digest(hashlib.sha256(token).digest(), self.digest)
-        return matches and hmac.compare_digest(username, b"owner")
-
+    sessions: OwnerSessions = field(default_factory=OwnerSessions, compare=False, repr=False)
 
 def load_owner_auth(origin, hash_file):
     if not origin or not hash_file:

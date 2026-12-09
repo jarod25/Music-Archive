@@ -14,6 +14,17 @@ const root = $("#content"), mode = document.documentElement.dataset.mode || "pro
 const localMode=mode==="dev", production=mode==="prod";
 if(production)document.querySelectorAll("[data-import-only]").forEach(el=>el.remove());
 if(localMode){window.addEventListener("pagehide",discardSession);window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});}
+const ownerMode=mode==="admin";
+function sessionExpired(){document.body.hidden=true;location.replace("/login");}
+if(ownerMode){
+    // Passive checks do not extend the server-side idle timeout.
+    const checkSession=async()=>{if(document.hidden)return;try{const r=await fetch("/api/session",{cache:"no-store"});if(r.status===401)sessionExpired();}catch{}};
+    // Hide private content before a document can be placed in the back/forward cache.
+    window.addEventListener("pagehide",()=>{document.body.hidden=true;});
+    window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
+    document.addEventListener("visibilitychange",checkSession);
+    setInterval(checkSession,60000);
+}
 const esc = v => String(v ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 const tr = (key, values) => esc(t(key, values));
 const fmt = (n,d=0) => Number(n||0).toLocaleString(locale(),{maximumFractionDigits:d});
@@ -41,8 +52,11 @@ const api=async(path,options,onProgress)=>{
     if(localMode)return localApi(path,options,onProgress);
     if(production&&options?.method&&options.method!=="GET")throw Error("Read-only archive.");
     const request=async()=>{
-        if(path.startsWith("analysis?"))return serverAnalysis(path);
+        if(path.startsWith("analysis?")){
+            try{return await serverAnalysis(path);}catch(error){if(ownerMode&&error.message==="Owner authentication required.")sessionExpired();throw error;}
+        }
         const response=await fetch("api/"+path,options),data=await response.json();
+        if(ownerMode&&response.status===401)sessionExpired();
         if(!response.ok)throw Error(typeof data.detail==="string"?data.detail:"Request failed");
         return data;
     };

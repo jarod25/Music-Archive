@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis, TIMEOUT_SECONDS
 from .owner_auth import load_owner_auth
+from .owner_sessions import owner_gate
 from .publication import publish_archive, restore_previous, refresh_public_snapshots, PublicationError
 from .quality_history import quality_history_utc
 from .result_cache import bounded_result_cache
@@ -48,7 +49,7 @@ if MODE not in ("prod", "admin"):
 # HTTP admin fails closed at startup. Offline CLI and tests can use the
 # existing internal writable mode without starting an unauthenticated server.
 OWNER_AUTH = load_owner_auth(os.getenv("MUSIC_ARCHIVE_ADMIN_ORIGIN"), os.getenv("MUSIC_ARCHIVE_ADMIN_HASH_FILE")) if MODE == "admin" else None
-app = FastAPI(title="Music Archive", version="0.9.1", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Music Archive", version="0.9.2", docs_url=None, redoc_url=None, openapi_url=None)
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -58,7 +59,9 @@ PUBLICATION_TARGET = os.getenv("MUSIC_ARCHIVE_PUBLICATION_DB")
 
 def security_headers(response, path):
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    # HTML form POSTs under no-referrer can carry Origin: null. Keep strict
+    # origin validation and allow referrers only within the private origin.
+    response.headers["Referrer-Policy"] = "same-origin" if OWNER_AUTH is not None else "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if MODE == "prod" or OWNER_AUTH is not None or path == "/" or path.startswith("/assets/"):
@@ -83,19 +86,12 @@ async def reject_cross_site(request: Request, call_next):
     path = request.url.path
     def reject(message, status):
         return security_headers(JSONResponse({"detail":message},status_code=status),path)
-    if OWNER_AUTH is not None:
-        # Never trust a client-supplied proxy identity header. The configured
-        # origin must match the externally visible scheme and host.
-        if str(request.base_url).rstrip("/") != OWNER_AUTH.origin:
-            return reject("Not found", 404)
-        if not OWNER_AUTH.accepts(request.headers.get("authorization")):
-            response = reject("Owner authentication required.", 401)
-            response.headers["WWW-Authenticate"] = 'Basic realm="Music Archive owner", charset="UTF-8"'
-            return response
-        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("origin") != OWNER_AUTH.origin:
-            return reject("Cross-site writes are not allowed", 403)
     if len(request.scope.get("query_string", b"")) > 65536:
         return reject("Request query too large.", 414)
+    if OWNER_AUTH is not None:
+        early = await owner_gate(request, OWNER_AUTH)
+        if early is not None:
+            return security_headers(early, path)
     if MODE == "prod":
         if request.method not in ("GET", "HEAD"):
             return reject("Read-only archive.",405)
@@ -200,6 +196,9 @@ def connect():
 def home():
     from fastapi.responses import HTMLResponse
     html = (ROOT / "static/index.html").read_text(encoding="utf-8")
+    if OWNER_AUTH is not None and MODE == "admin":
+        html = html.replace('<meta name="referrer" content="no-referrer">', '<meta name="referrer" content="same-origin">')
+        html = html.replace("</aside>", '<div class="owner-controls"><nav aria-label="Security sessions"><a href="/sessions" data-i18n="Security sessions">Security sessions</a></nav><form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></div></aside>')
     return HTMLResponse(html.replace('<html lang="en">', f'<html lang="en" data-mode="{MODE}">'), headers={"Cache-Control": "no-store"})
 
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")
