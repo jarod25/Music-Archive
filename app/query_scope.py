@@ -169,24 +169,30 @@ def local_hour_projection(zone, reuse=True):
     if not reuse or zone.key not in ("Asia/Tokyo", "Europe/Paris"):
         return lambda ts: general(datetime.fromisoformat(ts))
 
-    last_key = last_value = None
-    state = 0
+    last_day = table = None
 
     def project(ts):
-        nonlocal last_key, last_value, state
+        nonlocal last_day, table
         dt = datetime.fromisoformat(ts)
-        # Only the documented whole-hour-offset/transition interval. Parse
-        # even repeated rows so malformed/legacy timestamps keep old semantics.
+        # The audited Tokyo/Paris interval has whole-hour offsets and at
+        # most one offset transition per UTC day. Always parse timestamps;
+        # legacy offsets and dates outside the interval use exact conversion.
         if dt.tzinfo is not timezone.utc or not 1970 <= dt.year <= 2026:
             return general(dt)
-        key = (dt.year, dt.month, dt.day, dt.hour)
-        if key != last_key:
-            last_key, last_value, state = key, general(dt), 0
-            return last_value
-        if state == 0:
-            first = general(dt.replace(minute=0, second=0, microsecond=0))
-            last = general(dt.replace(minute=59, second=59, microsecond=999999))
-            state = 1 if first == last == last_value else 2
-        return last_value if state == 1 else general(dt)
+        day = dt.date()
+        if day != last_day:
+            last_day = day
+            start = dt.replace(hour=0, minute=0, second=0, microsecond=0)
+            first = start.astimezone(zone)
+            last = start.replace(hour=23, minute=59, second=59, microsecond=999999).astimezone(zone)
+            if first.utcoffset() == last.utcoffset() and first.minute == first.second == 0:
+                first_day, last_local_day = first.date().isoformat(), last.date().isoformat()
+                hour = first.hour
+                table = tuple((first_day if i + hour < 24 else last_local_day, (i + hour) % 24)
+                              for i in range(24))
+            else:
+                # Transition days are rare; keep exact conversion on them.
+                table = None
+        return table[dt.hour] if table is not None else general(dt)
 
     return project
