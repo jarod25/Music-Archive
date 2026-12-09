@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.9 — reuse search pages and reduce playlist import work
+
+- Reuse bounded global search blocks while preserving public 25-row pages.
+- Resolve CSV aliases once and compare playlist snapshots without identity-list copies.
+- Update only changed playlist entries with NULL-safe SQLite upserts; delete obsolete positions.
+
 ## 0.8.8 — reuse annual pages and narrow local quality transport
 
 - Reuse bounded 100-row annual ranking blocks without changing public 25-row pagination.

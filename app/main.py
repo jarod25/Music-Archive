@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.8", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.9", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -268,13 +268,17 @@ def snapshot_identity(t):
 
 def capture_snapshot(c, pid, tracks, observed_at):
     last = c.execute("SELECT version,tracks_json FROM playlist_snapshots WHERE playlist_id=? ORDER BY version DESC LIMIT 1", (pid,)).fetchone()
-    if last and [snapshot_identity(t) for t in json.loads(last["tracks_json"])] == [snapshot_identity(t) for t in tracks]:
-        return
+    if last:
+        previous = json.loads(last["tracks_json"])
+        if len(previous) == len(tracks) and all(snapshot_identity(a) == snapshot_identity(b) for a, b in zip(previous, tracks)):
+            return
+        del previous
     version = last["version"] + 1 if last else 1
     c.execute("INSERT INTO playlist_snapshots VALUES (?,?,?,?)", (pid, version, observed_at, json.dumps(tracks, ensure_ascii=False, separators=(",",":"))))
 
 def import_csv(c, name, raw):
-    rows = csv.DictReader(io.StringIO(raw.decode("utf-8-sig")))
+    rows = csv.reader(io.StringIO(raw.decode("utf-8-sig")))
+    headings = next(rows, ())
     aliases = {
         "uri": ("Track URI", "URI du titre"),
         "title": ("Track Name", "Nom du titre"),
@@ -288,15 +292,27 @@ def import_csv(c, name, raw):
         "album_uri": ("Album URI", "URI de l'album"),
         "artist_uris": ("Artist URI(s)", "URI(s) de l'artiste"),
     }
-    def get(r, k):
-        return next((r.get(a) for a in aliases[k] if r.get(a)), None)
-    if not rows.fieldnames or not any(a in rows.fieldnames for a in aliases["title"]):
+    # Resolve aliases once, preserving DictReader's last duplicate heading
+    # and missing-cell semantics without allocating a dictionary per row.
+    positions = {name: i for i, name in enumerate(headings)}
+    if not any(a in positions for a in aliases["title"]):
         raise ValueError("Unrecognized Exportify CSV")
+    columns = {key: tuple(positions[a] for a in names if a in positions) for key, names in aliases.items()}
+    def get(row, indices):
+        for i in indices:
+            if i < len(row) and row[i]:
+                return row[i]
+        return None
+    (uri_col, title_col, artist_col, album_col, duration_col, added_col, release_col,
+     isrc_col, artwork_col, album_uri_col, artist_uris_col) = (columns[key] for key in (
+        "uri", "title", "artist", "album", "duration", "added", "release_date",
+        "isrc", "artwork", "album_uri", "artist_uris"))
     vals = []
-    for r in rows:
-        if not (get(r, "title") or get(r, "uri")):
+    for row in rows:
+        title, uri = get(row, title_col), get(row, uri_col)
+        if not (title or uri):
             continue
-        vals.append((len(vals), get(r, "uri"), get(r, "title") or "Unknown track", get(r, "artist"), get(r, "album"), num(get(r, "duration")), added_timestamp(get(r, "added")), get(r, "release_date"), get(r, "isrc"), get(r, "album_uri"), get(r, "artist_uris"), safe_artwork(get(r, "artwork"))))
+        vals.append((len(vals), uri, title or "Unknown track", get(row, artist_col), get(row, album_col), num(get(row, duration_col)), added_timestamp(get(row, added_col)), get(row, release_col), get(row, isrc_col), get(row, album_uri_col), get(row, artist_uris_col), safe_artwork(get(row, artwork_col))))
     name = name[:250]
     existing = c.execute("SELECT id FROM playlists WHERE name=?", (name,)).fetchone()
     c.execute("INSERT OR IGNORE INTO playlists(name) VALUES (?)", (name,))
@@ -304,8 +320,24 @@ def import_csv(c, name, raw):
     if existing and not c.execute("SELECT 1 FROM playlist_snapshots WHERE playlist_id=?", (pid,)).fetchone():
         capture_snapshot(c, pid, snapshot_tracks(c.execute("SELECT uri,title,artist FROM entries WHERE playlist_id=? ORDER BY position",(pid,))), None)
     capture_snapshot(c, pid, [dict(uri=v[1],title=v[2],artist=v[3]) for v in vals], public_timestamp(datetime.now(timezone.utc).isoformat()))
+    if existing:
+        # Update only changed fields at each position; identity equality alone
+        # is not enough because a reimport can enrich existing metadata.
+        c.executemany("""INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(playlist_id,position) DO UPDATE SET
+            uri=excluded.uri,title=excluded.title,artist=excluded.artist,album=excluded.album,
+            duration=excluded.duration,added=excluded.added,release_date=excluded.release_date,
+            isrc=excluded.isrc,album_uri=excluded.album_uri,artist_uris=excluded.artist_uris,artwork=excluded.artwork
+            WHERE entries.uri IS NOT excluded.uri OR entries.title IS NOT excluded.title
+            OR entries.artist IS NOT excluded.artist OR entries.album IS NOT excluded.album
+            OR entries.duration IS NOT excluded.duration OR entries.added IS NOT excluded.added
+            OR entries.release_date IS NOT excluded.release_date OR entries.isrc IS NOT excluded.isrc
+            OR entries.album_uri IS NOT excluded.album_uri OR entries.artist_uris IS NOT excluded.artist_uris
+            OR entries.artwork IS NOT excluded.artwork""", ((pid, *v) for v in vals))
+        c.execute("DELETE FROM entries WHERE playlist_id=? AND (position<0 OR position>=? OR typeof(position)!='integer')", (pid, len(vals)))
+        return len(vals)
     c.execute("DELETE FROM entries WHERE playlist_id=?", (pid,))
-    c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [(pid, *v) for v in vals])
+    c.executemany("INSERT INTO entries (playlist_id,position,uri,title,artist,album,duration,added,release_date,isrc,album_uri,artist_uris,artwork) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", ((pid, *v) for v in vals))
     return len(vals)
 
 def classify_platform(value):
