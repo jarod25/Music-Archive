@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.6 — portable offline snapshots and narrow concentration transport
+
+- Verify archive and snapshot bytes offline before rebinding transferred snapshot identities, retaining existing runtime checks.
+- Omit unused title and artist names for URI-backed track concentration while preserving URI-less fallback metadata.
+
 ## 0.8.5 — compact dashboard cache and history allocation
 
 - Retain large JSON-only dashboard results in serialized form when expanded objects exceed the existing heap estimate; keep both budgets and avoid repeated full scans on metric switches.

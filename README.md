@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.5 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.6 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -806,3 +806,34 @@ Add `--check-backups` to the local private-export validator to exercise a dispos
 PROD result caches additionally charge Python keys and result objects using bounded object-graph traversal. Estimated retained-object limits are 16 MiB for analyses, 8 MiB for dashboard results, 4 MiB for playlist lists and 1 MiB for playlist summaries (29 MiB summed per process). Existing serialized limits and LRU entry limits also apply. Oversized results remain usable but are not retained; cache hits do not repeat size accounting. This estimates retained built-in objects, not process RSS, allocator fragmentation, active responses, subprocesses or SQLite buffers. Validate the working set under the target container memory limit; lower retention can trade RAM for cold recomputation.
 
 Oversized expanded dashboard objects can use a compact JSON representation within the existing serialized and retained-object budgets. Small dashboards retain the direct object fast path. Compact cache hits decode outside the cache lock; transient decoded objects and concurrent responses are not covered by the retained-object cap. Other caches continue to reject oversized expanded results.
+
+
+### Portable offline snapshots
+
+After preparing snapshots with the owner CLI, stop the public service and all
+writers, checkpoint SQLite, then run:
+
+```sh
+python -m app.snapshot_transfer seal --db data/archive.sqlite3
+```
+
+Copy the database, its prepared snapshot JSON files and
+`archive.sqlite3.snapshot-transfer.json` together over a trusted deployment
+channel, preserving their basename. Before starting the public container,
+on the destination (with writable access and the same application version):
+
+```sh
+python -m app.snapshot_transfer rebind --db data/archive.sqlite3
+```
+
+The owner-only command streams a SHA-256 check of the database and verifies
+every listed snapshot before staging replacements. It changes only the
+file-identity metadata. The runtime, timezone-data and version checks remain
+active when serving requests; a mismatch still falls back to normal
+calculation. The manifest is trusted deployment metadata, not a cryptographic
+signature. Do not expose or commit it or the prepared private archive.
+Keep the service stopped during rebinding; publication is atomic per file,
+not across the directory. If interrupted during publication, recopy the
+original sidecars and manifest before retrying. Rebinding is a one-time step
+for each copy, not a request-time operation. Prepare fresh snapshots and seal
+again for a new database revision.
