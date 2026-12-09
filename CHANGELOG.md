@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2 — private owner login and revocable sessions
+
+- Replace browser HTTP Basic with an owner-only bilingual login page and opaque, server-revocable sessions; add idle/absolute expiry, bounded credential attempts and explicit logout.
+- Require same-origin POSTs, reject legacy Basic credentials, preserve the public read-only allowlist, and cover owner publication operations with session-based tests and a real-browser CI smoke scenario.
+
 ## 0.9.1 — explicit archive publication and recovery
 
 - Publish a validated working copy atomically, retain the previous public generation, and reject mixed-revision responses.

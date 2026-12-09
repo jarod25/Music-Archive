@@ -1,5 +1,7 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+"Sign out":"Se déconnecter",
+"Owner authentication required.":"Session propriétaire expirée. Reconnectez-vous.",
 "Restore previous public archive":"Restaurer la version publique précédente",
 "Refresh public statistics":"Actualiser les statistiques publiques",
 "Restore the previous public archive? Your working archive will not change.":"Restaurer la version publique précédente ? Votre archive de travail restera inchangée.",

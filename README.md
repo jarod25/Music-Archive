@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.9.1 preproduction preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.9.2 preproduction preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -858,9 +858,9 @@ MUSIC_ARCHIVE_DB=data/owner/archive.sqlite3 \\
 MUSIC_ARCHIVE_ADMIN_ORIGIN=http://127.0.0.1:8001 \\
 MUSIC_ARCHIVE_ADMIN_HASH_FILE=data/owner/owner.hash \\
 uvicorn app.main:app --host 127.0.0.1 --port 8001 --no-access-log --no-server-header
-````
+```
 
-Open `http://127.0.0.1:8001/` directly. The browser requests the username `owner` and the generated high-entropy password. Save that password in a password manager; the server stores only its SHA-256 digest. Do not substitute a human-chosen password or commit the hash file. Generate a new file and restart the owner service to rotate credentials. HTTP Basic authentication is cached by browsers; use a private browser window and close it when finished. No session-cookie logout is provided by this initial implementation.
+Open `http://127.0.0.1:8001/` directly. The private login page requests the username `owner` and the generated high-entropy password. Save that password in a password manager; the server stores only its SHA-256 digest. Do not substitute a human-chosen password or commit the hash file. Generate a new file and restart the owner service to rotate credentials. The server issues a random opaque session token in an HttpOnly, SameSite=Strict, host-only cookie (Secure and __Host-prefixed on HTTPS). HTTP Basic is no longer accepted by the HTTP service. Only token digests are retained in bounded process memory (up to eight active sessions, 30 minutes idle and eight hours absolute lifetime). A new login rotates the current token; Sign out revokes it on the server and clears the cookie. Restarting the process invalidates every session; credential rotation also requires restart. A passive session check and static asset requests do not renew inactivity. On five failed login attempts in a rolling 60-second window, further credential attempts receive HTTP 429 until the window opens. This single-owner global limiter is deliberately bounded but can temporarily prevent legitimate login, so also restrict the admin upstream and apply proxy-level rate limits. Use exactly one owner worker; sessions are not shared across workers. An operation already accepted before logout may finish; logout is not an import or publication cancellation. Production and DEV do not expose login or logout routes or controls.
 
 Admin startup fails if the configured origin or credential digest is missing or invalid. The middleware authenticates every route before touching the database and requires the exact owner Origin on writes. HTTPS is mandatory for non-loopback origins. The future VPS deployment must use a dedicated admin origin, a separate writable working directory, a private/loopback upstream, trusted proxy forwarding of scheme/host, HTTPS and authentication rate limiting. Do not expose the admin upstream directly or use the public archive directory as its writable mount. Restrict trusted proxy addresses; do not accept spoofable forwarding headers from the internet. The existing production Compose file is unchanged. A private SSH tunnel is an alternative for accessing the loopback-only owner service. Real proxy, TLS, browser and deployment integration remain preproduction acceptance tasks.
 
