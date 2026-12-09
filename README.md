@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.3 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.4 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -800,3 +800,7 @@ Add `--compare-editions` to the private validation command to import the origina
 ### Private backup reconciliation
 
 Add `--check-backups` to the local private-export validator to exercise a disposable SQLite backup using the SQLite backup API, compare the complete schema and every stored row, and roundtrip DEV JSON and gzip backups. The normalized DEV backup content (excluding its creation timestamp) is compared by a streamed SHA-256 digest, and an invalid restore must leave the active archive unchanged. The optional `--show-summary` flag includes private sizes and timings; do not publish them. These checks validate the application's portable data and SQLite copy, not the host's production backup schedule, encryption or disaster recovery. CI uses synthetic data only.
+
+### Retained-object cache limits
+
+PROD result caches additionally charge Python keys and result objects using bounded object-graph traversal. Estimated retained-object limits are 16 MiB for analyses, 8 MiB for dashboard results, 4 MiB for playlist lists and 1 MiB for playlist summaries (29 MiB summed per process). Existing serialized limits and LRU entry limits also apply. Oversized results remain usable but are not retained; cache hits do not repeat size accounting. This estimates retained built-in objects, not process RSS, allocator fragmentation, active responses, subprocesses or SQLite buffers. Validate the working set under the target container memory limit; lower retention can trade RAM for cold recomputation.

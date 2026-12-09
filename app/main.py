@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.3", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.4", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -690,7 +690,7 @@ def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=
             # Older read-only archives may predate the artwork migration.
             fields = ENTRY_PROJECTIONS.get(entry_projection)
             if fields is not None:
-                optional = {"artwork", "isrc"}.intersection(fields)
+                optional = {"artwork", "isrc", "album_uri"}.intersection(fields)
                 available = {r[1] for r in c.execute("PRAGMA table_info(entries)")} if optional else set()
                 columns = "playlist_id," + ",".join(
                     f"NULL AS {field}" if field in optional and field not in available else field
@@ -742,7 +742,7 @@ def _db_revision():
     s = DB.stat()
     return (str(DB.resolve()), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
 
-@bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024)
+@bounded_result_cache(maxsize=16, maxbytes=8 * 1024 * 1024, maxheapbytes=16 * 1024 * 1024)
 def _cached_analysis(revision, key):
     params = dict(key)
     if params["kind"] == "snapshots":
@@ -926,7 +926,7 @@ def playlists():
         return _cached_playlists(_db_revision())
     return _calculate_playlists()
 
-@bounded_result_cache(maxsize=2, maxbytes=2 * 1024 * 1024)
+@bounded_result_cache(maxsize=2, maxbytes=2 * 1024 * 1024, maxheapbytes=4 * 1024 * 1024)
 def _cached_playlists(revision):
     return _calculate_playlists()
 
@@ -976,7 +976,7 @@ def _playlist_summary(c, pid):
     return total, _playlist_growth(c, pid)
 
 
-@bounded_result_cache(maxsize=16, maxbytes=128 * 1024)
+@bounded_result_cache(maxsize=16, maxbytes=128 * 1024, maxheapbytes=1024 * 1024)
 def _cached_playlist_summary(revision, pid):
     # Caller already holds a computation slot. No nested slot acquisition.
     with connect() as c:
@@ -1023,7 +1023,7 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
         return {**result["common"], **result[metric]}
     return _calculate_stats(year, tz, metric, until, since)
 
-@bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024)
+@bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024, maxheapbytes=8 * 1024 * 1024)
 def _cached_stats(revision, year, tz, until, since):
     # Only small top lists and common output are retained, never the identity maps.
     if year == "all" and not until and not since:

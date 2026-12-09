@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.4 — lower collection allocation and reusable research pages
+
+- Copy metadata only on enrichment; bound collection and recording rankings.
+- Narrow SQLite projections and preserve legacy optional columns.
+- Allocate version-candidate membership maps only on distinct collisions.
+- Reuse semantic cache keys and bounded research page blocks.
+- Bound estimated retained Python cache objects as well as serialized response sizes; preserve warm-hit and duplicate-miss behavior.
+
 ## 0.8.3 — backup validation and bounded playlist comparisons
 
 - Reconcile private portable and SQLite backup roundtrips locally.

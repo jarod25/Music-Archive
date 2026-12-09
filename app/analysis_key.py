@@ -4,6 +4,12 @@ Call after public request validation and internal page planning. Unknown kinds
 retain their entire argument set. Never remove a parameter read by a reducer.
 """
 _FIELDS = {
+    "library": ("id",),
+    "collection-listening": ("id", "mode", "q", "offset", "_page_size"),
+    "genealogy": ("id", "mode", "q", "offset", "_page_size"),
+    "track-candidates": ("id", "mode", "q", "offset", "_page_size"),
+    "similar": ("id",),
+    "compare": ("a", "b", "mode", "q", "offset"),
     "history": ("year", "tz", "until", "since", "id"),
     "insights": ("year", "tz", "until", "since"),
     "entity": ("type", "entity", "year", "tz", "until", "since"),
@@ -27,6 +33,12 @@ def semantic_analysis_params(params):
     if fields is None:
         return params
     result = {"kind": kind, **{field: params[field] for field in fields if field in params}}
+    if kind in ("collection-listening", "genealogy", "track-candidates"):
+        result["mode"] = result.get("mode") or {"collection-listening": "unobserved", "genealogy": "shared", "track-candidates": "all"}[kind]
+    if kind == "compare":
+        if result.get("mode") not in ("shared", "only_a", "only_b"):
+            result["mode"] = "shared"
+        result["offset"] = max(0, result.get("offset", 0))
     # Only reducers using tz || "UTC" accept an empty timezone as UTC.
     # Strict destructured timezone arguments must retain empty/invalid values.
     if kind in ("quality", "concentration", "lifecycle", "musical-profile", "insights"):

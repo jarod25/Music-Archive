@@ -22,10 +22,17 @@ const uniqueTracks=tracks=>{
     const m=new Map();
     for(const t of tracks)if(music(t)){
         const k=key(t),old=m.get(k);
-        if(!old)m.set(k,{...t});
+        if(!old)m.set(k,t);
         else{
-            for(const f of ["artist","album","album_uri","artist_uris","isrc","release_date","duration"])if(!old[f]&&t[f])old[f]=t[f];
-            if(t.added&&(!old.added||t.added<old.added))old.added=t.added;
+            // Keep immutable input references until enrichment actually changes a field.
+            let merged=old;
+            for(const f of ["artist","album","album_uri","artist_uris","isrc","release_date","duration"])if(!merged[f]&&t[f]){
+                if(merged===old)merged={...old};merged[f]=t[f];
+            }
+            if(t.added&&(!merged.added||t.added<merged.added)){
+                if(merged===old)merged={...old};merged.added=t.added;
+            }
+            if(merged!==old)m.set(k,merged);
         }
     }
     return m;
@@ -56,14 +63,19 @@ export function libraryAnalysis(playlists,params={}){
         if(y>0)inc(decades,String(Math.floor(y/10)*10)+"s");else unknownRelease++;
         if(t.added&&!t.added.startsWith("1970"))inc(adds,t.added.slice(0,7));else unknownAdded++;
         const isrc=validISRC(t);
-        if(isrc){isrcCount++;if(t.uri?.startsWith("spotify:track:")){if(!codes.has(isrc))codes.set(isrc,[]);codes.get(isrc).push(publicTrack(t));}}
+        if(isrc){isrcCount++;if(t.uri?.startsWith("spotify:track:")){if(!codes.has(isrc))codes.set(isrc,[]);codes.get(isrc).push(t);}}
     }
-    const versions=[...codes].filter(([,v])=>v.length>1).map(([isrc,tracks])=>({isrc,tracks})).sort((a,b)=>b.tracks.length-a.tracks.length||a.isrc.localeCompare(b.isrc));
+    let versionCount=0;
+    function* repeatedCodes(){for(const [isrc,tracks] of codes)if(tracks.length>1){versionCount++;yield {isrc,tracks};}}
+    const versions=stableBestRows(repeatedCodes(),(a,b)=>b.tracks.length-a.tracks.length||a.isrc.localeCompare(b.isrc),100)
+        .map(({isrc,tracks})=>({isrc,tracks:tracks.map(publicTrack)}));
+    const rankCount=(a,b)=>b.count-a.count||a.name.localeCompare(b.name);
+    function* creditRows(){for(const [name,count] of credits)yield {name,count};}
     return {scope:selected?{id:selected.id,name:selected.name,display_name:selected.display_name||null}:null,collections:scope.length,entries,unique:tracks.size,repeated_entries:entries-tracks.size,duration,duration_known:durationKnown,artist_credits:credits.size,albums:albums.size,
-        credits:countRows(credits).slice(0,30),top_albums:[...albums.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)).slice(0,30),
+        credits:stableBestRows(creditRows(),rankCount,30),top_albums:stableBestRows(albums.values(),rankCount,30),
         decades:countRows(decades).sort((a,b)=>a.name.localeCompare(b.name)),unknown_release:unknownRelease,
         additions:[...adds].map(([name,count])=>({name,count})).sort((a,b)=>a.name.localeCompare(b.name)),unknown_added:unknownAdded,isrc_count:isrcCount,
-        version_count:versions.length,versions:versions.slice(0,100)};
+        version_count:versionCount,versions};
 }
 export function comparePlaylists(playlists,params={}){
     const a=pick(playlists,params.a),b=pick(playlists,params.b);
@@ -84,7 +96,11 @@ export function similarPlaylists(playlists,params={}){
     const a=pick(playlists,params.id);
     if(!a)return [];
     const A=playlistIdentitySet(a);
-    return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,...summary(A,playlistIdentitySet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
+    function* matches(){for(const p of playlists)if(p.id!==a.id){
+        const counts=summary(A,playlistIdentitySet(p));
+        if(counts.shared>0)yield {id:p.id,name:p.name,display_name:p.display_name||null,...counts};
+    }}
+    return stableBestRows(matches(),(a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name),100);
 }
 // Preserve stable ordering for equal timestamps. Already sorted arrays can be
 // reused without a second million-element array.
