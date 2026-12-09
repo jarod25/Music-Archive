@@ -500,6 +500,18 @@ def benchmark_search_early_filter():
         print("Production early search benchmark "+json.dumps(dict(legacy=results[0],early=results[1])))
 
 
+def benchmark_profile_stream():
+    script = main.ROOT.parent / "tests" / "benchmark-profile-stream.mjs"
+    for type_ in ("transitions", "eras", "persistent"):
+        results = []
+        for mode in ("legacy", "stream"):
+            proc = subprocess.run(["node", f"--max-old-space-size={engine.NODE_HEAP_MIB}", str(script),
+                                   mode, type_, "1000000"], check=True, capture_output=True, text=True, timeout=90)
+            results.append(json.loads(proc.stdout))
+        assert results[0]["hash"] == results[1]["hash"]
+        print("Production profile streaming benchmark "+json.dumps(dict(legacy=results[0],stream=results[1])))
+
+
 def run(count, distinct=3000):
     benchmark_audited_history_projections()
     benchmark_coverage_scopes()
@@ -644,6 +656,7 @@ def run(count, distinct=3000):
     benchmark_annual_stream()
     benchmark_packed_annual()
     benchmark_search_early_filter()
+    benchmark_profile_stream()
 
 
 

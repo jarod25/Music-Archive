@@ -1905,3 +1905,27 @@ def test_reused_import_metadata_preserves_all_rows_and_legacy_hashes(tmp_path, m
             outputs.append([tuple(row) for row in c.execute("SELECT * FROM plays ORDER BY id")])
         assert b"SECRET-DEVICE" not in main.DB.read_bytes()
     assert outputs[0] == outputs[1]
+
+
+def test_profile_stream_bounds_and_reference(client, monkeypatch):
+    from app.analysis_key import analysis_params
+    from datetime import datetime, timezone, timedelta
+    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    rows = [event((start + timedelta(days=i*3)).isoformat(), i%13*1000, "Track "+str(i%37), spotify_track_uri="spotify:track:"+str(i%37)) for i in range(600)]
+    assert upload(client, "history.json", json.dumps(rows)).status_code == 200
+    original = main.run_analysis
+    calls = []
+    def capture(*args, **kwargs):
+        calls.append(kwargs.get("profile_stream_safe", False))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(main, "run_analysis", capture)
+    for zone in ("UTC", "Asia/Tokyo", "Europe/Paris"):
+        for mode, types in (("eras", ("eras", "transitions", "drift")), ("dna", ("years", "persistent", "movement"))):
+            for type_ in types:
+                params = analysis_params("musical-profile", mode=mode, type=type_, tz=zone)
+                assert main._calculate_analysis(params) == main._calculate_analysis(params, stream_profiles=False)
+                assert calls[-2:] == [True, False]
+    assert upload(client, "extreme.json", json.dumps([event("9999-12-30T00:00:00Z", 1000)])).status_code == 200
+    params = analysis_params("musical-profile", mode="eras", type="transitions")
+    assert main._calculate_analysis(params) == main._calculate_analysis(params, stream_profiles=False)
+    assert calls[-2:] == [False, False]

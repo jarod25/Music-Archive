@@ -42,7 +42,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.125", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.126", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -805,7 +805,7 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
-def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True):
+def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
@@ -827,6 +827,12 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True):
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
         with connect() as c:
+            profile_stream_safe = False
+            if kind == "musical-profile" and normalized_clock and stream_profiles:
+                # The indexed bounds and streamed rows must share a read snapshot.
+                c.execute("BEGIN")
+                first, last = history_bounds(c)
+                profile_stream_safe = bool(first and last and first >= "1970-01-01" and last < "9998-01-01")
             columns, packed = _history_row_layout(c, params, narrow_history)
             clause, args = "", ()
             if kind == "entity":
@@ -857,7 +863,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True):
                         yield (public_timestamp(r[0]), *r[1:])
             try:
                 return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed,
-                                    normalized_timestamps=normalized_clock)
+                                    normalized_timestamps=normalized_clock, profile_stream_safe=profile_stream_safe)
             finally:
                 cursor.close()
 

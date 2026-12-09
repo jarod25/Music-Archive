@@ -5,6 +5,7 @@ import {playlistLabel} from "./playlist-name.js";
 import {releaseDecade,chronological,consumeResearch} from "./research.js";
 import {observedOrder} from "./observed-order.js";
 import {researchPage} from "./research-paging.js";
+import {orderedYearSweep} from "./ordered-year.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
 const identity=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
@@ -31,14 +32,81 @@ function summary(b){
     return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
 }
 const paginate=researchPage;
+// Segmentation and drift need at most two prior months. Transition/drift
+// requests only expose the number of eras, not their aggregate contents.
+function eraAccumulator(params,tracksByMonth,reuseTracks,demandedOnly){
+        const countOnly=demandedOnly&&(params.type==="transitions"||params.type==="drift");
+        const transitions=[],eras=[],drift=[];let current=null,previous=null,older=null,sparse=0,qualifiedMonths=0,unknownMonths=0,observed=0,eraCount=0;
+        function finish(){if(current){eraCount++;if(countOnly){current=null;return;}const tracks=[];const order=(a,b)=>b.ms-a.ms||cmp(a.id,b.id);for(const r of current.tracks.values()){if(tracks.length<5||order(r,tracks.at(-1))<0){tracks.push(r);tracks.sort(order);if(tracks.length>5)tracks.pop();}}eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data),tracks});current=null;}}
+        function accept(m){
+            observed++;
+            if(params.type==="drift"&&older&&previous&&qualified(older)&&qualified(previous)&&qualified(m)&&monthIndex(m.label)-monthIndex(previous.label)===1&&monthIndex(previous.label)-monthIndex(older.label)===1){
+                const first=distance(older,previous),second=distance(previous,m),net=distance(older,m);
+                if(first>=MODERATE&&first<ABRUPT&&second>=MODERATE&&second<ABRUPT&&net>=ABRUPT)drift.push({from:older.label,through:previous.label,to:m.label,first,second,net});
+            }
+            const ok=qualified(m),gap=previous?monthIndex(m.label)-monthIndex(previous.label)-1:0;
+            if(gap>0)unknownMonths+=gap;
+            const score=previous&&gap===0&&ok&&qualified(previous)?distance(previous,m):null;
+            const change=score===null?"unavailable":score>=ABRUPT?"abrupt":score>=MODERATE?"moderate":"stable";
+            if(previous)transitions.push({from:previous.label,to:m.label,missing_months:Math.max(0,gap),distance:score,change});
+            if(!ok){sparse++;finish();tracksByMonth.delete(m.label);older=params.type==="drift"?previous:null;previous=m;return;}
+            qualifiedMonths++;
+            if(!current||gap>0||score===null||change==="abrupt"){
+                finish();
+                current={start:m.label,end:m.label,months:0,reason:!previous?"first":gap>0?"gap":score===null?"sparse":change,data:countOnly?null:bucket(m.label),tracks:countOnly?null:new Map()};
+            }
+            current.end=m.label;current.months++;if(!countOnly)absorb(current.data,m);
+            if(countOnly){older=params.type==="drift"?previous:null;previous=m;return;}
+            const monthTracks=tracksByMonth.get(m.label);
+            // Monthly track records are privately owned by this reducer. Move
+            // the first map wholesale, then transfer new rows rather than clone.
+            // Keep chronological month order and addition order for exact ties.
+            if(reuseTracks&&monthTracks&&current.months===1)current.tracks=monthTracks;
+            else for(const [id,r] of monthTracks||[]){const old=current.tracks.get(id);if(old)old.ms+=r.ms;else current.tracks.set(id,reuseTracks?r:{...r});}
+            tracksByMonth.delete(m.label);older=params.type==="drift"?previous:null;previous=m;
+        }
+        return {accept,result(rules){
+            finish();
+            const selected=params.type==="transitions"?transitions:params.type==="drift"?drift:eras;
+            return {mode:"eras",observed_months:observed,qualified_months:qualifiedMonths,sparse_months:sparse,unobserved_months:unknownMonths,era_count:eraCount,transition_count:transitions.length,rules,...paginate(selected,params)};
+        }};
+}
+
 export function musicalProfile(events,params={},reuseTracks=true,normalized=false,demandedOnly=true){return consumeResearch(profileReducer(params,reuseTracks,normalized,demandedOnly),events);}
-export function* profileReducer(params={},reuseTracks=true,normalized=false,demandedOnly=true){
+export function* profileReducer(params={},reuseTracks=true,normalized=false,demandedOnly=true,chronologicalInput=false){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC",false,normalized);
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
     const months=new Map(),tracksByMonth=new Map(),representative=mode==="eras"&&params.type!=="transitions"&&params.type!=="drift";
+    // DNA uses only annual results; close safe local years while scanning,
+    // preserving the reference monthly addition order and floating-point sums.
+    const streamingDNA=mode==="dna"&&chronologicalInput&&normalized;
+    const yearGroups=new Map(),years=new Map();
+    function finalizeYear(group,year){const y=bucket(year);for(const m of [...group.values()].sort((a,b)=>cmp(a.label,b.label)))absorb(y,m);years.set(year,y);}
+    const advance=streamingDNA?orderedYearSweep(yearGroups,finalizeYear):null;
+    const eras=mode==="eras"?eraAccumulator(params,tracksByMonth,reuseTracks,demandedOnly):null;
+    // The bridge opts in only with ordered validated timestamps in a safe
+    // year interval, so local month labels cannot wrap at extended years.
+    const streamEras=!!eras&&chronologicalInput&&normalized;
+    let nextMonth="";
+    function closeMonths(ts){
+        if(!streamEras||ts<nextMonth)return;
+        const year=Number(ts.slice(0,4)),month=Number(ts.slice(5,7));
+        const prefix=ts.slice(0,7),edge=ts.slice(8,10)>="03";
+        const prior=month===1?String(year-1)+"-12":String(year)+"-"+String(month-1).padStart(2,"0");
+        const following=month===12?String(year+1)+"-01":String(year)+"-"+String(month+1).padStart(2,"0");
+        // Source and destination offsets are each <24 hours.
+        const before=edge?prefix:prior;
+        nextMonth=edge?following+"-01":prefix+"-03";
+        for(const key of [...months.keys()].filter(k=>k<before).sort(cmp)){
+            eras.accept(months.get(key));months.delete(key);
+        }
+    }
     for(let e=yield;e!==null;e=yield)if(music(e)){
+        closeMonths(e.ts);
         const day=dayOf(e.ts),month=day.slice(0,7);
-        let b=months.get(month);if(!b){b=bucket(month);months.set(month,b);}
+        let target=months;
+        if(advance){advance(e.ts);const year=month.slice(0,4);target=yearGroups.get(year);if(!target){target=new Map();yearGroups.set(year,target);}}
+        let b=target.get(month);if(!b){b=bucket(month);target.set(month,b);}
         if(e.ms<=0)continue;
         b.events++;b.ms+=e.ms;
         if(e.artist){b.known_events++;b.known_ms+=e.ms;b.days.add(day);inc(b.artists,e.artist,e.ms);}
@@ -46,52 +114,19 @@ export function* profileReducer(params={},reuseTracks=true,normalized=false,dema
     }
     const ordered=[...months.values()].sort((a,b)=>cmp(a.label,b.label)),rules={min_known_events:MIN_EVENTS,min_known_days:MIN_DAYS,min_known_share:MIN_SHARE,moderate:MODERATE,abrupt:ABRUPT};
     if(mode==="eras"){
-        const rows=[],transitions=[],eras=[];let current=null,previous=null,sparse=0,qualifiedMonths=0,unknownMonths=0;
-        function finish(){if(current){const tracks=[];const order=(a,b)=>b.ms-a.ms||cmp(a.id,b.id);for(const r of current.tracks.values()){if(tracks.length<5||order(r,tracks.at(-1))<0){tracks.push(r);tracks.sort(order);if(tracks.length>5)tracks.pop();}}eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data),tracks});current=null;}}
-        for(const m of ordered){
-            const ok=qualified(m),gap=previous?monthIndex(m.label)-monthIndex(previous.label)-1:0;
-            if(gap>0)unknownMonths+=gap;
-            const score=previous&&gap===0&&ok&&qualified(previous)?distance(previous,m):null;
-            const change=score===null?"unavailable":score>=ABRUPT?"abrupt":score>=MODERATE?"moderate":"stable";
-            if(previous)transitions.push({from:previous.label,to:m.label,missing_months:Math.max(0,gap),distance:score,change});
-            if(!ok){sparse++;finish();if(reuseTracks)tracksByMonth.delete(m.label);previous=m;continue;}
-            qualifiedMonths++;
-            if(!current||gap>0||score===null||change==="abrupt"){
-                finish();
-                current={start:m.label,end:m.label,months:0,reason:!previous?"first":gap>0?"gap":score===null?"sparse":change,data:bucket(m.label),tracks:new Map()};
-            }
-            current.end=m.label;current.months++;absorb(current.data,m);
-            const monthTracks=tracksByMonth.get(m.label);
-            // Monthly track records are privately owned by this reducer. Move
-            // the first map wholesale, then transfer new rows rather than clone.
-            // Keep chronological month order and addition order for exact ties.
-            if(reuseTracks&&monthTracks&&current.months===1)current.tracks=monthTracks;
-            else for(const [id,r] of monthTracks||[]){const old=current.tracks.get(id);if(old)old.ms+=r.ms;else current.tracks.set(id,reuseTracks?r:{...r});}
-            tracksByMonth.delete(m.label);previous=m;
-        }
-        finish();
-        // Page eras and transitions independently using the same offset; no full month catalog sent.
-        const useTransitions=params.type==="transitions";
-        // Fixed three-month windows: two moderate adjacent shifts plus a large net shift.
-        // This is a drift signal, not an inferred genre or a second segmentation algorithm.
-        const drift=[];
-        if(params.type==="drift")for(let i=2;i<ordered.length;i++){
-            const [a,b,c]=ordered.slice(i-2,i+1);if(!qualified(a)||!qualified(b)||!qualified(c)||monthIndex(c.label)-monthIndex(b.label)!==1||monthIndex(b.label)-monthIndex(a.label)!==1)continue;
-            const first=distance(a,b),second=distance(b,c),net=distance(a,c);
-            if(first>=MODERATE&&first<ABRUPT&&second>=MODERATE&&second<ABRUPT&&net>=ABRUPT)drift.push({from:a.label,through:b.label,to:c.label,first,second,net});
-        }
-        const selected=useTransitions?transitions:params.type==="drift"?drift:eras;
-        return {mode,observed_months:ordered.length,qualified_months:qualifiedMonths,sparse_months:sparse,unobserved_months:unknownMonths,era_count:eras.length,transition_count:transitions.length,rules,...paginate(selected,params)};
+        for(const m of ordered)eras.accept(m);
+        return eras.result(rules);
     }
-    const years=new Map();
+    if(advance)for(const [year,group] of yearGroups)finalizeYear(group,year);
     for(const m of ordered){
         const year=m.label.slice(0,4);let y=years.get(year);if(!y){y=bucket(year);years.set(year,y);}absorb(y,m);
     }
-    const qualifiedYears=[...years.values()].filter(qualified),presence=new Map(),profiles=[];
+    const yearRows=advance?[...years.values()].sort((a,b)=>cmp(a.label,b.label)):[...years.values()];
+    const qualifiedYears=yearRows.filter(qualified),presence=new Map(),profiles=[];
     const wantPersistent=params.type==="persistent",wantMovement=params.type==="movement";
     const wantProfiles=!wantPersistent&&!wantMovement;
     let previous=null;
-    for(const y of years.values()){
+    for(const y of yearRows){
         const profile=summary(y),score=previous&&Number(y.label)===Number(previous.label)+1&&qualified(previous)&&profile.qualified?distance(previous,y):null;
         if(!demandedOnly||wantProfiles)profiles.push({year:y.label,...profile,previous_distance:score});
         if(profile.qualified){
