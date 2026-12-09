@@ -101,10 +101,60 @@ def main():
             page.locator("#files").set_input_files({"name": "history.json", "mimeType": "application/json", "buffer": history})
             page.get_by_role("button", name="Import selected files").click()
             expect(page.locator("#status")).to_contain_text("1 new events", timeout=20000)
-            page.on("dialog", lambda d: d.accept())
-            page.get_by_role("button", name="Publish public archive").click()
-            expect(page.locator("#publication-status")).to_contain_text("Archive published: 1 events", timeout=20000)
+            publish = page.get_by_role("button", name="Publish public archive")
+            restore = page.get_by_role("button", name="Restore previous public archive")
+            refresh = page.get_by_role("button", name="Refresh public statistics")
+            publication_status = page.locator("#publication-status")
+            expect(publish).to_be_enabled()
+            expect(restore).to_be_disabled()
+            expect(refresh).to_be_disabled()
+            assert httpx.get(prod + "/api/stats").status_code == 503
+
+            page.once("dialog", lambda d: d.dismiss())
+            publish.click()
+            assert httpx.get(prod + "/api/stats").status_code == 503
+            expect(publication_status).to_be_empty()
+
+            page.once("dialog", lambda d: d.accept())
+            publish.click()
+            expect(publication_status).to_contain_text("Archive published: 1 events", timeout=20000)
             assert httpx.get(prod + "/api/stats").json()["events"] == 1
+            expect(restore).to_be_disabled()
+            expect(refresh).to_be_enabled()
+
+            # A subsequent import must not mutate the public generation.
+            updated = json.loads(history)
+            updated[0]["ts"] = "2024-01-02T00:00:00Z"
+            page.locator("#files").set_input_files({"name": "second.json", "mimeType": "application/json",
+                                                   "buffer": json.dumps(updated).encode()})
+            page.get_by_role("button", name="Import selected files").click()
+            expect(page.locator("#status")).to_contain_text("second.json:", timeout=20000)
+            expect(page.locator("#status")).to_contain_text("1 new events")
+            assert context.request.get(admin + "/api/stats").json()["events"] == 2
+            assert httpx.get(prod + "/api/stats").json()["events"] == 1
+
+            page.once("dialog", lambda d: d.accept())
+            publish.click()
+            expect(publication_status).to_contain_text("Archive published: 2 events", timeout=20000)
+            assert httpx.get(prod + "/api/stats").json()["events"] == 2
+            expect(restore).to_be_enabled()
+
+            page.once("dialog", lambda d: d.dismiss())
+            restore.click()
+            assert httpx.get(prod + "/api/stats").json()["events"] == 2
+            page.once("dialog", lambda d: d.accept())
+            restore.click()
+            expect(publication_status).to_contain_text("Public archive restored: 1 events", timeout=20000)
+            assert httpx.get(prod + "/api/stats").json()["events"] == 1
+            assert context.request.get(admin + "/api/stats").json()["events"] == 2
+
+            # Refresh precomputations on the restored public generation only.
+            expect(refresh).to_be_enabled()
+            page.once("dialog", lambda d: d.accept())
+            refresh.click()
+            expect(publication_status).to_contain_text("Statistics prepared:", timeout=120000)
+            assert httpx.get(prod + "/api/stats").json()["events"] == 1
+            assert context.request.get(admin + "/api/stats").json()["events"] == 2
             # Cookies are scoped to host, not TCP port. Keep the synthetic
             # public visitor in a separate context on this loopback host.
             visitor_context = browser.new_context(locale="en-US")
