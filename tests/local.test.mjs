@@ -128,7 +128,7 @@ test("ranking movement uses complete ranks and distinguishes top entries from un
     assert.equal(tz.b.plays,1);
 });
 
-import {annualRankingHistory} from "../app/static/analytics.js";
+import {annualRankingHistory,annualRankingReducer} from "../app/static/analytics.js";
 test("annual rank history, streaks, returns, full ranks and missing years",()=>{
     const e=(artist,y,ms)=>({ts:y+"-06-01T00:00:00.000Z",ms,artist,title:"Song",uri:"spotify:track:"+artist,album:"Album"});
     const events=[e("A",2020,1000),e("A",2021,2000),e("B",2021,2000),...Array.from({length:15},(_,i)=>e("Other "+i,2022,1000+i)),e("A",2022,100),e("A",2024,2000),e("B",2024,1000),e("A",2026,1000)];
@@ -2585,6 +2585,68 @@ test("ordered annual research releases only immutable years and retains extreme 
         }
         for(const p of [{tz},{tz,year:"2020",since:"2018-01-01",until:"2025-01-01"}]){
             assert.deepEqual(run(historyReducer([],p,true,true)),run(historyReducer([],p,true,false)));
+        }
+    }
+});
+
+
+test("packed annual ranking counters preserve exact ranking, metadata, search and timelines",()=>{
+    const events=[];
+    for(let year=2016;year<=2026;year++){
+        if(year===2020)continue;
+        for(let i=0;i<240;i++){
+            const id=i%53;
+            events.push({ts:new Date(Date.UTC(year,0,1)+i*1800000).toISOString(),
+                         uri:i%11?"spotify:track:"+id:null,title:i%3?"Track "+id:"🎵 "+id,
+                         artist:i%7?"Artist "+i%17:null,album:i%5?"Album "+i%13:null,
+                         ms:i%19===0?0:i%3===0?Number.MAX_SAFE_INTEGER:1000+i%7});
+        }
+    }
+    events.reverse(); // ranking reducer does not require chronological input
+    function run(params,packed,scoped=true,bounded=true){
+        const reducer=annualRankingReducer(params,scoped,bounded,true,packed);
+        reducer.next();for(const event of events)reducer.next(event);return reducer.next(null).value;
+    }
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris"]){
+        for(const type of ["tracks","artists","albums"]){
+            for(const metric of ["ms","plays"]){
+                const common={kind:"ranking-history",tz,type,metric,limit:10,from_year:2018,to_year:2025};
+                const entity=type==="tracks"?"spotify:track:1":type==="artists"?"Artist 1":JSON.stringify(["Artist 1","Album 1"]);
+                for(const variant of [{scope:"top"},{scope:"all",entity,q:"Artist",offset:10},{scope:"all",sort:"returns"},{scope:"all",sort:"share"}]){
+                    const p={...common,...variant};
+                    assert.deepEqual(run(p,true),run(p,false));
+                }
+                assert.deepEqual(run(common,true,false,false),run(common,false,false,false));
+            }
+        }
+        const multi={kind:"multi-artists",type:"artists",tz,selected:JSON.stringify(["Artist 1","Artist 2","Missing"]),q:"Artist",limit:10};
+        assert.deepEqual(run(multi,true),run(multi,false));
+    }
+});
+
+
+test("search rejects nonmatches before constructing identities without changing detail or ranking",()=>{
+    const events=[];
+    for(let i=0;i<600;i++){
+        events.push({uri:i%7?"spotify:track:"+i%83:null,title:i%13?"Été_"+i%83:"曲 🎵",
+                     artist:i%11?"Artist "+i%17:null,album:i%5?"Album "+i%23:null,
+                     ms:i%19?1000+i%5:0,artwork:i%3?"https://i.scdn.co/image/abc123":null});
+    }
+    events.push({uri:null,title:"a\u0000b",artist:"c",album:"x",ms:7},{uri:null,title:"a",artist:"b\u0000c",album:"x",ms:9});
+    const playlists=[{id:1,name:"Été_2024",tracks:events.slice(0,80)},{id:2,name:"曲",display_name:"Custom",tracks:events.slice(30,110)}];
+    for(const type of ["all","artists","tracks","albums","playlists"]){
+        for(const q of ["ete","Artist 1","曲","album 2","no match","a b",""]){
+            for(const offset of [0,25,4100]){
+                const p={type,q,offset};
+                assert.deepEqual(archiveSearch(playlists,events,p,true,true),archiveSearch(playlists,events,p,true,false));
+            }
+        }
+    }
+    const selected=JSON.stringify(["tracks","spotify:track:1"]);
+    for(const entity of [selected,'[ "tracks", "spotify:track:1" ]','{"0":"tracks"}',"invalid"]){
+        for(const type of ["all","albums","playlists"]){
+            const p={type,q:"not found",entity};
+            assert.deepEqual(archiveSearch(playlists,events,p,true,true),archiveSearch(playlists,events,p,true,false));
         }
     }
 });

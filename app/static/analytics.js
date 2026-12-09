@@ -1,5 +1,6 @@
 import {localClock} from "./clock.js";
 import {orderedYearSweep} from "./ordered-year.js";
+import {PackedAnnualItems} from "./packed-annual.js";
 import {stableBestRows} from "./best-rows.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
@@ -212,8 +213,8 @@ export function* rankingComparisonReducer(params={},windowScope=true,normalized=
 // Annual rankings are calculated from all positive-duration events, before any top-N truncation.
 // A gap without observations never establishes an exit or a return on its own.
 const orderedText=(a,b)=>a<b?-1:a>b?1:0;
-export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries),events);}
-export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false){
+export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true,normalized=false){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries,normalized,normalized),events);}
+export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false,compactItems=false){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
     const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
@@ -227,7 +228,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         const day=dayOf(e.ts);
         if(!first||day<first)first=day;if(!last||day>last)last=day;
         const year=Number(day.slice(0,4));
-        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:!scoped||year>=lower&&year<=upper?new Map():null,first:day,last:day});
+        if(!annual.has(year))annual.set(year,{year,ms:0,plays:0,items:!scoped||year>=lower&&year<=upper?(compactItems?new PackedAnnualItems():new Map()):null,first:day,last:day});
         const p=annual.get(year);
         if(day<p.first)p.first=day;if(day>p.last)p.last=day;
         if(e.ms<=0)continue;
@@ -235,10 +236,17 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         const id=type==="artists"?artist:type==="tracks"?(e.uri||JSON.stringify([artist,e.title])):JSON.stringify([artist,album]);
         const name=type==="artists"?artist:type==="tracks"?e.title:album;
         const existing=catalog.get(id);
-        if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||"")))catalog.set(id,{id,name,artist:type==="artists"?null:artist});
+        // Reuse the catalog's canonical string in every year to avoid
+        // retaining a newly constructed identity string for each year.
+        const canonicalId=compactItems?(existing?.id??id):id;
+        if(!existing||name<existing.name||(name===existing.name&&type!=="artists"&&artist<(existing.artist||"")))catalog.set(id,{id:canonicalId,name,artist:type==="artists"?null:artist});
         if(!p.items)continue;
-        let r=p.items.get(id);if(!r){r={id,ms:0,plays:0};p.items.set(id,r);}
-        r.ms+=e.ms;r.plays++;if(!scopeAggregates)p.items.set(id,r);p.ms+=e.ms;p.plays++;
+        if(compactItems)p.items.add(canonicalId,e.ms);
+        else{
+            let r=p.items.get(id);if(!r){r={id,ms:0,plays:0};p.items.set(id,r);}
+            r.ms+=e.ms;r.plays++;if(!scopeAggregates)p.items.set(id,r);
+        }
+        p.ms+=e.ms;p.plays++;
     }
     const available=[...annual.keys()].sort((a,b)=>a-b);
     if(!available.length)return {years:[],rows:[],total:0,offset:0,detail:null,coverage_start:null,coverage_end:null};
@@ -248,8 +256,11 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
     for(let year=start;year<=end;year++){
         const p=annual.get(year);
         if(p?.plays){
-            const ranked=[...p.items.values()].sort((a,b)=>b[metric]-a[metric]||orderedText(catalog.get(a.id).name,catalog.get(b.id).name)||orderedText(a.id,b.id));
-            ranked.forEach((r,i)=>{r.rank=i+1;if(i<limit)candidates.add(r.id);});
+            if(compactItems)p.items.rank(metric,catalog,orderedText,limit,candidates);
+            else{
+                const ranked=[...p.items.values()].sort((a,b)=>b[metric]-a[metric]||orderedText(catalog.get(a.id).name,catalog.get(b.id).name)||orderedText(a.id,b.id));
+                ranked.forEach((r,i)=>{r.rank=i+1;if(i<limit)candidates.add(r.id);});
+            }
         }
         years.push({year,observed:!!p?.plays,ms:p?.ms||0,plays:p?.plays||0,distinct:p?.items?.size||0,
             first:p?.first||null,last:p?.last||null,boundary:!first||year<=Number(first.slice(0,4))||year>=Number(last.slice(0,4))});
@@ -263,9 +274,17 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
         let best=null,topYears=0,longest=0,current=0,returns=0,everTop=false,observedExit=false,previous=null,firstTop=null,lastTop=null,peakShare=0,totalMs=0,heardYears=0;
         const timeline=[];
         for(const y of years){
-            const r=annual.get(y.year)?.items?.get(id),rank=r?.rank??null,top=rank!==null&&rank<=limit;
-            const share=y.observed?(r?.ms||0)/y.ms:null;
-            if(r){heardYears++;totalMs+=r.ms;if(best===null||rank<best)best=rank;}
+            const items=annual.get(y.year)?.items;
+            let rank=null,rowMs=0,rowPlays=0,heard=false;
+            if(compactItems){
+                const slot=items?.slots.get(id);
+                if(slot!==undefined){heard=true;rank=items.ranks?.[slot]??null;rowMs=items.values[slot*2];rowPlays=items.values[slot*2+1];}
+            }else{
+                const r=items?.get(id);
+                if(r){heard=true;rank=r.rank??null;rowMs=r.ms;rowPlays=r.plays;}
+            }
+            const top=rank!==null&&rank<=limit,share=y.observed?(rowMs||0)/y.ms:null;
+            if(heard){heardYears++;totalMs+=rowMs;if(best===null||rank<best)best=rank;}
             if(share!==null)peakShare=Math.max(peakShare,share);
             let status="unobserved";
             if(y.observed){
@@ -283,7 +302,7 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
                 }
             }else current=0;
             const delta=y.observed&&previous?.observed&&rank!==null&&previous.rank!==null?previous.rank-rank:null;
-            if(withTimeline)timeline.push({year:y.year,rank,ms:y.observed?(r?.ms||0):null,plays:y.observed?(r?.plays||0):null,share,top,status,delta});
+            if(withTimeline)timeline.push({year:y.year,rank,ms:y.observed?(rowMs||0):null,plays:y.observed?(rowPlays||0):null,share,top,status,delta});
             previous={observed:y.observed,rank,top};
         }
         return {...item,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
@@ -520,8 +539,8 @@ export function analysis(playlists,events,params={},notes={},normalized=false){
         case "history":return historyAnalysis(events,playlists,params,normalized);
         case "entity":return entityAnalysis(events,params);
         case "ranking-comparison":return rankingComparison(events,params);
-        case "ranking-history":return annualRankingHistory(events,params);
-        case "multi-artists":return annualRankingHistory(events,{...params,type:"artists"});
+        case "ranking-history":return annualRankingHistory(events,params,true,true,normalized);
+        case "multi-artists":return annualRankingHistory(events,{...params,type:"artists"},true,true,normalized);
         case "search":return archiveSearch(playlists,events,params);
         case "recap":return recap(events,params);
         case "decades":return listeningDecades(playlists,events,params);

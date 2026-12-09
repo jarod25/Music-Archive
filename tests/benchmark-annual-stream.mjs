@@ -1,6 +1,7 @@
 // Each run is a fresh process for independent maximum RSS.
 import {createHash} from "node:crypto";
 import {performance} from "node:perf_hooks";
+import {peakRss} from "./node-peak-rss.cjs";
 import {historyReducer} from "../app/static/analytics.js";
 import {concentrationReducer} from "../app/static/concentration.js";
 import {lifecycleReducer} from "../app/static/lifecycle.js";
@@ -17,6 +18,7 @@ for(let i=0;i<count;i++){
         uri:"spotify:track:"+id,title:"Track "+id,artist:"Artist "+id%10000,ms:i%13?1000+id:0});
 }
 const result=reducer.next(null).value,usage=process.cpuUsage(cpu);
-console.log(JSON.stringify({kind,mode,count,elapsed_ms:Math.round(performance.now()-start),
-    cpu_ms:Math.round((usage.user+usage.system)/1000),max_rss_kib:process.resourceUsage().maxRSS,
-    hash:createHash("sha256").update(JSON.stringify(result)).digest("hex")}));
+const elapsed=performance.now()-start,digest=createHash("sha256").update(JSON.stringify(result)).digest("hex");
+console.log(JSON.stringify({kind,mode,count,elapsed_ms:Math.round(elapsed),
+    cpu_ms:Math.round((usage.user+usage.system)/1000),...peakRss(),
+    hash:digest}));

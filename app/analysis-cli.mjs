@@ -13,8 +13,8 @@ function reducerFor(h){
     switch(p.kind){
         case "entity":return entityReducer(p,normalized);
         case "ranking-comparison":return rankingComparisonReducer(p,true,normalized);
-        case "ranking-history":return annualRankingReducer(p,true,true,normalized);
-        case "multi-artists":return annualRankingReducer({...p,type:"artists"},true,true,normalized);
+        case "ranking-history":return annualRankingReducer(p,true,true,normalized,normalized);
+        case "multi-artists":return annualRankingReducer({...p,type:"artists"},true,true,normalized,normalized);
         case "search":return searchReducer(c,p);
         case "recap":return recapReducer(p,normalized);
         case "decades":return decadesReducer(c,p,normalized);

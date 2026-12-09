@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.125 — Compact ranking and optional offline analyses
+
+- Pack annual ranking counters in typed arrays and reuse canonical identities for validated history streams.
+- Optionally precompute a fixed set of exact analysis responses offline, with strict revision/runtime validation and live fallback.
+- Reuse the import JSON encoder and bounded platform classification cache without changing fingerprints.
+- Reject nonmatching search metadata before constructing identity JSON when no detail is selected.
+- Measure Linux executable peak RSS via VmHWM and profile individual production benchmark endpoints; retain explicitly labeled legacy metrics.
+- Add exact parity tests and paired benchmarks for these changes.
+
 ## 0.7.124 — bounded annual research state
 
 - Finalize immutable annual buckets during validated ordered history scans for history, lifecycle and concentration; retain exact global aggregates and conservative timezone boundaries.

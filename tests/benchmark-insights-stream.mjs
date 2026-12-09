@@ -2,6 +2,7 @@
 // for meaningful per-process peak RSS; no synthetic results are accepted.
 import {createHash} from "node:crypto";
 import {performance} from "node:perf_hooks";
+import {peakRss} from "./node-peak-rss.cjs";
 import {insightsReducer} from "../app/static/analytics.js";
 
 const mode=process.argv[2],count=Number(process.argv[3]||2000000);
@@ -16,7 +17,7 @@ for(let i=0;i<count;i++){
         ms:i%13?1000+id:0,shuffle:i%2,platform:"android"});
 }
 const result=reducer.next(null).value,usage=process.cpuUsage(cpu);
-const elapsed=performance.now()-start;
+const elapsed=performance.now()-start,digest=createHash("sha256").update(JSON.stringify(result)).digest("hex");
 console.log(JSON.stringify({mode,count,elapsed_ms:Math.round(elapsed),cpu_ms:Math.round((usage.user+usage.system)/1000),
-    max_rss_kib:process.resourceUsage().maxRSS,hash:createHash("sha256").update(JSON.stringify(result)).digest("hex"),
+    ...peakRss(),hash:digest,
     months:result.months.length}));

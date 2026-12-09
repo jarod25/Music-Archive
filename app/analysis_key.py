@@ -29,3 +29,23 @@ def semantic_analysis_params(params):
     if kind == "archaeology":
         result["mode"] = result.get("mode") or "rediscovered"
     return result
+
+
+def analysis_params(kind, **overrides):
+    """Shared defaults for validated HTTP arguments and offline preparation."""
+    params = dict(kind=kind, year="all", tz="UTC", until="", since="", id="", a="", b="", mode="", q="", offset=0,
+                  type="", entity="", metric="ms", limit=None, start_a="", end_a="", start_b="", end_b="",
+                  from_year="", to_year="", sort="best", scope="top", selected="")
+    params.update(overrides)
+    params["type"] = params["type"] or ("all" if kind == "search" else "artists" if kind in ("ranking-comparison", "ranking-history") else "")
+    if params["limit"] is None:
+        params["limit"] = 5 if kind == "recap" else 180 if kind == "archaeology" else 25
+    return params
+
+
+def planned_analysis_key(params):
+    from .research_paging import plan_page
+    plan = plan_page(params["kind"], params["offset"])
+    if plan:
+        params = dict(params, offset=plan[1], _page_size=plan[2])
+    return tuple(sorted(semantic_analysis_params(params).items())), plan

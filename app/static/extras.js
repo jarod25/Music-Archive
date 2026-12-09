@@ -17,8 +17,8 @@ function range(params,normalized=false){
     if(!valid(start)||!valid(end)||start>end)throw Error("Choose valid start and end dates.");
     return {start,end,dayOf:dateKey(tz,false,normalized)};
 }
-export function archiveSearch(playlists,events,params={},optimized=true){return consumeResearch(searchReducer(playlists,params,optimized),events);}
-export function* searchReducer(playlists,params={},optimized=true){
+export function archiveSearch(playlists,events,params={},optimized=true,earlyFilter=true){return consumeResearch(searchReducer(playlists,params,optimized,earlyFilter),events);}
+export function* searchReducer(playlists,params={},optimized=true,earlyFilter=true){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
     if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:25,detail:null};}
@@ -32,11 +32,16 @@ export function* searchReducer(playlists,params={},optimized=true){
         if(matchCache.size<25000)matchCache.set(k,ok);
         return ok;
     };
-    function add(type,id,name,artist,source,ms=0,playlist=null,art=null){
+    // A request with no selected detail cannot match a canonical JSON key
+    // via its empty entity string. Reject nonmatching metadata before building
+    // identities, without changing match-cache order or selected-detail rules.
+    const fastReject=optimized&&earlyFilter&&!selected;
+    function add(type,id,name,artist,source,ms=0,playlist=null,art=null,matched=false){
         if(!name)return;
         if(!includes(type))return;
+        if(fastReject&&!matched&&!matches(name,artist))return;
         const key=JSON.stringify([type,id]);
-        if(key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
+        if(!fastReject&&key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
         let r=catalog.get(key);
         if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:optimized?null:new Map(),artwork:null};catalog.set(key,r);}
         if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
@@ -46,8 +51,8 @@ export function* searchReducer(playlists,params={},optimized=true){
     function track(t,source,p=null){
         const artist=t.artist||"Unknown artist",album=t.album||"Unknown album";
         if(includes("artists"))add("artists",artist,artist,null,source,t.ms||0,p);
-        if(includes("tracks"))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork);
-        if(includes("albums"))add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork);
+        if(includes("tracks")&&(!fastReject||t.title&&matches(t.title,artist)))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork,fastReject);
+        if(includes("albums")&&(!fastReject||matches(album,artist)))add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork,fastReject);
     }
     for(const p of playlists){
         add("playlists",String(p.id),labels.get(p.id),null,"library",0,p);
