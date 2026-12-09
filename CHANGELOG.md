@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.8 — reuse annual pages and narrow local quality transport
+
+- Reuse bounded 100-row annual ranking blocks without changing public 25-row pagination.
+- Keep full event quality counts in Python, transfer only observed-hour coverage for audited Tokyo/Paris dates, and fall back for unsupported data.
+
 ## 0.8.7 — streamline annual ranking summaries
 
 - Avoid temporary per-year summary objects and defer full summaries for alphabetically ordered all-identity pages.

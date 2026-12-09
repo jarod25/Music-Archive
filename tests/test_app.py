@@ -2092,6 +2092,7 @@ def test_audited_collection_projections_preserve_exact_reducers(client, monkeypa
 def test_core_analysis_semantic_keys_preserve_validated_fields(client, monkeypatch):
     import sqlite3
     from app.analysis_key import analysis_params, planned_analysis_key
+    from app.research_paging import project_page
     rows = [event(f"2024-01-{i%28+1:02}T00:00:00Z", i*1000, "Track "+str(i%7),
                   spotify_track_uri="spotify:track:"+str(i%7), master_metadata_album_album_name="Album")
             for i in range(1,80)]
@@ -2115,10 +2116,12 @@ def test_core_analysis_semantic_keys_preserve_validated_fields(client, monkeypat
     for kind, required, ignored in cases:
         a = analysis_params(kind, **required)
         b = {**a, **ignored}
-        ka, _ = planned_analysis_key(a)
-        kb, _ = planned_analysis_key(b)
-        assert ka == kb
-        assert original(a) == original(b) == original(dict(ka))
+        ka, pa = planned_analysis_key(a)
+        kb, pb = planned_analysis_key(b)
+        assert ka == kb and pa == pb
+        internal = original(dict(ka))
+        public = project_page(internal, pa) if pa else internal
+        assert original(a) == original(b) == public
     calls = []
     def counted(params):
         calls.append(params)

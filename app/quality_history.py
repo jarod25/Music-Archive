@@ -1,14 +1,21 @@
-"""Exact UTC history quality counts without transporting every row to Node."""
+"""Exact quality counts and bounded local-clock coverage sampling."""
 from time import monotonic
 import subprocess
 
+MAX_QUALITY_HOURS = 65536
 
-def quality_history_utc(rows, timestamp, *, timeout=60):
-    # The shared JS reducer still owns collection metrics and non-UTC clocks.
+
+def quality_history_utc(rows, timestamp, *, timeout=60, sample_hours=False):
+    # The shared JS reducer owns collection metrics and non-UTC clocks.
+    # Tokyo/Paris in 1970-2026 have whole-hour offsets and hour-aligned
+    # transitions (same audited interval as static/clock.js). For those
+    # zones, a real observed timestamp per UTC hour supplies exact coverage.
     # Preserve public_timestamp validation even for non-music observations.
     events = positive = spotify = local = artists = albums = shuffles = platforms = 0
     first = last = previous_day = None
     months = set()
+    hours = {} if sample_hours else None
+    previous_hour = None
     deadline = monotonic() + timeout
     for i, (ts, uri, artist, album, ms, shuffle, platform) in enumerate(rows):
         if i % 4096 == 0 and monotonic() >= deadline:
@@ -37,6 +44,17 @@ def quality_history_utc(rows, timestamp, *, timeout=60):
         albums += bool(album)
         shuffles += shuffle is not None
         platforms += bool(platform)
+        if hours is not None:
+            if len(stamp) != 24 or not stamp.endswith("Z") or not "1970-01-01" <= stamp < "2027-01-01":
+                return None
+            hour = stamp[:13]
+            if hour != previous_hour:
+                hours.setdefault(hour, stamp)
+                previous_hour = hour
+                # Bound temporary state; long/sparse histories use the shared bridge.
+                if len(hours) > MAX_QUALITY_HOURS:
+                    return None
+            continue
         day = stamp[:10]
         if day != previous_day:
             previous_day = day
@@ -47,6 +65,10 @@ def quality_history_utc(rows, timestamp, *, timeout=60):
                 last = day
     if monotonic() >= deadline:
         raise subprocess.TimeoutExpired("quality history", timeout)
+    counts = dict(events=events, positive=positive, spotify_uri=spotify, local_uri=local,
+                  artist=artists, album=albums, shuffle=shuffles, platform=platforms)
+    if hours is not None:
+        return counts, hours.values()
     observed = sorted(months)
     gaps, missing, gap_count = [], 0, 0
     def index(month):
@@ -58,7 +80,5 @@ def quality_history_utc(rows, timestamp, *, timeout=60):
             gap_count += 1
             if len(gaps) < 100:
                 gaps.append(dict(after=a, before=b, months=n))
-    return dict(history=dict(events=events, positive=positive, spotify_uri=spotify, local_uri=local,
-                             artist=artists, album=albums, shuffle=shuffles, platform=platforms,
-                             first=first, last=last),
+    return dict(history=dict(counts, first=first, last=last),
                 observed_months=len(observed), unobserved_months=missing, gaps=gaps, gap_count=gap_count)
