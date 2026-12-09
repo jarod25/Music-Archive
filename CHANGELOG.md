@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — edition parity
+
+- Align DEV musical profiles with chronological PROD traversal, reusing the existing order index.
+- Add optional local-only DEV/PROD API reconciliation over a private Spotify export and synthetic regression tests.
+
 ## 0.8.1 — responsive loading states and ranking reconciliation
 
 - Add inline analysis spinners and delayed sticky foreground loading feedback, including report preparation.

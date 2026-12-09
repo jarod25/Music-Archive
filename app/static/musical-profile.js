@@ -72,7 +72,7 @@ function eraAccumulator(params,tracksByMonth,reuseTracks,demandedOnly){
         }};
 }
 
-export function musicalProfile(events,params={},reuseTracks=true,normalized=false,demandedOnly=true){return consumeResearch(profileReducer(params,reuseTracks,normalized,demandedOnly),events);}
+export function musicalProfile(events,params={},reuseTracks=true,normalized=false,demandedOnly=true){return consumeResearch(profileReducer(params,reuseTracks,normalized,demandedOnly),chronological(events));}
 export function* profileReducer(params={},reuseTracks=true,normalized=false,demandedOnly=true,chronologicalInput=false){
     const mode=params.mode||"eras",dayOf=localClock(params.tz||"UTC",false,normalized);
     if(!["eras","dna"].includes(mode))throw Error("Invalid research selection.");
