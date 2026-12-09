@@ -2,6 +2,7 @@
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
 import {researchPage,rankedResearchPage} from "./research-paging.js";
+import {stableBestRows} from "./best-rows.js";
 const cmp=(a,b)=>a<b?-1:a>b?1:0,DAY=86400000;
 const key=t=>t.uri||JSON.stringify([t.artist||null,t.title]);
 const music=t=>!t.uri||t.uri.startsWith("spotify:track:")||t.uri.startsWith("spotify:local:");
@@ -86,33 +87,42 @@ export function genealogy(p,s={}){
         for(const t of a.tracks)if(music(t)){const id=key(t);if(seen.has(id))continue;seen.add(id);if(items.has(id)){shared++;members.set(id,(members.get(id)||0)+1);}}
         if(shared)relations.push({id:a.id,name:playlistLabel(a),shared,selected_coverage:shared/items.size,other_coverage:shared/seen.size,jaccard:shared/(items.size+seen.size-shared)});
     }
-    relations.sort((a,b)=>b.shared-a.shared||b.jaccard-a.jaccard||cmp(a.name,b.name)||a.id-b.id);
+    const topRelations=stableBestRows(relations,(a,b)=>b.shared-a.shared||b.jaccard-a.jaccard||cmp(a.name,b.name)||a.id-b.id,100);
     const mode=s.mode||"shared",q=norm(s.q);if(!["shared","exclusive"].includes(mode))throw Error("Invalid research selection.");
-    const rows=[];for(const [id,t] of items){const n=members.get(id)||0;if((mode==="shared"?n>0:n===0)&&search(t,q))rows.push({...t,collections:n+1});}
-    rows.sort((a,b)=>b.collections-a.collections||cmp(a.title,b.title)||cmp(a.id,b.id));
-    return {selected:{id:selected.id,name:playlistLabel(selected)},unique:items.size,exclusive:items.size-members.size,shared:members.size,relations:relations.slice(0,100),relation_count:relations.length,...page(rows,s)};
+    function* matching(){for(const [id,t] of items){const n=members.get(id)||0;if((mode==="shared"?n>0:n===0)&&search(t,q))yield {...t,collections:n+1};}}
+    return {selected:{id:selected.id,name:playlistLabel(selected)},unique:items.size,exclusive:items.size-members.size,shared:members.size,relations:topRelations,relation_count:relations.length,...rankedResearchPage(matching(),(a,b)=>b.collections-a.collections||cmp(a.title,b.title)||cmp(a.id,b.id),s)};
 }
 const suffix=/\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|[-–—]\s+([^()\[\]]+))\s*$/u;
 const variants=/\b(?:remix|mix|live|acoustic|instrumental|slowed|sped[\s-]*up|remaster(?:ed)?|radio edit|extended version|demo|version)\b/iu;
-function baseTitle(t){const m=suffix.exec(t);return m&&variants.test(m[1]||m[2]||m[3]||"")?(norm(t.slice(0,m.index))||norm(t)):norm(t);}
+function baseTitle(t,title){const m=suffix.exec(t);return m&&variants.test(m[1]||m[2]||m[3]||"")?(norm(t.slice(0,m.index))||title):title;}
 export function candidates(p,s={}){
-    const selected=scope(p,s),identities=catalog(selected),groups=new Map();
-    function add(reason,k,t){const gkey=JSON.stringify([reason,k]);let g=groups.get(gkey);if(!g){g={reason,key:gkey,ids:new Map()};groups.set(gkey,g);}const id=key(t);if(!g.ids.has(id))g.ids.set(id,{...row(t),isrc:isrc(t)});}
+    const selected=scope(p,s),identities=new Map(),groups=new Map();let repeated_identities=0;
+    // Most groups contain a single identity. Allocate their member map only
+    // upon a distinct collision; keep source references until results are needed.
+    function add(reason,k,id,t){
+        const gkey=JSON.stringify([reason,k]);let g=groups.get(gkey);
+        if(!g){groups.set(gkey,{reason,key:gkey,firstId:id,first:t,ids:null});return;}
+        if(g.ids){if(!g.ids.has(id))g.ids.set(id,t);}
+        else if(g.firstId!==id)g.ids=new Map([[g.firstId,g.first],[id,t]]);
+    }
     for(const a of selected)for(const t of a.tracks)if(music(t)){
+        const id=key(t),repeated=identities.get(id);
+        if(repeated===undefined)identities.set(id,false);
+        else if(!repeated){identities.set(id,true);repeated_identities++;}
         const artist=norm(t.artist),title=norm(t.title),code=isrc(t);
-        if(code)add("isrc",code,t);
-        if(artist&&title){add("metadata",JSON.stringify([artist,title]),t);add("family",JSON.stringify([artist,baseTitle(t.title)]),t);}
+        if(code)add("isrc",code,id,t);
+        if(artist&&title){add("metadata",JSON.stringify([artist,title]),id,t);add("family",JSON.stringify([artist,baseTitle(t.title,title)]),id,t);}
     }
     const mode=s.mode||"all",q=norm(s.q);if(!["all","isrc","metadata","family","local"].includes(mode))throw Error("Invalid research selection.");
-    const rows=[],counts={isrc:0,metadata:0,family:0,local:0};let repeated_identities=0;
-    for(const r of identities.values())if(r.entries>1)repeated_identities++;
+    const rows=[],counts={isrc:0,metadata:0,family:0,local:0};
     for(const g of groups.values()){
-        if(g.ids.size<2)continue;const members=[...g.ids.values()];
+        if(!g.ids)continue;const members=[...g.ids.values()];
         if(g.reason==="family"&&new Set(members.map(t=>norm(t.title))).size<2)continue;
         const local=members.some(t=>t.uri?.startsWith("spotify:local:"))&&members.some(t=>t.uri?.startsWith("spotify:track:"));
         counts[g.reason]++;if(local)counts.local++;
         if(mode!=="all"&&mode!==g.reason&&!(mode==="local"&&local)||q&&!members.some(t=>search(t,q)))continue;
-        members.sort((a,b)=>cmp(a.title,b.title)||cmp(a.id,b.id));rows.push({reason:g.reason,key:g.key,title:members[0].title,artist:members[0].artist,identities:members.length,local_match:local,members:members.slice(0,20)});
+        const publicMembers=members.map(t=>({...row(t),isrc:isrc(t)}));
+        publicMembers.sort((a,b)=>cmp(a.title,b.title)||cmp(a.id,b.id));rows.push({reason:g.reason,key:g.key,title:publicMembers[0].title,artist:publicMembers[0].artist,identities:publicMembers.length,local_match:local,members:publicMembers.slice(0,20)});
     }
     rows.sort((a,b)=>b.identities-a.identities||cmp(a.title,b.title)||cmp(a.key,b.key));
     return {identities:identities.size,repeated_identities,isrc_groups:counts.isrc,metadata_groups:counts.metadata,family_groups:counts.family,local_groups:counts.local,...page(rows,s)};

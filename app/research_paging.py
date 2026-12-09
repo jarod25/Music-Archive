@@ -1,5 +1,5 @@
 """Public 50-row pages projected from bounded internal cache blocks."""
-KINDS = frozenset(("collection-listening", "archaeology", "musical-profile", "classifications", "lifecycle", "time-machine", "concentration", "playlist-diversity"))
+KINDS = frozenset(("collection-listening", "genealogy", "track-candidates", "archaeology", "musical-profile", "classifications", "lifecycle", "time-machine", "concentration", "playlist-diversity"))
 PUBLIC_SIZE = 50
 BLOCK_SIZE = 200
 

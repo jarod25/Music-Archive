@@ -1081,7 +1081,7 @@ def test_semantic_production_cache_reuses_equivalent_requests(client, monkeypatc
     assert len(calls)==n+2
     assert client.get("/api/analysis?kind=concentration&mode=invalid").status_code==400
     assert client.get("/api/analysis?kind=quality&tz=Invalid/Zone").status_code==400
-    unknown={"kind":"library","q":"keep","year":"2024"}
+    unknown={"kind":"not-audited","q":"keep","year":"2024"}
     assert semantic_analysis_params(unknown)==unknown
 
 
@@ -2055,13 +2055,15 @@ def test_audited_collection_projections_preserve_exact_reducers(client, monkeypa
     for projection, fields in ENTRY_PROJECTIONS.items():
         projected = main._analytics_source(entry_projection=projection)["playlists"]
         assert projected == [{**p,"tracks":[{k:r[k] for k in fields} for r in p["tracks"]]} for p in full]
-    assert entry_projection_for(dict(kind="library")) is None
+    assert entry_projection_for(dict(kind="library")) == "library"
     assert entry_projection_for(dict(kind="classifications",mode="listening")) is None
     with sqlite3.connect(main.DB) as c:
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")
     monkeypatch.setattr(main,"MODE","prod")
-    options = [("similar",dict(id="1")),("history",dict(id="1")),("history",dict(id="01")),
+    options = [("library",{}),("library",dict(id="1")),("library",dict(id="01")),
+               ("compare",dict(a="1",b="2")),("compare",dict(a="1",b="2",mode="only_b")),
+               ("similar",dict(id="1")),("history",dict(id="1")),("history",dict(id="01")),
                ("quality",{}),("collection-listening",dict(mode="matched",id="1")),
                ("collection-listening",dict(mode="unobserved")),
                ("collection-listening",dict(mode="outside")),("genealogy",dict(id="1")),
@@ -2076,8 +2078,10 @@ def test_audited_collection_projections_preserve_exact_reducers(client, monkeypa
             assert main._calculate_analysis(params)==main._calculate_analysis(params,narrow_collections=False)
     with sqlite3.connect(main.DB) as c:
         c.execute("ALTER TABLE entries DROP COLUMN isrc")
-    for projection in ("quality","track-candidates"):
+        c.execute("ALTER TABLE entries DROP COLUMN album_uri")
+    for projection in ("quality","track-candidates","library","compare"):
         assert all(row["isrc"] is None for p in main._analytics_source(entry_projection=projection)["playlists"] for row in p["tracks"])
+    assert all(row["album_uri"] is None for p in main._analytics_source(entry_projection="library")["playlists"] for row in p["tracks"])
     with sqlite3.connect(main.DB) as c:
         assert "isrc" not in {r[1] for r in c.execute("PRAGMA table_info(entries)")}
 
@@ -2166,3 +2170,66 @@ def test_musical_profile_dev_prod_parity_for_unordered_history(client, monkeypat
         response=client.get("/api/"+path)
         assert response.status_code==200
         assert response.json()==expected,path
+
+
+def test_collection_cache_semantics_and_shared_slot(client, monkeypatch):
+    import sqlite3
+    from threading import BoundedSemaphore
+    for name, tracks in [("A", "spotify:track:1,One,X\nspotify:track:2,Two,X\n"), ("B", "spotify:track:1,One,X\n")]:
+        assert upload(client,name+".csv","Track URI,Track Name,Artist Name(s)\n"+tracks).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    monkeypatch.setattr(main,"ANALYSIS_SLOTS",BoundedSemaphore(1))
+    original=main._calculate_analysis
+    calls=[]
+    def counted(params):
+        calls.append(params)
+        return original(params)
+    monkeypatch.setattr(main,"_calculate_analysis",counted)
+    cases=[dict(kind="library",id="1"),dict(kind="similar",id="1"),dict(kind="compare",a="1",b="2")]
+    variants=[dict(tz="Asia/Tokyo",year="2025",q="ignored"),dict(tz="Europe/Paris",mode="ignored",offset=99),dict(tz="Asia/Tokyo",mode="fallback",offset=-1)]
+    def get(params):
+        return client.get("/api/analysis",params=params)
+    for case, variant in zip(cases,variants):
+        first=get(case);assert first.status_code==200
+        assert main.ANALYSIS_SLOTS.acquire(blocking=False)
+        try:
+            hit=get(dict(case,**variant));assert hit.status_code==200;assert hit.json()==first.json()
+            miss=get(dict(case,id="2")) if case["kind"]!="compare" else get(dict(case,mode="only_a"))
+            assert miss.status_code==503 and miss.headers["retry-after"]=="1"
+        finally:
+            main.ANALYSIS_SLOTS.release()
+    assert len(calls)==6 # three actual computations and three rejected cold misses
+    assert get(dict(cases[-1],mode="only_a")).status_code==200
+    assert get(dict(cases[-1],q="Two")).json()["results"]==0
+
+
+def test_collection_research_reuses_pages_and_ignores_unrelated_filters(client, monkeypatch):
+    import sqlite3
+    from app.analysis_key import analysis_params
+    rows = [(f"spotify:track:{i}", f"Track {i//2}", "Artist") for i in range(520)]
+    raw = "Track URI,Track Name,Artist Name(s)\n" + "\n".join(",".join(row) for row in rows)
+    for name in ("A.csv", "B.csv"):
+        assert upload(client,name,raw).status_code == 200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original=main._calculate_analysis
+    calls=[]
+    def counted(params):
+        calls.append((params["kind"],params["offset"],params.get("_page_size")))
+        return original(params)
+    monkeypatch.setattr(main,"_calculate_analysis",counted)
+    for kind, mode in (("genealogy","shared"),("track-candidates","all"),("collection-listening","unobserved")):
+        case=dict(kind=kind,id="1")
+        n=len(calls)
+        for offset in (0,50,150,175,200,-1):
+            query=dict(case,offset=offset,tz="Asia/Tokyo",year="2025",metric="plays")
+            if offset!=0: query["mode"]=mode
+            response=client.get("/api/analysis",params=query)
+            assert response.status_code==200
+            assert response.json()==original(analysis_params(**query))
+        assert calls[n:]==[(kind,0,200),(kind,175,50),(kind,200,200)]
+        assert client.get("/api/analysis",params=dict(case,mode=mode,q="missing")).json()["total"]==0
+        assert len(calls)==n+4

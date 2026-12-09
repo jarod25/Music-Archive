@@ -2745,3 +2745,61 @@ test("playlist comparisons retain exact identities, enriched page metadata and c
     const only=comparePlaylists(lists,{a:1,b:2,mode:"only_b",q:"Track 29"});assert.equal(only.results,10);
     assert.deepEqual(similarPlaylists(lists,{id:1}),[{id:2,name:"B",display_name:null,a:251,b:201,shared:151,only_a:100,only_b:50,similarity:151/301}]);
 });
+
+test("collection reducers enrich immutable tracks without materializing unused ISRC groups",()=>{
+    const track=(i,extra={})=>Object.freeze({uri:`spotify:track:${i}`,title:`Track ${i}`,artist:"Artist",album:null,duration:0,...extra});
+    const tracks=[];
+    for(let i=0;i<130;i++){
+        const isrc="USAAA"+String(i).padStart(7,"0");
+        tracks.push(track(i*2,{isrc}),track(i*2+1,{isrc}));
+    }
+    const original=tracks[0];
+    tracks.push(track(0,{isrc:original.isrc,album:"Enriched",duration:42,added:"2024-01-01"}));
+    const a={id:1,name:"A",tracks:Object.freeze(tracks)},b={id:2,name:"B",tracks:Object.freeze([original])};
+    const library=libraryAnalysis([a,b]);
+    assert.equal(library.version_count,130);assert.equal(library.versions.length,100);
+    assert.equal(library.versions[0].isrc,"USAAA0000000");
+    assert.equal(library.versions[99].isrc,"USAAA0000099");
+    assert.equal(library.versions[0].tracks[0].album,"Enriched");
+    assert.equal(library.versions[0].tracks[0].duration,42);
+    assert.equal(library.duration,42);assert.equal(original.album,null);assert.equal(original.duration,0);
+    assert.equal(comparePlaylists([a,b],{a:1,b:2}).tracks[0].album,"Enriched");
+    assert.equal(comparePlaylists([a,b],{a:1,b:2,mode:"only_b"}).results,0);
+});
+
+test("bounded library and similarity lists preserve stable cutoff ties",()=>{
+    const tracks=Array.from({length:160},(_,i)=>({uri:`spotify:track:${i}`,title:`Track ${i}`,artist:`Artist ${159-i}`,album:`Album ${159-i}`,duration:1}));
+    const p={id:1,name:"Origin",tracks};
+    const candidates=Array.from({length:140},(_,i)=>({id:i+2,name:"Same name",tracks:[tracks[0]]}));
+    const library=libraryAnalysis([p]);
+    assert.deepEqual(library.credits,tracks.map(t=>({name:t.artist,count:1})).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,30));
+    assert.deepEqual(library.top_albums,tracks.map(t=>({name:t.album,artist:t.artist,count:1})).sort((a,b)=>a.name.localeCompare(b.name)).slice(0,30));
+    assert.deepEqual(similarPlaylists([p,...candidates],{id:1}).map(r=>r.id),candidates.slice(0,100).map(r=>r.id));
+});
+
+test("alternative candidate groups preserve first observed metadata and distinct counts",()=>{
+    const track=(uri,title,artist,isrc)=>Object.freeze({uri,title,artist,isrc});
+    const code="USABC1234567",a=track("spotify:track:a","Café","Artist",code),b=track("spotify:track:b","Café (Live)","Artist",code),c=track("spotify:local:c","Café","Artist",code);
+    const rows=[a,a,track(a.uri,"Different title","Artist",code),b,c,track("spotify:track:z","Singleton","Artist","USABC7654321"),track("spotify:episode:0","Café","Artist",code)];
+    const playlists=[{id:1,name:"Synthetic",tracks:Object.freeze(rows)}];
+    const result=candidates(playlists);
+    assert.equal(result.identities,4);assert.equal(result.repeated_identities,1);
+    assert.equal(result.isrc_groups,1);assert.equal(result.metadata_groups,1);assert.equal(result.family_groups,1);assert.equal(result.local_groups,3);
+    const recording=result.rows.find(r=>r.reason==="isrc");
+    assert.equal(recording.identities,3);assert.equal(recording.members.find(t=>t.id===a.uri).title,a.title);
+    assert.equal(candidates(playlists,{mode:"isrc",q:"café",offset:1}).rows.length,0);
+    assert.equal(candidates(playlists,{mode:"local"}).total,3);
+});
+
+test("collection research bounded pages agree with exact deep pages",()=>{
+    const tracks=Array.from({length:520},(_,i)=>({uri:`spotify:track:${i}`,title:`Track ${Math.floor(i/2)}`,artist:"Artist"}));
+    const playlists=[{id:1,name:"A",tracks},{id:2,name:"B",tracks}];
+    for(const [fn,params] of [[genealogy,{id:"1"}],[candidates,{id:"1"}]]){
+        const rows=[];
+        for(let offset=0;offset<600;offset+=50)rows.push(...fn(playlists,{...params,offset}).rows);
+        for(const offset of [0,50,150,175,200,500,5000])for(const size of [50,200]){
+            const actual=fn(playlists,{...params,offset,_page_size:size});
+            assert.deepEqual(actual.rows,rows.slice(offset,offset+size));assert.equal(actual.total,rows.length);
+        }
+    }
+});

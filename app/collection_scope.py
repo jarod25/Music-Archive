@@ -36,6 +36,8 @@ def collection_scope(params):
 ENTRY_PROJECTIONS = {
     "search": ("uri", "title", "artist", "album", "artwork"),
     "similar": ("uri", "title", "artist"),
+    "library": ("uri", "title", "artist", "album", "album_uri", "duration", "added", "release_date", "isrc"),
+    "compare": ("uri", "title", "artist", "album", "duration", "release_date", "isrc"),
     "decades": ("uri", "release_date"),
     "history": ("uri",),
     "quality": ("uri", "artist", "album", "duration", "added", "release_date", "isrc"),

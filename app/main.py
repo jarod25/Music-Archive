@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.3", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.4", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -690,7 +690,7 @@ def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=
             # Older read-only archives may predate the artwork migration.
             fields = ENTRY_PROJECTIONS.get(entry_projection)
             if fields is not None:
-                optional = {"artwork", "isrc"}.intersection(fields)
+                optional = {"artwork", "isrc", "album_uri"}.intersection(fields)
                 available = {r[1] for r in c.execute("PRAGMA table_info(entries)")} if optional else set()
                 columns = "playlist_id," + ",".join(
                     f"NULL AS {field}" if field in optional and field not in available else field
