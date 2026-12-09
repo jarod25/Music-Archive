@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.10 — reduce cold dashboard work
+
+- Reuse a bounded 24-hour calendar table for audited Tokyo/Paris dates, preserving exact conversion on transition days and unsupported timestamps.
+- Reuse verified full-history rankings from another zone's snapshot if the target snapshot is missing.
+
 ## 0.8.9 — reuse search pages and reduce playlist import work
 
 - Reuse bounded global search blocks while preserving public 25-row pages.
