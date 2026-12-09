@@ -39,11 +39,14 @@ def sqlite_roundtrip(source, destination):
     return dict(bytes=destination.stat().st_size,backup_ms=backup_ms,tables=len(tables))
 
 
-def compare_private_backups(path, database, destination, events, total_ms):
+def compare_private_backups(path, database, destination, events, total_ms, *, collections=None):
     from app.engine import NODE_HEAP_MIB
     sql = sqlite_roundtrip(database, destination)
     script = Path(__file__).with_name("private-backup-parity.mjs")
-    result = subprocess.run(["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), str(path.resolve()),str(events),str(total_ms)],
+    args = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), str(path.resolve()), str(events), str(total_ms)]
+    if collections is not None:
+        args.append(str(collections.resolve()))
+    result = subprocess.run(args,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=300, check=True)
     if len(result.stdout)>4096:
         raise ValueError("Unexpected private backup summary")

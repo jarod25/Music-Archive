@@ -572,6 +572,19 @@ def benchmark_sealed_rankings():
         print("Production sealed ranking benchmark "+json.dumps(dict(packed=results[0],sealed=results[1])))
 
 
+def benchmark_full_cold_dashboard(count, ms_payload, plays_payload):
+    t, cpu = perf_counter(), process_time()
+    cold = main._calculate_stats("all", "Asia/Tokyo", "both", "", "")
+    elapsed_ms = round((perf_counter()-t)*1000, 3)
+    cpu_ms = round((process_time()-cpu)*1000, 3)
+    assert cold["common"]["events"] == count
+    assert {**cold["common"], **cold["ms"]} == ms_payload
+    assert {**cold["common"], **cold["plays"]} == plays_payload
+    print("Production full cold dashboard benchmark " + json.dumps(dict(
+        events=count, zone="Asia/Tokyo", full_scan_ms=elapsed_ms,
+        full_scan_cpu_ms=cpu_ms, exact_endpoint_parity=True)))
+
+
 def run(count, distinct=3000):
     benchmark_audited_history_projections()
     benchmark_coverage_scopes()
@@ -626,19 +639,20 @@ def run(count, distinct=3000):
         main.MODE = "prod"
         node_profiles = []
         with node_endpoint_profile(Path(directory)/"node-metrics.jsonl") as collect, TestClient(main.app) as client:
-            def timed(path, field, expected):
+            def timed(path, field, expected, *, capture=False):
                 start_time = perf_counter()
                 response = client.get(path)
                 assert response.status_code == 200, (response.status_code, response.text[:300])
-                assert response.json()[field] == expected
+                payload = response.json()
+                assert payload[field] == expected
                 elapsed = round((perf_counter() - start_time) * 1000)
                 children = collect()
                 if path.startswith("/api/analysis"):
                     node_profiles.append(dict(request=path, elapsed_ms=elapsed, children=children))
-                return elapsed
+                return (elapsed, payload) if capture else elapsed
             utc = timed("/api/stats", "total_ms", count * 1000)
-            tokyo = timed("/api/stats?tz=Asia%2FTokyo", "events", count)
-            metric_switch = timed("/api/stats?tz=Asia%2FTokyo&metric=plays", "events", count)
+            tokyo, tokyo_ms_payload = timed("/api/stats?tz=Asia%2FTokyo", "events", count, capture=True)
+            metric_switch, tokyo_plays_payload = timed("/api/stats?tz=Asia%2FTokyo&metric=plays", "events", count, capture=True)
             year_start = (datetime(2016,1,1,tzinfo=timezone.utc)-start).days*144
             year_end = (datetime(2017,1,1,tzinfo=timezone.utc)-start).days*144
             expected_year = max(0,min(count,year_end)-min(count,year_start))
@@ -721,6 +735,9 @@ def run(count, distinct=3000):
             children_cpu_seconds=round(child_usage.ru_utime+child_usage.ru_stime,3),
             node_heap_limit_mib=engine.NODE_HEAP_MIB,
             analysis_slots=main.ANALYSIS_CONCURRENCY)))
+        # Measure an independent full scan after the existing aggregate metrics.
+        # Bypass the application cache and snapshot reuse, not the OS page cache.
+        benchmark_full_cold_dashboard(count, tokyo_ms_payload, tokyo_plays_payload)
     # Keep diagnostic child processes out of the main stress RSS/CPU totals.
     benchmark_initial_import_indexes()
     benchmark_import_metadata()

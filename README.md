@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.10 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.11 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -839,3 +839,7 @@ for each copy, not a request-time operation. Prepare fresh snapshots and seal
 again for a new database revision.
 
 Annual ranking-history PROD requests reuse bounded 100-row internal blocks while exposing unchanged 25-row pages; arbitrary offsets crossing block boundaries use exact pages. Local quality for Tokyo and Paris within the audited 1970–2026 UTC interval counts every event in Python and passes at most 65,536 observed-hour representatives to the shared JavaScript calendar. Legacy offsets, out-of-range timestamps and excessive distinct hours fall back to the original reducer. No approximation of event counts or coverage within the supported interval; other timezones use the original paths.
+
+### v0.8 performance validation scope
+
+The final performance-phase checks cover full cold dashboard scans, streaming/native history import and member rollback, combined history/collection backup roundtrips, bounded caches and the read-only computation-slot contract. Full cold dashboard measurements bypass application caches and snapshots; OS page caches are not purged. The standalone private backup validator can also accept a separate collections ZIP with `collections=Path(...)` and never prints archive rows. Keep private exports, databases, sidecars and backup measurements outside the repository. Synthetic CI stress runs validate software behavior, not the actual VPS's cgroup limits or shared CPU contention. Final deployment, browser visual acceptance and sustained shared-host resource measurements belong to the v0.9 preproduction phase.
