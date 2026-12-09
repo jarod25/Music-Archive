@@ -1,12 +1,12 @@
 """Public pages projected from bounded internal cache blocks."""
 KINDS = frozenset(("collection-listening", "genealogy", "track-candidates", "archaeology", "musical-profile", "classifications", "lifecycle", "time-machine", "concentration", "playlist-diversity"))
-ANNUAL_KINDS = frozenset(("ranking-history",))
+SMALL_PAGE_KINDS = frozenset(("ranking-history", "search"))
 PUBLIC_SIZE = 50
 BLOCK_SIZE = 200
 
 
 def plan_page(kind, offset):
-    if kind in ANNUAL_KINDS:
+    if kind in SMALL_PAGE_KINDS:
         requested = max(0, offset)
         start = requested - requested % 100
         return (requested, start, 100, 25) if requested - start <= 75 else (requested, requested, 25, 25)

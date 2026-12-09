@@ -20,8 +20,9 @@ function range(params,normalized=false){
 export function archiveSearch(playlists,events,params={},optimized=true,earlyFilter=true){return consumeResearch(searchReducer(playlists,params,optimized,earlyFilter),events);}
 export function* searchReducer(playlists,params={},optimized=true,earlyFilter=true){
     const query=norm(params.q),kind=params.type||"all",offset=Math.max(0,Math.floor(Number(params.offset)||0)),selected=params.entity||"";
+    const pageSize=Number(params._page_size)===100?100:25;
     if(!["all","artists","tracks","albums","playlists"].includes(kind))throw Error("Invalid search category.");
-    if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:25,detail:null};}
+    if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:pageSize,detail:null};}
     const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map(),labels=new Map(playlists.map(p=>[p.id,playlistLabel(p)]));
     let selectedType=null;try{selectedType=JSON.parse(selected)[0];}catch{}
     const includes=type=>kind==="all"||kind===type||selectedType===type;
@@ -72,16 +73,16 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
                 yield {r,score:name===query?0:name.startsWith(query)?1:2};
             }
         }
-        const compare=(a,b)=>a.score-b.score||b.r.ms-a.r.ms||cmp(a.r.name,b.r.name)||cmp(a.r.key,b.r.key),end=offset+25;
+        const compare=(a,b)=>a.score-b.score||b.r.ms-a.r.ms||cmp(a.r.name,b.r.name)||cmp(a.r.key,b.r.key),end=offset+pageSize;
         const ranked=Number.isSafeInteger(end)&&end<=4096?stableBestRows(candidates(),compare,end):[...candidates()].sort(compare);
         rows=ranked.slice(offset,end).map(x=>x.r);total=count;
     }else{
         const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
         const ranked=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
-        rows=ranked.slice(offset,offset+25);total=ranked.length;
+        rows=ranked.slice(offset,offset+pageSize);total=ranked.length;
     }
     const d=catalog.get(selected);
-    return {rows:rows.map(simplify),total,offset,page_size:25,detail:d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
+    return {rows:rows.map(simplify),total,offset,page_size:pageSize,detail:d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
 }
 export function recap(events,params={}){return consumeResearch(recapReducer(params),events);}
 export function* recapReducer(params={},normalized=false){
