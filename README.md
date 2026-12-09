@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.128 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.0 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -780,3 +780,8 @@ History, Insights, entity detail, search, ranking history/comparison, multi-arti
 ### Next phase: real-export validation (0.8)
 
 The 0.7 performance phase ends after the final batch passes all required CI and 5M DEV, PROD and backup checks. The 0.8 phase will prioritize private real-export import and independent reconciliation of counts, durations, deduplication, time zones, coverage and ranking identities; review usability and analysis quality; and measure end-to-end performance on representative real archives. Keep real exports, raw IP addresses, personal databases, backups, prepared responses and any private validation logs out of Git and public CI. Only synthetic regression fixtures and code are committed. Optional connection-location analysis must distinguish connection geography from actual physical location, use local resolution if implemented, and avoid retention or disclosure of raw IPs. Deployment readiness is a separate subsequent phase.
+
+
+### Private real-export validation (0.8)
+
+From a local checkout with the application dependencies installed, run `python -m scripts.validate_private_export /path/to/history.zip`. Use a Spotify Extended Streaming History ZIP containing JSON history arrays (not a combined playlist export). A disposable private temporary database is used, never the deployment database. The validator independently parses the original archive, checks exact event fingerprints and stored fields, re-import idempotence, SQLite integrity, and calendar/count/heatmap/country parity for UTC, Tokyo and Paris, including the latest observed local year. The default output only reports pass/fail; `--show-summary` prints private aggregate counts and timing for local inspection. Do not attach that output, exports, IPs, or SQLite files to public issues, commits or CI logs. The validator does not contact external services. Public tests use synthetic events only. Full UI and other analytical views are separate validation steps.
