@@ -29,3 +29,29 @@ def collection_scope(params):
         ident = _id(selected)
         return (ident,) if ident is not None else (), False, True
     return None, False, True
+
+
+# Private column contracts for reducers that have been audited. Keep names
+# and ordering of playlist containers unchanged; only project entry fields.
+ENTRY_PROJECTIONS = {
+    "search": ("uri", "title", "artist", "album", "artwork"),
+    "decades": ("uri", "release_date"),
+    "history": ("uri",),
+    "quality": ("uri", "artist", "album", "duration", "added", "release_date", "isrc"),
+    "collection-listening": ("uri", "title", "artist", "added"),
+    "genealogy": ("uri", "title", "artist", "added"),
+    "track-candidates": ("uri", "title", "artist", "added", "isrc"),
+    "musical-chaos-listening": ("uri", "release_date"),
+    "musical-chaos-playlist": ("uri", "title", "artist", "release_date"),
+    "classifications-playlist": ("uri", "title", "artist"),
+    "playlist-diversity": ("uri", "title", "artist", "release_date"),
+}
+
+
+def entry_projection_for(params):
+    kind, mode = params["kind"], params.get("mode")
+    if kind == "musical-chaos":
+        return "musical-chaos-listening" if mode == "listening" else "musical-chaos-playlist" if mode in ("", None, "playlist") else None
+    if kind == "classifications":
+        return "classifications-playlist" if mode == "playlist" else None
+    return kind if kind in ENTRY_PROJECTIONS else None

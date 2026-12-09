@@ -34,7 +34,7 @@ from .analysis_key import analysis_params, planned_analysis_key
 from .analysis_snapshot import load_analysis_snapshot
 from .research_notes import empty_notes, validate_notes
 from .research_paging import plan_page, project_page
-from .collection_scope import collection_scope
+from .collection_scope import collection_scope, ENTRY_PROJECTIONS, entry_projection_for
 from .query_scope import history_bounds, available_years, intersect_dates, coarse_date_clause, entity_clause, local_hour_projection, coverage_scoped_queries
 
 ROOT = Path(__file__).parent
@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.7.127", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.7.128", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -688,16 +688,18 @@ def _analytics_source(history: bool = False, *, playlist_ids=None, fallback_all=
             entry_where = "" if ids is None else " WHERE playlist_id IN (" + ",".join("?" for _ in collections) + ")"
             # Only audited reducers may request a fixed internal projection.
             # Older read-only archives may predate the artwork migration.
-            if entry_projection == "search":
-                artwork = "artwork" if any(r[1]=="artwork" for r in c.execute("PRAGMA table_info(entries)")) else "NULL AS artwork"
-                columns = f"playlist_id,uri,title,artist,album,{artwork}"
-            elif entry_projection == "decades":
-                columns = "playlist_id,uri,release_date"
+            fields = ENTRY_PROJECTIONS.get(entry_projection)
+            if fields is not None:
+                optional = {"artwork", "isrc"}.intersection(fields)
+                available = {r[1] for r in c.execute("PRAGMA table_info(entries)")} if optional else set()
+                columns = "playlist_id," + ",".join(
+                    f"NULL AS {field}" if field in optional and field not in available else field
+                    for field in fields)
             else:
                 columns = "*"
             for r in c.execute(f"SELECT {columns} FROM entries" + entry_where + " ORDER BY playlist_id,position", tuple(collections) if ids is not None else ()):
                 row = dict(r)
-                if columns == "*":
+                if "added" in row:
                     row["added"] = public_timestamp(row["added"])
                 collections[row.pop("playlist_id")]["tracks"].append(row)
         events = []
@@ -806,7 +808,7 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
-def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True):
+def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True, narrow_collections=True):
     kind = params["kind"]
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
@@ -823,7 +825,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
         if kind == "classifications":
             params = dict(params, research_notes=get_research_notes("classifications"))
         ids, fallback, entries = collection_scope(params)
-        projection = kind if kind in ("search", "decades") else None
+        projection = entry_projection_for(params) if narrow_collections else None
         collections = _analytics_source(False, playlist_ids=ids, fallback_all=fallback, include_entries=entries, entry_projection=projection)["playlists"] if needs_library else []
         if not needs_history:
             return run_analysis(ROOT / "analysis-cli.mjs", params, collections)

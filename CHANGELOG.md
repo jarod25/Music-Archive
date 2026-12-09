@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.128 — final performance-phase batch
+
+- Project only the audited collection fields used by each analysis, preserving the full-source endpoint and legacy optional fields.
+- Canonicalize nine additional analysis cache keys without discarding consumed parameters or validation semantics.
+- Extend optional offline preparation to 21 bounded default analysis responses, including musical eras and DNA.
+- Add exact parity tests, cache reuse checks and collection projection measurements.
+
+The next development phase focuses on private real-export validation, correctness and usability rather than additional synthetic-only optimization releases.
+
 ## 0.7.127 — sealed rankings and reduced dashboard scans
 
 - Release completed annual ranking hash tables into compact ordinal arrays for bounded top and multi-artist queries, with exact metadata/rank semantics and broad-search fallback.
