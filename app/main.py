@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis, TIMEOUT_SECONDS
+from .owner_auth import load_owner_auth
 from .quality_history import quality_history_utc
 from .result_cache import bounded_result_cache
 from .dashboard_snapshot import load_snapshot, ZONES as DASHBOARD_ZONES, _signature as dashboard_signature
@@ -43,7 +44,10 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.11", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+# HTTP admin fails closed at startup. Offline CLI and tests can use the
+# existing internal writable mode without starting an unauthenticated server.
+OWNER_AUTH = load_owner_auth(os.getenv("MUSIC_ARCHIVE_ADMIN_ORIGIN"), os.getenv("MUSIC_ARCHIVE_ADMIN_HASH_FILE")) if MODE == "admin" else None
+app = FastAPI(title="Music Archive", version="0.9.0", docs_url=None, redoc_url=None, openapi_url=None)
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -54,10 +58,12 @@ def security_headers(response, path):
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if MODE == "prod" or path == "/" or path.startswith("/assets/"):
+    if MODE == "prod" or OWNER_AUTH is not None or path == "/" or path.startswith("/assets/"):
         response.headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://i.scdn.co; connect-src 'self'; worker-src 'self'; font-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
-    if path.startswith("/api/"):
+    if path.startswith("/api/") or OWNER_AUTH is not None:
         response.headers["Cache-Control"] = "no-store"
+    if OWNER_AUTH is not None:
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
     return response
 
 @contextmanager
@@ -74,6 +80,17 @@ async def reject_cross_site(request: Request, call_next):
     path = request.url.path
     def reject(message, status):
         return security_headers(JSONResponse({"detail":message},status_code=status),path)
+    if OWNER_AUTH is not None:
+        # Never trust a client-supplied proxy identity header. The configured
+        # origin must match the externally visible scheme and host.
+        if str(request.base_url).rstrip("/") != OWNER_AUTH.origin:
+            return reject("Not found", 404)
+        if not OWNER_AUTH.accepts(request.headers.get("authorization")):
+            response = reject("Owner authentication required.", 401)
+            response.headers["WWW-Authenticate"] = 'Basic realm="Music Archive owner", charset="UTF-8"'
+            return response
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("origin") != OWNER_AUTH.origin:
+            return reject("Cross-site writes are not allowed", 403)
     if len(request.scope.get("query_string", b"")) > 65536:
         return reject("Request query too large.", 414)
     if MODE == "prod":
