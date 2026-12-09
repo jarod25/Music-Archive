@@ -875,3 +875,7 @@ Publication, restoration and precomputation share the owner write lock. A normal
 The authenticated owner sidebar includes Security sessions, showing only the active session count and remaining absolute lifetime. Sign out other sessions revokes every prior token and rotates the current browser's token atomically, preserving its original absolute deadline. The page itself is a passive check and does not renew the idle timer. No token, IP address or device fingerprint is displayed. Already accepted operations may still complete. If the password itself is compromised, rotate the credential and restart the service; session revocation alone is not credential rotation.
 
 Private HTML uses `Referrer-Policy: same-origin` so native login, logout and session-revocation forms preserve the required exact Origin header. It still sends no referrer to other origins. Public PROD retains `no-referrer`; missing, null and cross-site write origins remain rejected in the owner service.
+
+## MVP 0 acceptance
+
+See [MVP 0 acceptance checklist](docs/mvp0-acceptance.md) for the local synthetic-data rehearsal, manual product acceptance and deployment gates. Passing CI is necessary but does not replace the owner's visual and privacy review.

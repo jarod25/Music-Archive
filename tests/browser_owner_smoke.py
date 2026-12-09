@@ -70,6 +70,13 @@ def main():
             page.add_init_script("window.__violations=[];document.addEventListener('securitypolicyviolation',e=>window.__violations.push(e.violatedDirective))")
             page.goto(admin)
             expect(page.get_by_role("heading", name="Private administration")).to_be_visible()
+            for width in (320, 390):
+                page.set_viewport_size({"width": width, "height": 844})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Owner login overflow"
+            page.get_by_label("Password").focus()
+            expect(page.get_by_label("Password")).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(page.get_by_role("button", name="Sign in")).to_be_focused()
             page.get_by_label("Password").fill("wrong")
             with page.expect_response(lambda r: r.url == admin + "/login" and r.request.method == "POST") as denied:
                 page.get_by_role("button", name="Sign in").click()
@@ -84,6 +91,11 @@ def main():
             expect(page.locator("html")).to_have_attribute("data-mode", "admin")
             expect(page.get_by_role("button", name="Sign out")).to_be_visible()
             page.goto(admin + "/#imports")
+            expect(page.get_by_role("button", name="Publish public archive")).to_be_visible()
+            for width in (320, 390):
+                page.set_viewport_size({"width": width, "height": 844})
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Owner import overflow"
+            page.set_viewport_size({"width": 1280, "height": 900})
             history = json.dumps([dict(ts="2024-01-01T00:00:00Z", ms_played=1000,
                                        master_metadata_track_name="Synthetic", spotify_track_uri="spotify:track:test")]).encode()
             page.locator("#files").set_input_files({"name": "history.json", "mimeType": "application/json", "buffer": history})
@@ -118,6 +130,10 @@ def main():
             second_token = next(c["value"] for c in second_context.cookies(admin) if c["name"] == "music-owner-local")
             page.get_by_role("link", name="Security sessions").click()
             expect(page.get_by_text("Active sessions: 2")).to_be_visible()
+            page.set_viewport_size({"width": 320, "height": 844})
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Owner sessions overflow"
+            page.get_by_role("button", name="Sign out other sessions").focus()
+            expect(page.get_by_role("button", name="Sign out other sessions")).to_be_focused()
             with page.expect_response(lambda r: r.url == admin + "/sessions/revoke-others" and r.request.method == "POST") as rotated:
                 page.get_by_role("button", name="Sign out other sessions").click()
             assert rotated.value.status == 303 and rotated.value.request.header_value("origin") == admin

@@ -198,7 +198,7 @@ def home():
     html = (ROOT / "static/index.html").read_text(encoding="utf-8")
     if OWNER_AUTH is not None and MODE == "admin":
         html = html.replace('<meta name="referrer" content="no-referrer">', '<meta name="referrer" content="same-origin">')
-        html = html.replace("</aside>", '<nav><a href="/sessions" data-i18n="Security sessions">Security sessions</a></nav><form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></aside>')
+        html = html.replace("</aside>", '<div class="owner-controls"><nav aria-label="Security sessions"><a href="/sessions" data-i18n="Security sessions">Security sessions</a></nav><form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></div></aside>')
     return HTMLResponse(html.replace('<html lang="en">', f'<html lang="en" data-mode="{MODE}">'), headers={"Cache-Control": "no-store"})
 
 app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="assets")

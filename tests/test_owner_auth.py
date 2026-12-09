@@ -51,7 +51,19 @@ def test_admin_auth_every_route_before_db_access(owner):
     assert owner.get("/login", headers={"Host": "public.example.test"}).status_code == 404
     assert login(owner, origin="https://other.example.test").status_code == 403
     assert login(owner, origin="null").status_code == 403
-    assert owner.get("/login?" + "q"*65537).status_code == 414
+    # HTTPX rejects oversized URLs before sending them. Exercise the actual
+    # middleware directly with an ASGI scope, without weakening the limit.
+    import asyncio
+    from starlette.requests import Request
+    async def unexpected_next(request):
+        pytest.fail("Oversized query reached the application")
+    for path in ("/login", "/api/stats"):
+        request = Request({"type": "http", "method": "GET", "path": path,
+                           "query_string": b"q" * 65537, "headers": [],
+                           "scheme": "https", "server": ("admin.example.test", 443)})
+        rejected = asyncio.run(main.reject_cross_site(request, unexpected_next))
+        assert rejected.status_code == 414
+        assert rejected.headers["cache-control"] == "no-store"
     assert login(owner, password="wrong").status_code == 401
     assert login(owner, username="other").status_code == 401
     assert owner.post("/login", headers={"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded"}, content=b"x" * 2049).status_code == 413
