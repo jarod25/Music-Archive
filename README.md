@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.11 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.9.0 preproduction preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -843,3 +843,23 @@ Annual ranking-history PROD requests reuse bounded 100-row internal blocks while
 ### v0.8 performance validation scope
 
 The final performance-phase checks cover full cold dashboard scans, streaming/native history import and member rollback, combined history/collection backup roundtrips, bounded caches and the read-only computation-slot contract. Full cold dashboard measurements bypass application caches and snapshots; OS page caches are not purged. The standalone private backup validator can also accept a separate collections ZIP with `collections=Path(...)` and never prints archive rows. Keep private exports, databases, sidecars and backup measurements outside the repository. Synthetic CI stress runs validate software behavior, not the actual VPS's cgroup limits or shared CPU contention. Final deployment, browser visual acceptance and sustained shared-host resource measurements belong to the v0.9 preproduction phase.
+
+### Owner-only browser administration (v0.9)
+
+The public production deployment stays strictly read-only, even if an owner credential is sent to it. No admin link or login button is added to the public UI. DEV remains a temporary browser-local workspace. A separate authenticated HTTP admin process can import into an owner's writable **working copy**, never the live production database or the production read-only mount. Publication remains an explicit offline step; automatic atomic publication is not implemented yet.
+
+To test locally on a private machine, create the working directory and a generated owner credential:
+
+```sh
+mkdir -p data/owner
+python -m app.owner_auth data/owner/owner.hash
+MUSIC_ARCHIVE_MODE=admin \\
+MUSIC_ARCHIVE_DB=data/owner/archive.sqlite3 \\
+MUSIC_ARCHIVE_ADMIN_ORIGIN=http://127.0.0.1:8001 \\
+MUSIC_ARCHIVE_ADMIN_HASH_FILE=data/owner/owner.hash \\
+uvicorn app.main:app --host 127.0.0.1 --port 8001 --no-access-log --no-server-header
+````
+
+Open `http://127.0.0.1:8001/` directly. The browser requests the username `owner` and the generated high-entropy password. Save that password in a password manager; the server stores only its SHA-256 digest. Do not substitute a human-chosen password or commit the hash file. Generate a new file and restart the owner service to rotate credentials. HTTP Basic authentication is cached by browsers; use a private browser window and close it when finished. No session-cookie logout is provided by this initial implementation.
+
+Admin startup fails if the configured origin or credential digest is missing or invalid. The middleware authenticates every route before touching the database and requires the exact owner Origin on writes. HTTPS is mandatory for non-loopback origins. The future VPS deployment must use a dedicated admin origin, a separate writable working directory, a private/loopback upstream, trusted proxy forwarding of scheme/host, HTTPS and authentication rate limiting. Do not expose the admin upstream directly or use the public archive directory as its writable mount. Restrict trusted proxy addresses; do not accept spoofable forwarding headers from the internet. The existing production Compose file is unchanged. A private SSH tunnel is an alternative for accessing the loopback-only owner service. Real proxy, TLS, browser and publication integration remain preproduction acceptance tasks.

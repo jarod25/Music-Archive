@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0 — owner-only browser authentication
+
+- Protect the separate writable administration HTTP service with a generated high-entropy credential, mandatory origin configuration and strict write-origin checks. Public PROD remains read-only; publication workflow is still separate.
+
 ## 0.8.11 — performance-phase closure and verification
 
 - Isolate JSON decoder depth failures to the affected archive member, preserving rollback and valid siblings.
