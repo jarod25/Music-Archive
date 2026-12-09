@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.125 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.126 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -740,3 +740,8 @@ Reuse one JSON encoder with the exact legacy fingerprint serialization settings 
 ### Early analytic search rejection
 
 Default searches without a selected detail reject nonmatching names before constructing track, album and outer JSON identities. Match-cache order, Unicode normalization, selected-detail behavior and ranking tie rules are unchanged. The full synthetic PROD stress workload now measures a targeted search endpoint and attributes its child RSS; a paired isolated reducer benchmark separately covers rare and broad queries.
+
+
+### Bounded musical profile scans
+
+For ordered normalized archives with indexed bounds inside 1970–9997, profile calculations close completed monthly or annual buckets during the scan. Era transitions and drift retain only the necessary preceding months and count eras without building unused aggregates. Representative tracks, chronological sum order, sparse months and exact gap rules are preserved. Other input retains the reference non-streaming path. The bounds and rows share a read transaction; paired per-process CPU/RSS benchmarks check exact output digests.

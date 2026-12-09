@@ -25,7 +25,7 @@ function reducerFor(h){
         case "quality":return qualityReducer(c,p,normalized);
         case "collection-listening":return collectionReducer(c,p);
         case "time-machine":return timeMachineReducer(p,normalized);
-        case "musical-profile":return profileReducer(p,true,normalized);
+        case "musical-profile":return profileReducer(p,true,normalized,true,h.ordered===true&&h.profile_stream_safe===true);
         case "archaeology":return h.ordered?archaeologyReducer(p):null;
         case "musical-chaos":return p.mode==="listening"&&h.ordered?chaosReducer(c,p):null;
         case "classifications":return p.mode!=="playlist"&&h.ordered?classificationReducer(c,p,p.research_notes,normalized):null;

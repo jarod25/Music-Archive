@@ -623,7 +623,7 @@ test("large research collections use distinct membership and bounded candidate o
 });
 
 
-import {musicalProfile,musicalChaos} from "../app/static/musical-profile.js";
+import {musicalProfile,musicalChaos,profileReducer} from "../app/static/musical-profile.js";
 test("musical eras use exact artist share shifts, do not bridge sparse or missing months",()=>{
     const month=(m,artist,year=2024,n=24)=>Array.from({length:n},(_,i)=>({ts:new Date(Date.UTC(year,m-1,1+i%3,0,i)).toISOString(),title:artist,artist,uri:"spotify:track:"+artist,ms:1000}));
     const events=[...month(1,"A"),...month(2,"A"),...month(3,"B"),...month(4,"A",2024,2),...month(6,"B"),...month(7,"B")].reverse();
@@ -2648,5 +2648,33 @@ test("search rejects nonmatches before constructing identities without changing 
             const p={type,q:"not found",entity};
             assert.deepEqual(archiveSearch(playlists,events,p,true,true),archiveSearch(playlists,events,p,true,false));
         }
+    }
+});
+
+
+test("ordered DNA closes completed years without changing reference results",()=>{
+    const rows=[];
+    for(let i=0;i<30000;i++){
+        const y=1969+Math.floor(i/500),d=i%500;
+        rows.push({ts:new Date(Date.UTC(y,d%12,1+Math.floor(d/12)%27,d%24)).toISOString(),uri:i%17===0?null:"spotify:track:"+i%333,title:"T"+i%333,artist:i%13===0?null:"A"+i%87,ms:i%19===0?0:1000+i%500});
+    }
+    rows.sort((a,b)=>a.ts.localeCompare(b.ts));
+    const run=(p,ordered,normalized=true)=>{const g=profileReducer(p,true,normalized,true,ordered);g.next();for(const row of rows)g.next(row);return g.next(null).value;};
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","America/Adak"])for(const type of ["profiles","persistent","movement"])for(const offset of [0,49,199]){
+        const p={mode:"dna",type,tz,offset};assert.deepEqual(run(p,true),run(p,false));
+    }
+});
+
+
+test("ordered era accumulator preserves segmentation, transitions, drift and representative tracks",()=>{
+    const rows=[];
+    for(let i=0;i<24000;i++){
+        const y=1970+Math.floor(i/600),d=i%600;
+        rows.push({ts:new Date(Date.UTC(y,d%12,1+Math.floor(d/12)%27,d%24)).toISOString(),uri:i%17?"spotify:track:"+i%333:null,title:"T"+i%333,artist:i%13?"A"+i%87:null,ms:i%19?1000+i%500:0});
+    }
+    rows.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0);
+    function run(p,stream,reuse,demanded){const g=profileReducer(p,reuse,true,demanded,stream);g.next();for(const e of rows)g.next(e);return g.next(null).value;}
+    for(const tz of ["UTC","Asia/Tokyo","Europe/Paris","Pacific/Kiritimati","America/Adak"])for(const type of ["eras","transitions","drift"])for(const offset of [0,49,199])for(const reuse of [true,false]){
+        const p={mode:"eras",tz,type,offset};assert.deepEqual(run(p,true,reuse,true),run(p,false,reuse,false));
     }
 });

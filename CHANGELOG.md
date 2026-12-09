@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.126 — bounded musical profile scans
+
+- Finalize safe completed monthly and annual profile buckets during ordered history scans, retaining exact chronological aggregation and drift windows.
+- Avoid constructing era aggregates for transition/drift views that only expose era counts. Keep reference fallback for extreme dates and unordered input.
+- Add paired RSS/CPU benchmarks and bridge parity tests.
+
 ## 0.7.125 — Compact ranking and optional offline analyses
 
 - Pack annual ranking counters in typed arrays and reuse canonical identities for validated history streams.
