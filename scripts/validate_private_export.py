@@ -133,7 +133,7 @@ def require(condition, label):
         raise ValueError("Validation failed: "+label)
 
 
-def validate(path, *, compare_editions=False):
+def validate(path, *, compare_editions=False, check_backups=False):
     from app import main
     rows, excluded, duplicates = reference_rows(path)
     require(bool(rows), "no importable music records")
@@ -178,6 +178,9 @@ def validate(path, *, compare_editions=False):
                 start = perf_counter()
                 summary["edition_comparisons"] = compare_private_editions(path, len(rows), excluded, duplicates)
                 timings["compare_editions_ms"] = round((perf_counter()-start)*1000, 2)
+            if check_backups:
+                from scripts.validate_private_backups import compare_private_backups
+                summary["backups"] = compare_private_backups(path, main.DB, Path(directory)/"restored.sqlite3", len(rows), summary["total_ms"])
             return summary
     finally:
         main.DB, main.MODE = old_db, old_mode
@@ -188,15 +191,18 @@ def run():
     parser.add_argument("export", type=Path)
     parser.add_argument("--show-summary", action="store_true", help="Print private aggregate counts and timings locally")
     parser.add_argument("--compare-editions", action="store_true", help="Compare actual DEV and PROD API responses locally (requires Node)")
+    parser.add_argument("--check-backups", action="store_true", help="Reconcile disposable SQLite and DEV JSON/gzip roundtrips locally (requires Node)")
     args = parser.parse_args()
     try:
-        result = validate(args.export, compare_editions=args.compare_editions)
+        result = validate(args.export, compare_editions=args.compare_editions, check_backups=args.check_backups)
     except Exception:
         # Exception text from parsing/SQLite may contain private values.
         parser.exit(1, "Private validation failed; inspect locally with a debugger. Do not publish private logs.\n")
     print("Private import, repeat import, row and dashboard reconciliation passed.")
     if args.compare_editions:
         print("Private DEV/PROD response reconciliation passed.")
+    if args.check_backups:
+        print("Private SQLite and DEV backup roundtrips passed.")
     if args.show_summary:
         print(json.dumps(result, ensure_ascii=False, indent=2))
 

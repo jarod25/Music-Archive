@@ -2061,7 +2061,7 @@ def test_audited_collection_projections_preserve_exact_reducers(client, monkeypa
         c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         c.execute("PRAGMA journal_mode=DELETE")
     monkeypatch.setattr(main,"MODE","prod")
-    options = [("history",dict(id="1")),("history",dict(id="01")),
+    options = [("similar",dict(id="1")),("history",dict(id="1")),("history",dict(id="01")),
                ("quality",{}),("collection-listening",dict(mode="matched",id="1")),
                ("collection-listening",dict(mode="unobserved")),
                ("collection-listening",dict(mode="outside")),("genealogy",dict(id="1")),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3 — backup validation and bounded playlist comparisons
+
+- Reconcile private portable and SQLite backup roundtrips locally.
+- Use identity-only similarity sets and materialize only the requested playlist comparison page.
+
 ## 0.8.2 — edition parity
 
 - Align DEV musical profiles with chronological PROD traversal, reusing the existing order index.

@@ -31,6 +31,9 @@ const uniqueTracks=tracks=>{
     return m;
 };
 const playlistSet=p=>uniqueTracks(p.tracks);
+function playlistIdentitySet(p){
+    const ids=new Set();for(const t of p.tracks)if(music(t))ids.add(key(t));return ids;
+}
 const pick=(playlists,id)=>playlists.find(p=>String(p.id)===String(id));
 const summary=(a,b)=>{
     let shared=0;const [small,big]=a.size<b.size?[a,b]:[b,a];
@@ -65,19 +68,23 @@ export function libraryAnalysis(playlists,params={}){
 export function comparePlaylists(playlists,params={}){
     const a=pick(playlists,params.a),b=pick(playlists,params.b);
     if(!a||!b||a.id===b.id)throw Error("Choose two different playlists.");
-    const A=playlistSet(a),B=playlistSet(b),s=summary(A,B);
     const mode=["shared","only_a","only_b"].includes(params.mode)?params.mode:"shared";
-    const source=mode==="only_b"?B:A,other=mode==="only_b"?A:B;
-    const q=(params.q||"").toLowerCase(),matches=[];
-    for(const [k,t] of source)if((mode==="shared"?other.has(k):!other.has(k))&&((t.title||"")+" "+(t.artist||"")).toLowerCase().includes(q))matches.push(publicTrack(t));
-    const offset=Math.max(0,Number(params.offset)||0);
-    return {...s,left:playlistLabel(a),right:playlistLabel(b),results:matches.length,tracks:matches.slice(offset,offset+100)};
+    // Only the displayed side needs enriched metadata; membership on the other
+    // side is exactly the identity set. Materialize public rows for one page.
+    const source=playlistSet(mode==="only_b"?b:a),other=playlistIdentitySet(mode==="only_b"?a:b);
+    const s=mode==="only_b"?summary(other,source):summary(source,other);
+    const q=(params.q||"").toLowerCase(),tracks=[];
+    const offset=Math.trunc(Math.max(0,Number(params.offset)||0));let results=0;
+    for(const [k,t] of source)if((mode==="shared"?other.has(k):!other.has(k))&&(!q||((t.title||"")+" "+(t.artist||"")).toLowerCase().includes(q))){
+        if(results>=offset&&tracks.length<100)tracks.push(publicTrack(t));results++;
+    }
+    return {...s,left:playlistLabel(a),right:playlistLabel(b),results,tracks};
 }
 export function similarPlaylists(playlists,params={}){
     const a=pick(playlists,params.id);
     if(!a)return [];
-    const A=playlistSet(a);
-    return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,...summary(A,playlistSet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
+    const A=playlistIdentitySet(a);
+    return playlists.filter(p=>p.id!==a.id).map(p=>({id:p.id,name:p.name,display_name:p.display_name||null,...summary(A,playlistIdentitySet(p))})).filter(x=>x.shared>0).sort((a,b)=>b.similarity-a.similarity||b.shared-a.shared||a.name.localeCompare(b.name)).slice(0,100);
 }
 // Preserve stable ordering for equal timestamps. Already sorted arrays can be
 // reused without a second million-element array.
