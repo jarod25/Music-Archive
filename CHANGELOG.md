@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0 — private real-export validation
+
+- Start the real-export correctness phase after the final 0.7 performance batch.
+- Add an offline disposable-database validator for independent Spotify ZIP parsing, exact deduplication and stored row parity, repeat import, SQLite integrity and dashboard reconciliation in three time zones.
+- Keep real archives and results private; exercise only a synthetic fixture in public CI.
+
 ## 0.7.128 — final performance-phase batch
 
 - Project only the audited collection fields used by each analysis, preserving the full-source endpoint and legacy optional fields.
