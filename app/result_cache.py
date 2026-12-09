@@ -38,12 +38,16 @@ def retained_size(value, limit):
     return size
 
 
-def bounded_result_cache(maxsize, maxbytes, *, maxheapbytes=None):
+def bounded_result_cache(maxsize, maxbytes, *, maxheapbytes=None, compact_json=False):
     def decorate(fn):
         lock = Lock()
         values = OrderedDict()
         active = set()
         total = heap_total = 0
+
+        def unpack(entry):
+            value, _, _, encoded = entry
+            return json.loads(value) if encoded else value
 
         @wraps(fn)
         def cached(*args):
@@ -51,28 +55,42 @@ def bounded_result_cache(maxsize, maxbytes, *, maxheapbytes=None):
             with lock:
                 if args in values:
                     values.move_to_end(args)
-                    return values[args][0]
-                if args in active:
-                    raise HTTPException(503, "Identical analysis is already running. Try again.", headers={"Retry-After": "1"})
-                active.add(args)
+                    entry = values[args]
+                else:
+                    entry = None
+                    if args in active:
+                        raise HTTPException(503, "Identical analysis is already running. Try again.", headers={"Retry-After": "1"})
+                    active.add(args)
+            if entry is not None:
+                return unpack(entry)
             try:
                 result = fn(*args)
                 # Account for both serialized output and retained Python objects.
                 # Shared references across cache entries may be counted twice;
                 # conservatively charge key objects as well as result objects.
                 heap = retained_size((args, result), maxheapbytes) if maxheapbytes is not None else 0
-                if maxheapbytes is None or heap <= maxheapbytes:
-                    size = len(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+                oversized = maxheapbytes is not None and heap > maxheapbytes
+                # Opt-in for JSON-only dashboard results: retain the wire
+                # representation when the expanded object graph is too large.
+                # Small results retain the ordinary zero-decode fast path.
+                if not oversized or compact_json:
+                    raw = json.dumps(result, ensure_ascii=True, separators=(",", ":"))
+                    size = len(raw)
                     if size <= maxbytes:
-                        with lock:
-                            values[args] = (result, size, heap)
-                            total += size
-                            heap_total += heap
-                            while (len(values) > maxsize or total > maxbytes or
-                                   (maxheapbytes is not None and heap_total > maxheapbytes)):
-                                _, (_, removed, removed_heap) = values.popitem(last=False)
-                                total -= removed
-                                heap_total -= removed_heap
+                        value = result
+                        if oversized:
+                            value = raw.encode("ascii")
+                            heap = retained_size((args, value), maxheapbytes)
+                        if maxheapbytes is None or heap <= maxheapbytes:
+                            with lock:
+                                values[args] = (value, size, heap, oversized)
+                                total += size
+                                heap_total += heap
+                                while (len(values) > maxsize or total > maxbytes or
+                                       (maxheapbytes is not None and heap_total > maxheapbytes)):
+                                    _, (_, removed, removed_heap, _) = values.popitem(last=False)
+                                    total -= removed
+                                    heap_total -= removed_heap
                 return result
             finally:
                 with lock:
@@ -84,7 +102,7 @@ def bounded_result_cache(maxsize, maxbytes, *, maxheapbytes=None):
                 if value is None:
                     return None
                 values.move_to_end(args)
-                return value[0]
+            return unpack(value)
         cached.peek = peek
         return cached
     return decorate

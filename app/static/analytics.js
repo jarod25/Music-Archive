@@ -119,19 +119,24 @@ export function* historyReducer(playlists=[],params={},normalized=false,streamYe
         const day=dayOf(e.ts);if(until&&day>until)continue;
         if(sweep)sweep(e.ts);
         const y=String(Number(day.slice(0,4))),k=key(e),artist=e.artist||null;
-        const yt=annual.get(y)||{year:y,ms:0,plays:0,tracks:new Set(),artists:new Set(),days:new Set()};
-        if(!since||day>=since){yt.ms+=e.ms;yt.plays++;yt.tracks.add(k);if(artist)yt.artists.add(artist);yt.days.add(day);annual.set(y,yt);}
+        if(!since||day>=since){
+            let yt=annual.get(y);
+            if(!yt){yt={year:y,ms:0,plays:0,tracks:new Set(),artists:new Set(),days:new Set()};annual.set(y,yt);}
+            yt.ms+=e.ms;yt.plays++;yt.tracks.add(k);if(artist)yt.artists.add(artist);yt.days.add(day);
+        }
         const isNewTrack=!firstTrack.has(k),isNewArtist=artist&&!firstArtist.has(artist);
         if(isNewTrack)firstTrack.set(k,e.ts);if(isNewArtist)firstArtist.add(artist);
         if((since&&day<since)||(year!=="all"&&Number(year)!==Number(y)))continue;
         total+=e.ms;plays++;active.add(day);
         // The repeat catalog is populated for every selected observation;
         // its membership is exactly the previous redundant seen set.
-        if(repeat.has(k))repeated++;
-        const month=day.slice(0,7),d=discovery.get(month)||{month,tracks:0,artists:0};
-        if(isNewTrack){d.tracks++;newTracks++;}if(isNewArtist){d.artists++;newArtists++;}discovery.set(month,d);
-        const item=repeat.get(k)||{title:e.title,artist:e.artist,plays:0,ms:0,first:firstTrack.get(k),last:e.ts};
-        item.plays++;item.ms+=e.ms;item.last=e.ts;repeat.set(k,item);
+        let item=repeat.get(k);
+        if(item)repeated++;
+        else{item={title:e.title,artist:e.artist,plays:0,ms:0,first:firstTrack.get(k),last:e.ts};repeat.set(k,item);}
+        const month=day.slice(0,7);let d=discovery.get(month);
+        if(!d){d={month,tracks:0,artists:0};discovery.set(month,d);}
+        if(isNewTrack){d.tracks++;newTracks++;}if(isNewArtist){d.artists++;newArtists++;}
+        item.plays++;item.ms+=e.ms;item.last=e.ts;
         if(member.has(e.uri)){matched++;matchedMs+=e.ms;matchedIds.add(e.uri);}
         const end=Date.parse(e.ts),start=end-e.ms;
         if(session&&start-session.end>GAP)finish();
