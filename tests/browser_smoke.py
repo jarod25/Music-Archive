@@ -109,8 +109,28 @@ def main():
             assert page.evaluate("window.__cspViolations") == []
             page.get_by_role("link", name="Search archive", exact=True).click()
             page.locator("#archive-search [name=q]").fill("Example Song")
+            # Force a slow foreground analysis, independently of machine speed.
+            page.evaluate("""() => {
+                const post=Worker.prototype.postMessage;
+                let delayed=false;
+                Worker.prototype.postMessage=function(...args){
+                    if(!delayed&&args[0]?.operation==="local"&&args[0]?.path?.startsWith("analysis?kind=search")){
+                        delayed=true;setTimeout(()=>Reflect.apply(post,this,args),1800);return;
+                    }
+                    return Reflect.apply(post,this,args);
+                };
+            }""")
             page.locator("#archive-search button").click()
+            expect(page.locator("#search-result .loading-mark")).to_be_visible()
+            expect(page.locator("#loading-indicator")).to_be_visible()
+            expect(page.locator("#content")).to_have_attribute("aria-busy", "true")
+            page.emulate_media(reduced_motion="reduce")
+            assert page.locator("#loading-indicator .loading-mark").evaluate("el=>getComputedStyle(el).animationName") == "none"
+            page.emulate_media(reduced_motion="no-preference")
             expect(page.get_by_role("button", name="Example Song", exact=True)).to_have_count(2)
+            expect(page.locator("#loading-indicator")).to_be_hidden()
+            expect(page.locator("#content")).to_have_attribute("aria-busy", "false")
+            expect(page.locator("#search-result .loading-mark")).to_have_count(0)
             page.locator('[data-search-key*="spotify:track:demo"]').click()
             expect(page.locator("#search-result")).to_contain_text("Collections containing this item")
             page.get_by_role("link", name="Music recap", exact=True).click()
