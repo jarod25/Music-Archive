@@ -1,10 +1,15 @@
-"""Public 50-row pages projected from bounded internal cache blocks."""
+"""Public pages projected from bounded internal cache blocks."""
 KINDS = frozenset(("collection-listening", "genealogy", "track-candidates", "archaeology", "musical-profile", "classifications", "lifecycle", "time-machine", "concentration", "playlist-diversity"))
+ANNUAL_KINDS = frozenset(("ranking-history",))
 PUBLIC_SIZE = 50
 BLOCK_SIZE = 200
 
 
 def plan_page(kind, offset):
+    if kind in ANNUAL_KINDS:
+        requested = max(0, offset)
+        start = requested - requested % 100
+        return (requested, start, 100, 25) if requested - start <= 75 else (requested, requested, 25, 25)
     if kind not in KINDS:
         return None
     requested = max(0, offset)
@@ -15,6 +20,7 @@ def plan_page(kind, offset):
 
 
 def project_page(result, plan):
-    requested, start, _ = plan
+    requested, start, _ = plan[:3]
+    size = plan[3] if len(plan) == 4 else PUBLIC_SIZE
     relative = requested - start
-    return dict(result, rows=result["rows"][relative:relative + PUBLIC_SIZE], offset=requested, page_size=PUBLIC_SIZE)
+    return dict(result, rows=result["rows"][relative:relative + size], offset=requested, page_size=size)

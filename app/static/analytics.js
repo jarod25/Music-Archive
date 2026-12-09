@@ -244,7 +244,7 @@ const orderedText=(a,b)=>a<b?-1:a>b?1:0;
 export function annualRankingHistory(events,params={},scopeAggregates=true,boundedSummaries=true,normalized=false){return consumeResearch(annualRankingReducer(params,scopeAggregates,boundedSummaries,normalized,normalized),events);}
 export function* annualRankingReducer(params={},scopeAggregates=true,boundedSummaries=true,normalized=false,compactItems=false,sealYears=false){
     const {type="artists",metric="ms",tz="UTC",q="",entity="",sort="best",scope="top"}=params;
-    const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=25;
+    const limit=Number(params.limit||25),offset=Math.max(0,Number(params.offset)||0),pageSize=Number(params._page_size)===100?100:25;
     if(!["artists","tracks","albums"].includes(type)||!["ms","plays"].includes(metric)||![10,25,50,100].includes(limit)||!["best","years","streak","returns","recent","share","name"].includes(sort)||!["top","all"].includes(scope))throw Error("Invalid ranking history settings.");
     const dayOf=localClock(tz,false,normalized),annual=new Map(),catalog=new Map();
     // Binary lookup in sealed arrays is economical for the bounded top view

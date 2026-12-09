@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.7", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.8", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -847,19 +847,36 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
                 profile_stream_safe = wants_profile and safe_years
                 ranking_stream_safe = wants_ranking and safe_years
             columns, packed = _history_row_layout(c, params, narrow_history)
-            if quality_native and packed == "quality" and (params.get("tz") or "UTC") == "UTC":
+            quality_zone = params.get("tz") or "UTC"
+            quality_samples = quality_zone in ("Asia/Tokyo", "Europe/Paris")
+            if quality_native and packed == "quality" and quality_samples:
+                # Avoid an unnecessary partial scan of obviously out-of-range
+                # archives. The row-level checks still validate every sample.
+                first, last = history_bounds(c)
+                quality_samples = first is None or ("1970-01-01" <= first and last < "2027-01-01")
+            if quality_native and packed == "quality" and (quality_zone == "UTC" or quality_samples):
                 # All quality counts and lexical UTC coverage are order-independent.
                 # A table scan avoids an unnecessary timestamp-index traversal.
                 cursor = c.cursor()
                 cursor.row_factory = None
                 try:
                     history = quality_history_utc(cursor.execute(f"SELECT {columns} FROM plays"),
-                                                  public_timestamp, timeout=TIMEOUT_SECONDS)
+                                                  public_timestamp, timeout=TIMEOUT_SECONDS,
+                                                  sample_hours=quality_samples)
                 finally:
                     cursor.close()
                 if history is not None:
-                    result = run_analysis(ROOT / "analysis-cli.mjs", params, collections)
-                    return {**result, **history}
+                    if quality_zone == "UTC":
+                        result = run_analysis(ROOT / "analysis-cli.mjs", params, collections)
+                        return {**result, **history}
+                    counts, stamps = history
+                    # Keep local calendar conversion in the exact shared JS runtime.
+                    # Only coverage depends on these representative music rows.
+                    result = run_analysis(ROOT / "analysis-cli.mjs", params, collections,
+                                          ((stamp, None, 0) for stamp in stamps), packed="date-uri",
+                                          normalized_timestamps=normalized_clock)
+                    result["history"].update(counts)
+                    return result
             clause, args = "", ()
             if kind == "entity":
                 clause, args = entity_clause(params["type"], params["entity"])

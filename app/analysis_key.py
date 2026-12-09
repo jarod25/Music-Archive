@@ -14,7 +14,7 @@ _FIELDS = {
     "insights": ("year", "tz", "until", "since"),
     "entity": ("type", "entity", "year", "tz", "until", "since"),
     "search": ("type", "q", "offset", "entity"),
-    "ranking-history": ("type", "metric", "tz", "q", "entity", "sort", "scope", "limit", "offset", "from_year", "to_year"),
+    "ranking-history": ("type", "metric", "tz", "q", "entity", "sort", "scope", "limit", "offset", "from_year", "to_year", "_page_size"),
     "multi-artists": ("metric", "tz", "q", "entity", "sort", "scope", "limit", "offset", "from_year", "to_year", "selected"),
     "ranking-comparison": ("type", "metric", "tz", "limit", "start_a", "end_a", "start_b", "end_b"),
     "recap": ("start_a", "end_a", "tz", "metric", "limit"),
