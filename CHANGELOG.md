@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.5 — compact dashboard cache and history allocation
+
+- Retain large JSON-only dashboard results in serialized form when expanded objects exceed the existing heap estimate; keep both budgets and avoid repeated full scans on metric switches.
+- Avoid unnecessary annual history buckets and redundant map writes; preserve discovery context and exact output.
+
 ## 0.8.4 — lower collection allocation and reusable research pages
 
 - Copy metadata only on enrichment; bound collection and recording rankings.

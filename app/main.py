@@ -43,7 +43,7 @@ MAX_BYTES = 150 * 1024 * 1024
 MODE = os.getenv("MUSIC_ARCHIVE_MODE", "prod")
 if MODE not in ("prod", "admin"):
     raise RuntimeError("MUSIC_ARCHIVE_MODE must be prod or admin; dev is a static build")
-app = FastAPI(title="Music Archive", version="0.8.4", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
+app = FastAPI(title="Music Archive", version="0.8.5", docs_url=None if MODE=="prod" else "/docs", redoc_url=None if MODE=="prod" else "/redoc", openapi_url=None if MODE=="prod" else "/openapi.json")
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -1023,7 +1023,7 @@ def stats(year: str = "all", tz: str = "UTC", metric: str = "ms", until: str = "
         return {**result["common"], **result[metric]}
     return _calculate_stats(year, tz, metric, until, since)
 
-@bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024, maxheapbytes=8 * 1024 * 1024)
+@bounded_result_cache(maxsize=12, maxbytes=4 * 1024 * 1024, maxheapbytes=8 * 1024 * 1024, compact_json=True)
 def _cached_stats(revision, year, tz, until, since):
     # Only small top lists and common output are retained, never the identity maps.
     if year == "all" and not until and not since:

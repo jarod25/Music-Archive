@@ -2810,3 +2810,18 @@ test("collection research bounded pages agree with exact deep pages",()=>{
         }
     }
 });
+
+test("history retains discovery context before a filtered period and counts repeat entries",()=>{
+    const event=(ts,uri,title,artist)=>({ts,uri,title,artist,ms:1000});
+    const rows=[event("2021-12-31T23:30:00.000Z","spotify:track:a","A","X"),
+        event("2022-01-01T00:30:00.000Z","spotify:track:a","A","X"),
+        event("2022-01-02T00:30:00.000Z","spotify:track:a","A","X"),
+        event("2022-01-03T00:30:00.000Z","spotify:track:b","B","Y")];
+    const result=historyAnalysis(rows,[],{tz:"UTC",since:"2022-01-01"},true);
+    assert.equal(result.plays,3);assert.equal(result.new_tracks,1);assert.equal(result.new_artists,1);
+    assert.equal(result.repeated_events,1);assert.equal(result.replayed[0].first,rows[0].ts);
+    assert.deepEqual(result.annual.map(x=>[x.year,x.plays]),[["2022",3]]);
+    assert.deepEqual(result.discovery,[{month:"2022-01",tracks:1,artists:1}]);
+    const empty=historyAnalysis(rows,[],{tz:"UTC",since:"2023-01-01"},true);
+    assert.equal(empty.plays,0);assert.deepEqual(empty.annual,[]);assert.deepEqual(empty.discovery,[]);
+});

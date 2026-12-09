@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.8.4 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.8.5 real-export validation preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -804,3 +804,5 @@ Add `--check-backups` to the local private-export validator to exercise a dispos
 ### Retained-object cache limits
 
 PROD result caches additionally charge Python keys and result objects using bounded object-graph traversal. Estimated retained-object limits are 16 MiB for analyses, 8 MiB for dashboard results, 4 MiB for playlist lists and 1 MiB for playlist summaries (29 MiB summed per process). Existing serialized limits and LRU entry limits also apply. Oversized results remain usable but are not retained; cache hits do not repeat size accounting. This estimates retained built-in objects, not process RSS, allocator fragmentation, active responses, subprocesses or SQLite buffers. Validate the working set under the target container memory limit; lower retention can trade RAM for cold recomputation.
+
+Oversized expanded dashboard objects can use a compact JSON representation within the existing serialized and retained-object budgets. Small dashboards retain the direct object fast path. Compact cache hits decode outside the cache lock; transient decoded objects and concurrent responses are not covered by the retained-object cap. Other caches continue to reject oversized expanded results.
