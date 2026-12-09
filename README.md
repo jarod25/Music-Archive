@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.126 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.127 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -745,3 +745,23 @@ Default searches without a selected detail reject nonmatching names before const
 ### Bounded musical profile scans
 
 For ordered normalized archives with indexed bounds inside 1970–9997, profile calculations close completed monthly or annual buckets during the scan. Era transitions and drift retain only the necessary preceding months and count eras without building unused aggregates. Representative tracks, chronological sum order, sparse months and exact gap rules are preserved. Other input retains the reference non-streaming path. The bounds and rows share a read transaction; paired per-process CPU/RSS benchmarks check exact output digests.
+
+
+### Native UTC history quality
+
+UTC quality history counts and coverage are reduced directly from a SQLite cursor, using the same public timestamp validation and exact case-sensitive music prefixes as the shared reducer. The JS engine still calculates library quality from collections and handles all non-UTC requests or unusual legacy field types. No schema change or cached personal data; the direct scan is bounded by the existing analysis timeout. Paired application benchmark checks exact parity with the existing bridge.
+
+
+### Sealed completed ranking years
+
+Bounded top-ranking and multi-artist views can release completed years' hash tables during validated ordered scans, retaining sorted numeric catalog ordinals, exact-size counters and ranks. Catalog metadata remains global until final ranking (including late metadata changes); binary lookup is restricted to bounded candidate timelines. Broad ranking searches retain hash lookup. Native numeric sorting handles non-monotonic identities, and non-safe timestamps retain the unsealed path. Paired per-process benchmarks verify both sequential and permuted identity order.
+
+
+### Fixed dashboard identity metadata
+
+Artist keys and album (artist, album) keys determine their displayed metadata exactly. The compact dashboard scan updates their counters directly, retaining canonical metadata tie-breaking for tracks whose URI can have different names or artists. The reference compact path remains available for paired application benchmarks and exact parity checks.
+
+
+### Reuse full dashboard rankings across cached timezone switches
+
+When a full-history dashboard result for UTC, Tokyo or Paris is already present in the bounded result cache at the same database revision, a different supported zone can reuse the exact identity rankings and timezone-independent counts. Only timestamp and duration columns are read to reconstruct the requested calendar, heatmap, records and available years. The database signature must remain unchanged and no nonempty WAL/journal may be present; otherwise normal calculation is used. Filtered scopes and arbitrary zones retain independent calculation. No extra retained identity catalog is introduced.

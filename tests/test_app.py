@@ -525,7 +525,9 @@ def test_result_cache_byte_budget_and_failure_not_cached():
         if key=="error":
             raise ValueError("fixture")
         return {"v":key}
+    assert compute.peek("a") is None
     assert compute("a")==compute("a")
+    assert compute.peek("a")=={"v":"a"}
     assert calls==["a"]
     compute("b");compute("c")
     compute("a")
@@ -1226,7 +1228,9 @@ def test_compact_stats_identities_preserve_rankings_and_metadata(client):
         for year, until, since in (("all","",""),("2024","2024-03-31","2024-01-01"),("1999","","")):
             for metric in ("ms","plays","both"):
                 args=(year,tz,metric,until,since)
-                assert main._calculate_stats(*args,compact_identities=True) == main._calculate_stats(*args,compact_identities=False)
+                expected = main._calculate_stats(*args,compact_identities=False)
+                assert main._calculate_stats(*args,compact_identities=True,fixed_identity_metadata=False) == expected
+                assert main._calculate_stats(*args,compact_identities=True,fixed_identity_metadata=True) == expected
 
 
 def test_history_projection_keeps_required_fields():
@@ -1929,3 +1933,101 @@ def test_profile_stream_bounds_and_reference(client, monkeypatch):
     params = analysis_params("musical-profile", mode="eras", type="transitions")
     assert main._calculate_analysis(params) == main._calculate_analysis(params, stream_profiles=False)
     assert calls[-2:] == [False, False]
+
+
+def test_native_utc_quality_matches_shared_bridge(client, monkeypatch):
+    from app.analysis_key import analysis_params
+    from app.quality_history import quality_history_utc
+    from datetime import datetime, timedelta, timezone
+    import subprocess
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    for i in range(140):
+        rows.append(event((start + timedelta(days=62*i)).isoformat(), i%3*1000, "曲 "+str(i),
+                          spotify_track_uri=(None,"","spotify:track:a","spotify:local:x","spotify:episode:x","Spotify:track:x")[i%6],
+                          master_metadata_album_album_name="" if i%5==0 else "Album",
+                          shuffle=None if i%4==0 else bool(i%2), platform=None if i%7==0 else "Android"))
+    assert upload(client, "history.json", json.dumps(rows)).status_code == 200
+    assert upload(client, "collection.csv", b"Track URI,Track Name,Artist Name(s),Album Name\nspotify:track:a,Song,Artist,Album\n").status_code == 200
+    params = analysis_params("quality")
+    assert main._calculate_analysis(params) == main._calculate_analysis(params, quality_native=False)
+    assert main._calculate_analysis(params, narrow_history=False) == main._calculate_analysis(params)
+    # Legacy offsets retain the shared UTC slicing semantics and zero-only months.
+    with main.connect() as c:
+        c.execute("INSERT INTO plays(id,ts,uri,title,artist,album,ms,shuffle,platform) VALUES(?,?,?,?,?,?,?,?,?)",
+                  ("legacy-test","2025-12-31T23:59:59-05:00",None,"Legacy",None,"",0,0,None))
+    assert main._calculate_analysis(params) == main._calculate_analysis(params, quality_native=False)
+    assert main._calculate_analysis(analysis_params("quality", tz="Asia/Tokyo")) == main._calculate_analysis(analysis_params("quality", tz="Asia/Tokyo"), quality_native=False)
+    assert quality_history_utc([("2024-01-01T00:00:00Z", None, None, None, 1.5, None, None)], main.public_timestamp) is None
+    with pytest.raises(subprocess.TimeoutExpired):
+        quality_history_utc([], main.public_timestamp, timeout=0)
+
+
+def test_sealed_ranking_bounds_and_fallback(client, monkeypatch):
+    from app.analysis_key import analysis_params
+    from datetime import datetime, timedelta, timezone
+    start = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    rows = [event((start + timedelta(days=i*10)).isoformat(), i%13*1000, "Track "+str(i%37), spotify_track_uri="spotify:track:"+str(i%37)) for i in range(600)]
+    assert upload(client, "history.json", json.dumps(rows)).status_code == 200
+    original = main.run_analysis
+    calls = []
+    def capture(*args, **kwargs):
+        calls.append(kwargs.get("ranking_stream_safe", False))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(main, "run_analysis", capture)
+    for zone in ("UTC", "Asia/Tokyo", "Europe/Paris"):
+        for options in (dict(type="tracks"), dict(type="artists"), dict(type="albums"), dict(type="tracks",scope="all"), dict(type="tracks",q="Track")):
+            params = analysis_params("ranking-history", tz=zone, **options)
+            assert main._calculate_analysis(params) == main._calculate_analysis(params, seal_rankings=False)
+            assert calls[-2:] == [options.get("scope","top")=="top" and not options.get("q"), False]
+        params = analysis_params("multi-artists", tz=zone, selected='["Example Artist"]')
+        assert main._calculate_analysis(params) == main._calculate_analysis(params, seal_rankings=False)
+        assert calls[-2:] == [True, False]
+    assert upload(client, "extreme.json", json.dumps([event("1969-12-30T00:00:00Z", 1000)])).status_code == 200
+    params = analysis_params("ranking-history", type="tracks")
+    assert main._calculate_analysis(params) == main._calculate_analysis(params, seal_rankings=False)
+    assert calls[-2:] == [False, False]
+
+
+def test_cached_full_dashboard_reuses_only_zone_independent_fields(client, monkeypatch):
+    import os
+    import sqlite3
+    from app.dashboard_snapshot import ZONES
+    rows = [event(ts, 0 if i % 4 == 0 else 1000+i, "Track "+str(i%3),
+                  spotify_track_uri="spotify:track:"+str(i%3))
+            for i, ts in enumerate(("1960-12-31T23:30:00Z","2023-12-31T23:30:00Z",
+                                   "2024-03-31T00:59:59Z","2024-03-31T01:00:00Z",
+                                   "2024-10-27T00:59:59Z","2024-10-27T01:00:00Z",
+                                   "2024-12-31T23:30:00Z","2035-01-01T00:30:00Z"))]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    with main.connect() as c:
+        c.execute("INSERT INTO plays(id,ts,title,ms) VALUES(?,?,?,?)",
+                  ("legacy-zone","2024-12-31T23:59:00-05:00","Legacy",0))
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original = main._calculate_stats
+    expected = {zone:original("all",zone,"both","","") for zone in ZONES}
+    revision = main._db_revision()
+    for source in ZONES:
+        for target in ZONES:
+            assert main._calculate_dashboard_zone_from_cached(revision,target,expected[source]) == expected[target]
+    calls = []
+    def counted(*args,**kwargs):
+        calls.append(args)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(main,"_calculate_stats",counted)
+    for zone in ("Asia/Tokyo","UTC","Europe/Paris"):
+        for metric in ("ms","plays"):
+            response=client.get("/api/stats",params=dict(tz=zone,metric=metric))
+            assert response.status_code==200
+            assert response.json()=={**expected[zone]["common"],**expected[zone][metric]}
+    assert len(calls)==1
+    assert client.get("/api/stats",params=dict(tz="UTC",year="2024")).status_code==200
+    assert len(calls)==2
+    st=main.DB.stat()
+    os.utime(main.DB,ns=(st.st_atime_ns,st.st_mtime_ns+1000000))
+    assert main._calculate_dashboard_zone_from_cached(revision,"UTC",expected["UTC"]) is None
+    assert client.get("/api/stats",params=dict(tz="UTC")).status_code==200
+    assert len(calls)==3

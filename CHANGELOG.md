@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.127 — sealed rankings and reduced dashboard scans
+
+- Release completed annual ranking hash tables into compact ordinal arrays for bounded top and multi-artist queries, with exact metadata/rank semantics and broad-search fallback.
+- Calculate UTC history quality directly from SQLite rows; retain the shared collection reducer and legacy fallback.
+- Avoid redundant artist/album metadata checks in dashboard aggregation.
+- Reuse cached same-revision full-history rankings when switching between supported dashboard zones; recalculate only local calendar fields.
+- Add reference parity tests and paired benchmarks without changing schema, public APIs, or security controls.
+
 ## 0.7.126 — bounded musical profile scans
 
 - Finalize safe completed monthly and annual profile buckets during ordered history scans, retaining exact chronological aggregation and drift windows.
