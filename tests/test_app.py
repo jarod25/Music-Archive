@@ -1081,7 +1081,7 @@ def test_semantic_production_cache_reuses_equivalent_requests(client, monkeypatc
     assert len(calls)==n+2
     assert client.get("/api/analysis?kind=concentration&mode=invalid").status_code==400
     assert client.get("/api/analysis?kind=quality&tz=Invalid/Zone").status_code==400
-    unknown={"kind":"history","q":"keep","year":"2024"}
+    unknown={"kind":"library","q":"keep","year":"2024"}
     assert semantic_analysis_params(unknown)==unknown
 
 
@@ -1813,7 +1813,7 @@ def test_offline_analysis_snapshots_exact_keys_and_fallback(client, monkeypatch)
         expected[tuple(sorted(params.items()))] = result
         return result
     paths = snapshots.prepare_analysis_snapshots(main.DB, version, calculate)
-    assert len(paths) == len(snapshots.KEYS) == 15
+    assert len(paths) == len(snapshots.KEYS) == 21
     for key in snapshots.KEYS:
         assert snapshots.load_analysis_snapshot(main.DB, version, revision, key) == expected[key]
     calls = []
@@ -1824,7 +1824,9 @@ def test_offline_analysis_snapshots_exact_keys_and_fallback(client, monkeypatch)
     for zone in ("UTC", "Asia/Tokyo", "Europe/Paris"):
         for kind, options in (("quality", {}), ("history", {}), ("insights", {}),
                               ("concentration", {"mode":"tracks", "metric":"ms", "offset":50}),
-                              ("lifecycle", {"mode":"tracks", "type":"years"})):
+                              ("lifecycle", {"mode":"tracks", "type":"years"}),
+                              ("musical-profile", {"mode":"eras", "type":"eras", "offset":50}),
+                              ("musical-profile", {"mode":"dna", "type":"years"})):
             params = dict(kind=kind, tz=zone, **options)
             key, plan = planned_analysis_key(analysis_params(**params))
             response = client.get("/api/analysis", params=params)
@@ -2031,3 +2033,107 @@ def test_cached_full_dashboard_reuses_only_zone_independent_fields(client, monke
     assert main._calculate_dashboard_zone_from_cached(revision,"UTC",expected["UTC"]) is None
     assert client.get("/api/stats",params=dict(tz="UTC")).status_code==200
     assert len(calls)==3
+
+
+def test_audited_collection_projections_preserve_exact_reducers(client, monkeypatch):
+    import sqlite3
+    from app.collection_scope import ENTRY_PROJECTIONS, entry_projection_for
+    from app.analysis_key import analysis_params
+    csv = ("Track URI,Track Name,Artist Name(s),Album Name,Duration (ms),Added At,Album Release Date,ISRC,Album Image URL\n"
+           "spotify:track:a,曲 🎵,Artist A,Album,180000,2024-01-01T00:00:00Z,2001,USABC1234567,https://i.scdn.co/image/abc\n"
+           "spotify:track:b,曲 🎵 (Live),Artist A,Album,200000,2024-02-01T00:00:00Z,1999,USABC1234567,\n"
+           "spotify:local:x,曲 🎵,Artist A,,0,,1970,,\n"
+           ",Unknown,,,,,2024-02-30,,\n"
+           "spotify:episode:x,Episode,Host,,,,,,\n")
+    assert upload(client,"one.csv",csv).status_code==200
+    assert upload(client,"two.csv",csv.replace(",2001,",",2010,")).status_code==200
+    rows = [event("2024-01-01T00:00:00Z",1000,"曲 🎵",spotify_track_uri="spotify:track:a"),
+            event("2024-01-02T00:00:00Z",3000,"曲 🎵 (Live)",spotify_track_uri="spotify:track:b"),
+            event("2024-01-03T00:00:00Z",0,"Unknown")]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    full = main._analytics_source()["playlists"]
+    for projection, fields in ENTRY_PROJECTIONS.items():
+        projected = main._analytics_source(entry_projection=projection)["playlists"]
+        assert projected == [{**p,"tracks":[{k:r[k] for k in fields} for r in p["tracks"]]} for p in full]
+    assert entry_projection_for(dict(kind="library")) is None
+    assert entry_projection_for(dict(kind="classifications",mode="listening")) is None
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    options = [("history",dict(id="1")),("history",dict(id="01")),
+               ("quality",{}),("collection-listening",dict(mode="matched",id="1")),
+               ("collection-listening",dict(mode="unobserved")),
+               ("collection-listening",dict(mode="outside")),("genealogy",dict(id="1")),
+               ("track-candidates",dict(mode="all")),("track-candidates",dict(mode="local",id="1")),
+               ("musical-chaos",dict(mode="playlist",id="1")),("musical-chaos",dict(mode="listening")),
+               ("classifications",dict(mode="playlist",id="1",type="genre")),
+               ("playlist-diversity",dict(mode="effective")),("playlist-diversity",dict(mode="duplicates",q="one")),
+               ("search",dict(q="曲",type="all")),("decades",dict(start_a="2024-01-01",end_a="2024-12-31"))]
+    for zone in ("UTC","Asia/Tokyo"):
+        for kind, kwargs in options:
+            params=analysis_params(kind,tz=zone,**kwargs)
+            assert main._calculate_analysis(params)==main._calculate_analysis(params,narrow_collections=False)
+    with sqlite3.connect(main.DB) as c:
+        c.execute("ALTER TABLE entries DROP COLUMN isrc")
+    for projection in ("quality","track-candidates"):
+        assert all(row["isrc"] is None for p in main._analytics_source(entry_projection=projection)["playlists"] for row in p["tracks"])
+    with sqlite3.connect(main.DB) as c:
+        assert "isrc" not in {r[1] for r in c.execute("PRAGMA table_info(entries)")}
+
+
+def test_core_analysis_semantic_keys_preserve_validated_fields(client, monkeypatch):
+    import sqlite3
+    from app.analysis_key import analysis_params, planned_analysis_key
+    rows = [event(f"2024-01-{i%28+1:02}T00:00:00Z", i*1000, "Track "+str(i%7),
+                  spotify_track_uri="spotify:track:"+str(i%7), master_metadata_album_album_name="Album")
+            for i in range(1,80)]
+    assert upload(client,"history.json",json.dumps(rows)).status_code==200
+    with sqlite3.connect(main.DB) as c:
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        c.execute("PRAGMA journal_mode=DELETE")
+    monkeypatch.setattr(main,"MODE","prod")
+    original = main._calculate_analysis
+    cases = [
+        ("history", {}, dict(q="ignored",metric="plays",offset=7)),
+        ("insights", {}, dict(id="ignored",type="tracks",offset=7)),
+        ("entity", dict(type="artists",entity="Example Artist"), dict(q="ignored",mode="other",limit=7)),
+        ("search", dict(q="Track"), dict(year="2020",tz="Unused/Zone",metric="plays")),
+        ("ranking-history", dict(type="tracks"), dict(year="2020",id="ignored",since="bad")),
+        ("multi-artists", dict(selected='["Example Artist"]'), dict(type="albums",year="2020",id="ignored")),
+        ("ranking-comparison", dict(type="artists",start_a="2024-01-01",end_a="2024-01-14",start_b="2024-01-15",end_b="2024-01-31"), dict(q="ignored",offset=70,year="2020")),
+        ("recap", dict(start_a="2024-01-01",end_a="2024-01-31"), dict(q="ignored",id="ignored",offset=70)),
+        ("decades", dict(start_a="2024-01-01",end_a="2024-01-31"), dict(q="ignored",metric="plays",limit=999)),
+    ]
+    for kind, required, ignored in cases:
+        a = analysis_params(kind, **required)
+        b = {**a, **ignored}
+        ka, _ = planned_analysis_key(a)
+        kb, _ = planned_analysis_key(b)
+        assert ka == kb
+        assert original(a) == original(b) == original(dict(ka))
+    calls = []
+    def counted(params):
+        calls.append(params)
+        return original(params)
+    monkeypatch.setattr(main,"_calculate_analysis",counted)
+    for kind, required, ignored in cases:
+        n = len(calls)
+        a = client.get("/api/analysis", params=dict(kind=kind, **required))
+        b = client.get("/api/analysis", params=dict(kind=kind, **required, **ignored))
+        assert a.status_code == b.status_code == 200
+        assert a.json() == b.json()
+        assert len(calls) == n+1
+    for kind, required, field, value in (
+        ("history", {}, "year", "2023"), ("insights", {}, "since", "2024-01-15"),
+        ("entity", dict(type="artists",entity="Example Artist"), "entity", "Missing"),
+        ("search", dict(q="Track"), "q", "Absent"),
+        ("ranking-history", dict(type="tracks"), "metric", "plays"),
+        ("multi-artists", dict(selected='["Example Artist"]'), "selected", '[]'),
+        ("recap", dict(start_a="2024-01-01",end_a="2024-01-31"), "limit", 10),
+        ("decades", dict(start_a="2024-01-01",end_a="2024-01-31"), "end_a", "2024-01-15"),
+    ):
+        a=analysis_params(kind,**required)
+        assert planned_analysis_key(a)[0] != planned_analysis_key({**a,field:value})[0]
+    assert client.get("/api/analysis",params=dict(kind="history",tz="")).status_code==400
+    assert client.get("/api/analysis",params=dict(kind="ranking-history",type="tracks",tz="")).status_code==400

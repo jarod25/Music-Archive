@@ -22,6 +22,8 @@ def _prepared_keys():
             ("quality", {}), ("history", {}), ("insights", {}),
             ("concentration", {"mode": "tracks", "metric": "ms"}),
             ("lifecycle", {"mode": "tracks", "type": "years"}),
+            ("musical-profile", {"mode": "eras", "type": "eras"}),
+            ("musical-profile", {"mode": "dna", "type": "years"}),
         ):
             yield planned_analysis_key(analysis_params(kind, tz=zone, **options))[0]
 

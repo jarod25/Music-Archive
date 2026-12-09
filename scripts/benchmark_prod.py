@@ -196,7 +196,9 @@ def benchmark_collection_projection(count=100000):
                  "2024-03-01T00:00:00+00:00",str(1990+i%35),"USABC1234567",f"spotify:album:{i%2000}",f"spotify:artist:{i%1000}",f"https://i.scdn.co/image/abc{i%10000}")
                 for i in range(count)))
         with patch.object(main,"DB",path),patch.object(main,"MODE","prod"):
-            for kind,fields in (("search",("uri","title","artist","album","artwork")),("decades",("uri","release_date"))):
+            from app.collection_scope import ENTRY_PROJECTIONS
+            for kind in ("search","decades","history","quality","collection-listening","musical-chaos-listening","playlist-diversity"):
+                fields = ENTRY_PROJECTIONS[kind]
                 full=main._analytics_source()["playlists"]
                 projected=main._analytics_source(entry_projection=kind)["playlists"]
                 assert projected==[{**p,"tracks":[{k:r[k] for k in fields} for r in p["tracks"]]} for p in full]

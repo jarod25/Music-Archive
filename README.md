@@ -5,7 +5,7 @@
 
 Explore your own music history, from your first stream to your latest playlist. Music Archive is an independent, open-source analytics dashboard for Spotify data exports. No Spotify API credentials or subscription to this application are required.
 
-**Status: v0.7.127 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
+**Status: v0.7.128 development preview.** Two deployment modes share the dashboard: a temporary public development demo (`dev`) and a read-only owner archive (`prod`). No real user data is included.
 
 ## Features
 
@@ -705,12 +705,12 @@ The ordered, validated transport can finalize immutable annual research buckets 
 
 With the public service stopped and the same Node/runtime environment as deployment, run
 `python -m app.admin --db data/archive.sqlite3 --precompute-analysis` (optionally with `--precompute-stats`).
-This prepares a fixed set of fifteen full-history/default analysis keys: quality, history,
-Insights, track concentration by time, and track lifecycle annual profiles for UTC,
+This prepares a fixed set of twenty-one full-history/default analysis keys: quality, history,
+Insights, track concentration by time, and track lifecycle annual profiles, detected musical eras and annual musical DNA profiles for UTC,
 Tokyo and Paris. First-page internal research blocks can also serve their existing
 subpages. Other filters, deep pages and request families use the normal live calculation.
 
-Each sidecar is at most 2 MiB (30 MiB total for the fixed allowlist), owner-written atomically
+Each sidecar is at most 2 MiB (42 MiB total for the fixed allowlist), owner-written atomically
 with mode 0600, and read only in PROD. Missing, stale, malformed or oversized sidecars fall
 back to live computation. The exact planned request key, database inode/size/timestamps,
 application version, Node runtime, ICU/tzdb and locale must match. The public server
@@ -765,3 +765,18 @@ Artist keys and album (artist, album) keys determine their displayed metadata ex
 ### Reuse full dashboard rankings across cached timezone switches
 
 When a full-history dashboard result for UTC, Tokyo or Paris is already present in the bounded result cache at the same database revision, a different supported zone can reuse the exact identity rankings and timezone-independent counts. Only timestamp and duration columns are read to reconstruct the requested calendar, heatmap, records and available years. The database signature must remain unchanged and no nonempty WAL/journal may be present; otherwise normal calculation is used. Filtered scopes and arbitrary zones retain independent calculation. No extra retained identity catalog is introduced.
+
+
+### Audited collection entry projections
+
+History playlist membership needs only URI; release-based listening analysis needs URI and release date; quality, genealogy, collection listening, track candidates, playlist classifications, chaos and diversity each use their own fixed private column contract. The original playlist and entry order, timestamp normalization for `added`, fallback identity metadata, optional legacy ISRC/artwork fields, and public full-source endpoint are preserved. Reference full-column calculations remain available for parity tests; the synthetic benchmark reports row materialization, serialized header size and Python allocations.
+
+
+### Core analysis cache contracts
+
+History, Insights, entity detail, search, ranking history/comparison, multi-artist timelines, recap and decades have explicit semantic cache fields. Only parameters not consumed by the reducer or its SQL query planner are excluded after public validation. Empty strict timezones and invalid settings remain distinguishable; unknown families retain all fields. The optional analysis snapshot allowlist also includes the two default musical profile views, using existing bounded atomic sidecars and exact revision/runtime checks.
+
+
+### Next phase: real-export validation (0.8)
+
+The 0.7 performance phase ends after the final batch passes all required CI and 5M DEV, PROD and backup checks. The 0.8 phase will prioritize private real-export import and independent reconciliation of counts, durations, deduplication, time zones, coverage and ranking identities; review usability and analysis quality; and measure end-to-end performance on representative real archives. Keep real exports, raw IP addresses, personal databases, backups, prepared responses and any private validation logs out of Git and public CI. Only synthetic regression fixtures and code are committed. Optional connection-location analysis must distinguish connection geography from actual physical location, use local resolution if implemented, and avoid retention or disclosure of raw IPs. Deployment readiness is a separate subsequent phase.
