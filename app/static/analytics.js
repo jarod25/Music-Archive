@@ -311,13 +311,15 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
     // Search all entities heard in the selected years when requested, not only top members.
     if(scope==="all"||q||entity)for(const y of years)for(const id of annual.get(y.year)?.items?.keys()||[])candidates.add(id);
     const query=q.trim().toLowerCase();
+    const yearItems=years.map(y=>annual.get(y.year)?.items);
     let detail=null;
     function summarize(id,withTimeline=false){
         const item=catalog.get(id);
-        let best=null,topYears=0,longest=0,current=0,returns=0,everTop=false,observedExit=false,previous=null,firstTop=null,lastTop=null,peakShare=0,totalMs=0,heardYears=0;
-        const timeline=[];
-        for(const y of years){
-            const items=annual.get(y.year)?.items;
+        let best=null,topYears=0,longest=0,current=0,returns=0,everTop=false,observedExit=false,firstTop=null,lastTop=null,peakShare=0,totalMs=0,heardYears=0;
+        let previousObserved=false,previousTop=false,previousRank=null;
+        const timeline=withTimeline?[]:null;
+        for(let i=0;i<years.length;i++){
+            const y=years[i],items=yearItems[i];
             let rank=null,rowMs=0,rowPlays=0,heard=false;
             if(compactItems){
                 const slot=items?.lookup(id,item.ordinal);
@@ -334,21 +336,23 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
                 if(top){
                     topYears++;if(firstTop===null)firstTop=y.year;lastTop=y.year;
                     if(!everTop)status="first";
-                    else if(previous?.top)status="retained";
+                    else if(previousTop)status="retained";
                     else if(observedExit){status="returned";returns++;}
                     else status="after_gap";
                     everTop=true;observedExit=false;current++;longest=Math.max(longest,current);
                 }else{
-                    status=previous?.top?"exited":rank===null?"unheard":"outside";
+                    status=previousTop?"exited":rank===null?"unheard":"outside";
                     if(everTop)observedExit=true;
                     current=0;
                 }
             }else current=0;
-            const delta=y.observed&&previous?.observed&&rank!==null&&previous.rank!==null?previous.rank-rank:null;
-            if(withTimeline)timeline.push({year:y.year,rank,ms:y.observed?(rowMs||0):null,plays:y.observed?(rowPlays||0):null,share,top,status,delta});
-            previous={observed:y.observed,rank,top};
+            if(withTimeline){
+                const delta=y.observed&&previousObserved&&rank!==null&&previousRank!==null?previousRank-rank:null;
+                timeline.push({year:y.year,rank,ms:y.observed?(rowMs||0):null,plays:y.observed?(rowPlays||0):null,share,top,status,delta});
+            }
+            previousObserved=y.observed;previousRank=rank;previousTop=top;
         }
-        return {id:item.id,name:item.name,artist:item.artist,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previous?.rank??null,...(withTimeline?{timeline}: {})};
+        return {id:item.id,name:item.name,artist:item.artist,best_rank:best,top_years:topYears,longest_streak:longest,current_streak:current,returns,first_top:firstTop,last_top:lastTop,peak_share:heardYears?peakShare:null,total_ms:totalMs,heard_years:heardYears,recent_rank:previousRank,...(withTimeline?{timeline}: {})};
     }
     if(params.kind==="multi-artists"){
         let selected;try{selected=JSON.parse(params.selected||"[]");}catch{throw Error("Invalid artist selection");}
@@ -373,11 +377,24 @@ export function* annualRankingReducer(params={},scopeAggregates=true,boundedSumm
     const asc=v=>v??Infinity;
     const ordering={best:(a,b)=>asc(a.best_rank)-asc(b.best_rank),years:(a,b)=>b.top_years-a.top_years,streak:(a,b)=>b.longest_streak-a.longest_streak,returns:(a,b)=>b.returns-a.returns,recent:(a,b)=>asc(a.recent_rank)-asc(b.recent_rank),share:(a,b)=>(b.peak_share??-1)-(a.peak_share??-1),name:(a,b)=>orderedText(a.name,b.name)};
     const compare=(a,b)=>ordering[sort](a,b)||orderedText(a.name,b.name)||orderedText(a.id,b.id);
-    const pageEnd=Math.floor(offset+pageSize);
-    const summaries=boundedSummaries&&Number.isSafeInteger(pageEnd)&&pageEnd<=4096
-        ?stableBestRows(matchingSummaries(),compare,pageEnd)
-        :[...matchingSummaries()].sort(compare);
-    return {years,rows:summaries.slice(offset,offset+pageSize),total,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
+    const pageEnd=Math.floor(offset+pageSize),bounded=boundedSummaries&&Number.isSafeInteger(pageEnd)&&pageEnd<=4096;
+    let rows;
+    if(scope==="all"&&sort==="name"){
+        // Every candidate was heard in the selected years. Name ordering
+        // needs only catalog metadata; compute full summaries for the page
+        // and explicit detail instead of every matching identity.
+        if(candidates.has(entity))detail=summarize(entity,true);
+        function* matchingItems(){for(const id of candidates){
+            const item=catalog.get(id);
+            if((item.name+" "+(item.artist||"")).toLowerCase().includes(query)){total++;yield item;}
+        }}
+        const named=bounded?stableBestRows(matchingItems(),compare,pageEnd):[...matchingItems()].sort(compare);
+        rows=named.slice(offset,offset+pageSize).map(item=>summarize(item.id));
+    }else{
+        const summaries=bounded?stableBestRows(matchingSummaries(),compare,pageEnd):[...matchingSummaries()].sort(compare);
+        rows=summaries.slice(offset,offset+pageSize);
+    }
+    return {years,rows,total,offset,page_size:pageSize,detail,coverage_start:first,coverage_end:last,limit,metric,type,
         observed_years:years.filter(y=>y.observed).length};
 }
 
