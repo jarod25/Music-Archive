@@ -59,7 +59,9 @@ PUBLICATION_TARGET = os.getenv("MUSIC_ARCHIVE_PUBLICATION_DB")
 
 def security_headers(response, path):
     response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["Referrer-Policy"] = "no-referrer"
+    # HTML form POSTs under no-referrer can carry Origin: null. Keep strict
+    # origin validation and allow referrers only within the private origin.
+    response.headers["Referrer-Policy"] = "same-origin" if OWNER_AUTH is not None else "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if MODE == "prod" or OWNER_AUTH is not None or path == "/" or path.startswith("/assets/"):
@@ -84,12 +86,12 @@ async def reject_cross_site(request: Request, call_next):
     path = request.url.path
     def reject(message, status):
         return security_headers(JSONResponse({"detail":message},status_code=status),path)
+    if len(request.scope.get("query_string", b"")) > 65536:
+        return reject("Request query too large.", 414)
     if OWNER_AUTH is not None:
         early = await owner_gate(request, OWNER_AUTH)
         if early is not None:
             return security_headers(early, path)
-    if len(request.scope.get("query_string", b"")) > 65536:
-        return reject("Request query too large.", 414)
     if MODE == "prod":
         if request.method not in ("GET", "HEAD"):
             return reject("Read-only archive.",405)
@@ -195,6 +197,7 @@ def home():
     from fastapi.responses import HTMLResponse
     html = (ROOT / "static/index.html").read_text(encoding="utf-8")
     if OWNER_AUTH is not None and MODE == "admin":
+        html = html.replace('<meta name="referrer" content="no-referrer">', '<meta name="referrer" content="same-origin">')
         html = html.replace("</aside>", '<nav><a href="/sessions" data-i18n="Security sessions">Security sessions</a></nav><form method="post" action="/logout"><button type="submit" data-i18n="Sign out">Sign out</button></form></aside>')
     return HTMLResponse(html.replace('<html lang="en">', f'<html lang="en" data-mode="{MODE}">'), headers={"Cache-Control": "no-store"})
 

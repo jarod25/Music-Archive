@@ -4,6 +4,8 @@
 
 - Replace browser HTTP Basic with an owner-only bilingual login page and opaque, server-revocable sessions; add idle/absolute expiry, bounded credential attempts and explicit logout.
 - Require same-origin POSTs, reject legacy Basic credentials, preserve the public read-only allowlist, and cover owner publication operations with session-based tests and a real-browser CI smoke scenario.
+- Add an owner-only session status and revoke-other-sessions page; rotate the current token without extending the absolute deadline.
+- Preserve the browser Origin header for private native POST forms with a same-origin referrer policy, without accepting null origins.
 
 ## 0.9.1 — explicit archive publication and recovery
 

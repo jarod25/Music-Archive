@@ -39,6 +39,7 @@ def test_admin_auth_every_route_before_db_access(owner):
     assert form.status_code == 200 and "Se connecter" in form.text
     assert 'autocomplete="current-password"' in form.text
     assert form.headers["cache-control"] == "no-store"
+    assert form.headers["referrer-policy"] == "same-origin"
     for path in ("/assets/app.js", "/api/stats", "/api/analytics-source", "/docs", "/openapi.json", "/api/session"):
         response = owner.get(path)
         assert response.status_code == 401
@@ -49,6 +50,8 @@ def test_admin_auth_every_route_before_db_access(owner):
     assert owner.get("/api/stats", auth=("owner", TOKEN)).status_code == 401
     assert owner.get("/login", headers={"Host": "public.example.test"}).status_code == 404
     assert login(owner, origin="https://other.example.test").status_code == 403
+    assert login(owner, origin="null").status_code == 403
+    assert owner.get("/login?" + "q"*65537).status_code == 414
     assert login(owner, password="wrong").status_code == 401
     assert login(owner, username="other").status_code == 401
     assert owner.post("/login", headers={"Origin": ORIGIN, "Content-Type": "application/x-www-form-urlencoded"}, content=b"x" * 2049).status_code == 413
@@ -65,6 +68,9 @@ def test_owner_write_requires_exact_origin_and_public_remains_read_only(owner, m
     assert page.status_code == 200 and 'data-mode="admin"' in page.text
     assert 'action="/logout"' in page.text
     assert page.headers["x-robots-tag"] == "noindex, nofollow"
+    assert page.headers["referrer-policy"] == "same-origin"
+    assert '<meta name="referrer" content="same-origin">' in page.text
+    assert '<meta name="referrer" content="no-referrer">' not in page.text
     assert owner.get("/api/session").status_code == 204
     data = json.dumps([{"ts": "2024-01-01T00:00:00Z", "ms_played": 1000,
                         "master_metadata_track_name": "Synthetic", "spotify_track_uri": "spotify:track:test"}])
@@ -79,6 +85,8 @@ def test_owner_write_requires_exact_origin_and_public_remains_read_only(owner, m
     monkeypatch.setattr(main, "MODE", "prod")
     page = owner.get("/")
     assert page.status_code == 200 and 'data-mode="prod"' in page.text and 'action="/logout"' not in page.text
+    assert page.headers["referrer-policy"] == "no-referrer"
+    assert '<meta name="referrer" content="no-referrer">' in page.text
     assert owner.post(url, headers={"Origin": ORIGIN}, content=data).status_code == 405
     assert owner.get("/api/analytics-source").status_code == 404
     assert owner.get("/login").status_code == 404
@@ -96,6 +104,7 @@ def test_logout_rotation_and_idle_expiry(owner, monkeypatch):
     assert old != current and not sessions.valid(old, touch=False)
     assert owner.get("/logout").status_code == 405
     assert owner.post("/logout", headers={"Origin": "https://other.example.test"}).status_code == 403
+    assert owner.post("/logout", headers={"Origin": "null"}).status_code == 403
     assert sessions.valid(current, touch=False)
     response = owner.post("/logout", headers={"Origin": ORIGIN})
     assert response.status_code == 303 and "Max-Age=0" in response.headers["set-cookie"]

@@ -71,10 +71,16 @@ def main():
             page.goto(admin)
             expect(page.get_by_role("heading", name="Private administration")).to_be_visible()
             page.get_by_label("Password").fill("wrong")
-            page.get_by_role("button", name="Sign in").click()
+            with page.expect_response(lambda r: r.url == admin + "/login" and r.request.method == "POST") as denied:
+                page.get_by_role("button", name="Sign in").click()
+            assert denied.value.status == 401, f"Invalid login returned {denied.value.status}"
+            assert denied.value.request.header_value("origin") == admin
             expect(page.get_by_role("alert")).to_contain_text("Invalid credentials")
             page.get_by_label("Password").fill(TOKEN)
-            page.get_by_role("button", name="Sign in").click()
+            with page.expect_response(lambda r: r.url == admin + "/login" and r.request.method == "POST") as accepted:
+                page.get_by_role("button", name="Sign in").click()
+            assert accepted.value.status == 303, f"Valid login returned {accepted.value.status}"
+            assert accepted.value.request.header_value("origin") == admin
             expect(page.locator("html")).to_have_attribute("data-mode", "admin")
             expect(page.get_by_role("button", name="Sign out")).to_be_visible()
             page.goto(admin + "/#imports")
@@ -87,18 +93,45 @@ def main():
             page.get_by_role("button", name="Publish public archive").click()
             expect(page.locator("#publication-status")).to_contain_text("Archive published: 1 events", timeout=20000)
             assert httpx.get(prod + "/api/stats").json()["events"] == 1
-            other = context.new_page()
+            # Cookies are scoped to host, not TCP port. Keep the synthetic
+            # public visitor in a separate context on this loopback host.
+            visitor_context = browser.new_context(locale="en-US")
+            other = visitor_context.new_page()
             other.goto(prod)
             expect(other.locator("html")).to_have_attribute("data-mode", "prod")
-            assert other.get_by_role("button", name="Sign out").count() == 0
-            assert other.get_by_role("button", name="Publish public archive").count() == 0
-            assert other.get_by_role("link", name="Import data").count() == 0
+            expect(other.get_by_role("button", name="Sign out")).to_have_count(0)
+            expect(other.get_by_role("button", name="Publish public archive")).to_have_count(0)
+            expect(other.get_by_role("link", name="Import data")).to_have_count(0)
+            expect(other.get_by_role("link", name="Security sessions")).to_have_count(0)
+            visitor_context.close()
             assert httpx.get(prod + "/login").status_code == 404
             assert httpx.post(prod + "/api/publication", json={"confirm": True}).status_code == 405
             token = next(c["value"] for c in context.cookies(admin) if c["name"] == "music-owner-local")
             assert not page.evaluate("document.cookie.includes('music-owner-local')")
             assert page.evaluate("window.__violations") == []
-            page.get_by_role("button", name="Sign out").click()
+            second_context = browser.new_context(locale="en-US")
+            second = second_context.new_page()
+            second.goto(admin)
+            second.get_by_label("Password").fill(TOKEN)
+            second.get_by_role("button", name="Sign in").click()
+            expect(second.locator("html")).to_have_attribute("data-mode", "admin")
+            second_token = next(c["value"] for c in second_context.cookies(admin) if c["name"] == "music-owner-local")
+            page.get_by_role("link", name="Security sessions").click()
+            expect(page.get_by_text("Active sessions: 2")).to_be_visible()
+            with page.expect_response(lambda r: r.url == admin + "/sessions/revoke-others" and r.request.method == "POST") as rotated:
+                page.get_by_role("button", name="Sign out other sessions").click()
+            assert rotated.value.status == 303 and rotated.value.request.header_value("origin") == admin
+            expect(page.get_by_text("Active sessions: 1")).to_be_visible()
+            for revoked in (token, second_token):
+                assert httpx.get(admin + "/api/stats", headers={"Cookie": "music-owner-local=" + revoked}).status_code == 401
+            token = next(c["value"] for c in context.cookies(admin) if c["name"] == "music-owner-local")
+            second.reload()
+            expect(second.get_by_role("heading", name="Private administration")).to_be_visible()
+            second_context.close()
+            page.get_by_role("link", name="Back to administration").click()
+            with page.expect_response(lambda r: r.url == admin + "/logout" and r.request.method == "POST") as logged_out:
+                page.get_by_role("button", name="Sign out").click()
+            assert logged_out.value.status == 303 and logged_out.value.request.header_value("origin") == admin
             expect(page.get_by_role("heading", name="Private administration")).to_be_visible()
             assert httpx.get(admin + "/api/stats", headers={"Cookie": "music-owner-local=" + token}).status_code == 401
             page.go_back()

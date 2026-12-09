@@ -19,6 +19,8 @@ function sessionExpired(){document.body.hidden=true;location.replace("/login");}
 if(ownerMode){
     // Passive checks do not extend the server-side idle timeout.
     const checkSession=async()=>{if(document.hidden)return;try{const r=await fetch("/api/session",{cache:"no-store"});if(r.status===401)sessionExpired();}catch{}};
+    // Hide private content before a document can be placed in the back/forward cache.
+    window.addEventListener("pagehide",()=>{document.body.hidden=true;});
     window.addEventListener("pageshow",e=>{if(e.persisted)location.reload();});
     document.addEventListener("visibilitychange",checkSession);
     setInterval(checkSession,60000);
