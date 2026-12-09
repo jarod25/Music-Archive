@@ -51,6 +51,23 @@ uvicorn app.main:app --host 127.0.0.1 --port 8001 --no-access-log
 
 Open DEV at http://127.0.0.1:8080, public at http://127.0.0.1:8000 and owner at http://127.0.0.1:8001. Use separate browser profiles/contexts for public, DEV and owner: cookies are scoped to hosts, not TCP ports. HTTP is for private loopback rehearsal only. Stop all three processes when done. Keep the temporary data and credentials private; delete the rehearsal directory when no longer needed.
 
+## Reproducible synthetic acceptance data
+
+Use the committed files in `tests/fixtures/mvp0/` in a fresh DEV session or the empty owner working archive. The same inputs and expected statistics are covered by the Python PROD/owner integration test and the JavaScript DEV memory-engine regression. These files are fictional; no private export is required. The public archive seeded by the earlier shell command is independent until you explicitly publish the working copy.
+
+| Step | Expected |
+|---|---|
+| Import `history.json` and `initial/Acceptance.csv` | 5 events, 4 positive events, 600,000 ms (10 min), 1 playlist with 2 tracks |
+| Reimport the identical history | 0 new events; totals unchanged |
+| Rank artists/tracks by listening time | Artist A first with 360,000 ms (6 min); Long night by Artist B first with 240,000 ms (4 min) |
+| Rank artists by positive events | Artist A first with 3 events |
+| Select 2024 in UTC or Europe/Paris | 360,000 ms (6 min) |
+| Select 2024 in Asia/Tokyo | 240,000 ms (4 min); the 15:30 UTC event belongs to 2025 in Tokyo |
+| Import `history-update.json` | 1 new event; 6 total events, 5 positive, 660,000 ms (11 min) |
+| Import `updated/Acceptance.csv` | Same playlist, 3 tracks and 2 historical snapshots; identical reimport must not create a third snapshot |
+
+For the owner publication rehearsal, publish once before importing the update, confirm the public totals stay unchanged until the second publication, and restore the earlier 10-minute archive. The owner working copy must still have 11 minutes. Do not publish your real archive during synthetic rehearsal. Reset DEV between unrelated trials rather than mixing demo and fixture data.
+
 ## Manual product acceptance (owner, guided)
 
 Record pass/fail, browser, viewport and a short description. Use synthetic data for screenshots and bug reports; never submit private exports or credentials in public issues.
