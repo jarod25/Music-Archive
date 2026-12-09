@@ -90,8 +90,19 @@ def main():
             assert accepted.value.request.header_value("origin") == admin
             expect(page.locator("html")).to_have_attribute("data-mode", "admin")
             expect(page.get_by_role("button", name="Sign out")).to_be_visible()
+            # An unavailable status endpoint must fail closed and allow an explicit retry.
+            def unavailable(route):
+                route.fulfill(status=503, json={"detail": "Synthetic unavailable"})
+            page.route(admin + "/api/publication", unavailable)
             page.goto(admin + "/#imports")
-            expect(page.get_by_role("button", name="Publish public archive")).to_be_visible()
+            expect(page.locator("#publication-controls-status")).to_contain_text("Publication status unavailable.")
+            for label in ("Publish public archive", "Restore previous public archive", "Refresh public statistics"):
+                expect(page.get_by_role("button", name=label)).to_be_disabled()
+            page.unroute(admin + "/api/publication", unavailable)
+            page.get_by_role("button", name="Retry publication status").click()
+            expect(page.get_by_role("button", name="Publish public archive")).to_be_enabled()
+            expect(page.get_by_role("button", name="Retry publication status")).to_be_hidden()
+            expect(page.locator("#publication-controls-status")).to_be_empty()
             for width in (320, 390):
                 page.set_viewport_size({"width": width, "height": 844})
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Owner import overflow"
