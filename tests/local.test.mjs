@@ -2909,3 +2909,21 @@ test("archive delay compares observed playback and earliest current playlist dat
     assert.deepEqual(collectionListening(p,[...events].reverse(),{mode:"matched"}),a);
     const empty=collectionListening(p,[],{mode:"matched"});assert.equal(empty.median_signed_delay_days,null);assert.equal(empty.median_post_listen_delay_days,null);
 });
+
+
+test("selected search chronology preserves exact playlist dates and independent positive playback",()=>{
+    const song={uri:"spotify:track:one",title:"Song",artist:"Artist",album:"Album",release_date:"2020-03",isrc:"USABC1234567"};
+    const same={...song,uri:"spotify:track:other"};
+    const p=[{id:1,name:"All",tracks:[{...song,added:"2024-10-01T12:00:00Z"},{...song,added:"2024-10-02T00:00:00Z"},{...same,added:"2020-01-01T00:00:00Z"}]},{id:2,name:"MyAuDHD",tracks:[{...song,added:"2024-01-03T00:00:00Z",release_date:"2021"}]},{id:3,name:"Unknown",tracks:[{...song,added:"1970-01-01T00:00:00Z",release_date:"2024-02-30"}]}];
+    const events=[{...song,ts:"2024-03-01T00:00:00Z",ms:1000},{...same,ts:"2020-01-01T00:00:00Z",ms:2000},{...song,ts:"2024-01-01T00:00:00Z",ms:1000},{...song,ts:"2023-01-01T00:00:00Z",ms:0}];
+    const entity=JSON.stringify(["tracks",song.uri]);
+    const ordinary=archiveSearch(p,events,{q:"Song",type:"tracks"});assert.equal(ordinary.total,2);assert.ok(ordinary.rows.every(r=>!Object.hasOwn(r,"chronology")));
+    const result=archiveSearch(p,events,{q:"Song",type:"tracks",entity});const d=result.detail;
+    assert.deepEqual(d.chronology,{first:"2024-01-01T00:00:00.000Z",last:"2024-03-01T00:00:00.000Z",first_added:"2024-01-03T00:00:00.000Z",delay_days:2,album_release_dates:["2020-03","2021"],album_release_date_count:2});
+    assert.equal(d.collection_count,3);assert.equal(d.plays,2);assert.equal(d.ms,2000);assert.equal(d.collections.find(x=>x.id===1).added_at,"2024-10-01T12:00:00.000Z");assert.equal(d.collections.find(x=>x.id===3).added_at,null);
+    const artist=archiveSearch(p,events,{q:"Artist",type:"artists",entity:JSON.stringify(["artists","Artist"])}).detail;
+    assert.equal(artist.chronology.first,"2020-01-01T00:00:00.000Z");assert.equal(artist.chronology.last,"2024-03-01T00:00:00.000Z");assert.deepEqual(artist.chronology.album_release_dates,[]);
+    assert.deepEqual(archiveSearch(p,[...events].reverse(),{q:"Song",type:"tracks",entity}).detail,d);
+    assert.equal(archiveSearch(p,[],{q:"Song",type:"tracks",entity}).detail.chronology.first,null);
+    assert.equal(archiveSearch([],events,{q:"Song",type:"tracks",entity}).detail.chronology.first_added,null);
+});

@@ -2,7 +2,7 @@ import {localClock as dateKey} from "./clock.js";
 import {stableBestRows} from "./best-rows.js";
 // Read-only analytics. No network calls, no persistence, no raw history response.
 import {playlistLabel} from "./playlist-name.js";
-import {consumeResearch} from "./research.js";
+import {consumeResearch,releaseDecade} from "./research.js";
 const norm=v=>String(v??"").normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase().replace(/[_\s]+/g," ").trim();
 const cmp=(a,b)=>a<b?-1:a>b?1:0;
 const uriKey=t=>t.uri||JSON.stringify([t.artist||"Unknown artist",t.title]);
@@ -25,6 +25,26 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
     if(!query&&!selected){for(let e=yield;e!==null;e=yield){}return {rows:[],total:0,offset,page_size:pageSize,detail:null};}
     const catalog=new Map(),parts=query.split(" ").filter(Boolean),matchCache=new Map(),labels=new Map(playlists.map(p=>[p.id,playlistLabel(p)]));
     let selectedType=null;try{selectedType=JSON.parse(selected)[0];}catch{}
+    // Detailed date evidence is allocated only for the selected entity, not every search result.
+    const datedDetail=selectedType==="tracks"||selectedType==="artists";
+    const chronology=datedDetail?{first:null,last:null,first_added:null,additions:new Map(),release_dates:new Set()}:null;
+    const iso=value=>{
+        const at=Date.parse(value);
+        return Number.isFinite(at)?new Date(at).toISOString():null;
+    };
+    function observeDate(t,source,p){
+        if(!chronology||!t)return;
+        if(source==="history"){
+            const at=iso(t.ts);
+            if(at){if(!chronology.first||at<chronology.first)chronology.first=at;if(!chronology.last||at>chronology.last)chronology.last=at;}
+        }else if(p){
+            const at=t.added&&!t.added.startsWith("1970")?iso(t.added):null;
+            const prior=chronology.additions.get(p.id);
+            if(at&&(!prior||at<prior))chronology.additions.set(p.id,at);
+            if(at&&(!chronology.first_added||at<chronology.first_added))chronology.first_added=at;
+            if(selectedType==="tracks"&&releaseDecade(t)!==null)chronology.release_dates.add(t.release_date);
+        }
+    }
     const includes=type=>kind==="all"||kind===type||selectedType===type;
     const matches=(name,artist="")=>{
         const k=name+"\u0000"+(artist||"");
@@ -37,7 +57,7 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
     // via its empty entity string. Reject nonmatching metadata before building
     // identities, without changing match-cache order or selected-detail rules.
     const fastReject=optimized&&earlyFilter&&!selected;
-    function add(type,id,name,artist,source,ms=0,playlist=null,art=null,matched=false){
+    function add(type,id,name,artist,source,ms=0,playlist=null,art=null,matched=false,evidence=null){
         if(!name)return;
         if(!includes(type))return;
         if(fastReject&&!matched&&!matches(name,artist))return;
@@ -48,11 +68,12 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
         if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
         else{r.library=true;if(playlist){if(!r.collections)r.collections=new Map();r.collections.set(playlist.id,labels.get(playlist.id));}}
         if(art&&!r.artwork)r.artwork=safeArtwork(art);
+        if(chronology&&key===selected)observeDate(evidence,source,playlist);
     }
     function track(t,source,p=null){
         const artist=t.artist||"Unknown artist",album=t.album||"Unknown album";
-        if(includes("artists"))add("artists",artist,artist,null,source,t.ms||0,p);
-        if(includes("tracks")&&(!fastReject||t.title&&matches(t.title,artist)))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork,fastReject);
+        if(includes("artists"))add("artists",artist,artist,null,source,t.ms||0,p,null,false,t);
+        if(includes("tracks")&&(!fastReject||t.title&&matches(t.title,artist)))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork,fastReject,t);
         if(includes("albums")&&(!fastReject||matches(album,artist)))add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork,fastReject);
     }
     for(const p of playlists){
@@ -82,7 +103,13 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
         rows=ranked.slice(offset,offset+pageSize);total=ranked.length;
     }
     const d=catalog.get(selected);
-    return {rows:rows.map(simplify),total,offset,page_size:pageSize,detail:d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>({id,name})).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null};
+    const detail=d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>chronology?{id,name,added_at:chronology.additions.get(id)||null}:{id,name}).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null;
+    if(detail&&chronology){
+        const {first,last,first_added,release_dates}=chronology;
+        detail.chronology={first,last,first_added,delay_days:first&&first_added?(Date.parse(first_added)-Date.parse(first))/86400000:null,
+            album_release_dates:[...release_dates].sort(cmp).slice(0,100),album_release_date_count:release_dates.size};
+    }
+    return {rows:rows.map(simplify),total,offset,page_size:pageSize,detail};
 }
 export function recap(events,params={}){return consumeResearch(recapReducer(params),events);}
 export function* recapReducer(params={},normalized=false){

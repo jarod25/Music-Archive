@@ -627,11 +627,19 @@ async function searchArchive(ticket){
     const a=await analysisRequest("search",s);if(ticket!==run)return;
     const source=r=>r.library&&r.history?"Library and history":r.history?"Listening history":"Current library";
     const d=a.detail;
+    const chronology=d?.chronology;
+    const chronologyPanel=chronology?panel("Observed musical chronology","Positive-duration playback and current dated playlist memberships are independent. Missing history can hide earlier listening or additions.",
+        stat("First known listen (UTC)",chronology.first||"—")+stat("Last observed play",chronology.last||"—")+stat("Earliest dated current membership",chronology.first_added||"—")+
+        (d.type==="tracks"?stat("Signed delay (days)",chronology.delay_days==null?"—":fmt(chronology.delay_days,2))+stat("Reported album release dates",chronology.album_release_dates.join(" · ")||"—")+
+            '<p>'+tr("Album dates are not necessarily the original release date of this recording.")+'</p>':"")+
+        (d.collections.length?table(["Collection","Earliest dated current membership"],d.collections.map(p=>[esc(p.name),esc(p.added_at||"—")])):"")+
+        (d.collection_count>d.collections.length?'<p>'+tr("Only the first 100 collections are displayed.")+'</p>':"")+
+        (chronology.album_release_date_count>chronology.album_release_dates.length?'<p>'+tr("Only the first 100 reported album dates are displayed.")+'</p>':"")):"";
     const image=d?.artwork&&safeArtwork(d.artwork)?(searchArt?'<img class="search-cover" src="'+esc(safeArtwork(d.artwork))+'" alt="" referrerpolicy="no-referrer" loading="lazy">':'<button id="load-artwork">'+tr("Load album cover")+'</button><p>'+tr("Album covers are loaded from Spotify only on request.")+'</p>'):"";
     const detail=d?panel(d.name,"",'<div class="search-detail">'+image+'<div><p>'+tr(categoryName[d.type])+' · '+esc(d.artist||"")+'</p>'+stat("Source",t(source(d)))+(d.history?stat("Total listening time",hours(d.ms))+stat("Plays with listening time",fmt(d.plays)):"")+stat("Collections containing this item",fmt(d.collection_count))+'</div></div>'+
         (d.collections.length?'<div class="search-collections">'+d.collections.map(p=>'<button class="text-button" data-search-pid="'+Number(p.id)+'">'+esc(p.name)+' →</button>').join("")+'</div>':"")+
         (d.history&&d.type!=="playlists"?'<button id="open-history" class="text-button">'+tr("View annual ranking history")+' →</button>':""),'<button id="close-search-detail" class="text-button">'+tr("Close details")+'</button>',true):"";
-    target.innerHTML=detail+panel("Search results","Results combine current playlist metadata and recorded listening history. Artist credits may differ between the two exports.",table(["Name","Ranking category","Source","Time listened"],a.rows.map(r=>[
+    target.innerHTML=detail+chronologyPanel+panel("Search results","Results combine current playlist metadata and recorded listening history. Artist credits may differ between the two exports.",table(["Name","Ranking category","Source","Time listened"],a.rows.map(r=>[
         '<button class="rank-entity" data-search-key="'+esc(r.key)+'">'+esc(r.name)+'</button>'+(r.artist?'<small>'+esc(r.artist)+'</small>':""),tr(categoryName[r.type]),tr(source(r)),r.history?hours(r.ms):"—"]))+
         '<div class="toolbar evolution-pagination"><button id="search-prev" '+(a.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(a.total?a.offset+1:0)+'–'+fmt(Math.min(a.total,a.offset+a.rows.length))+' / '+fmt(a.total)+'</small><button id="search-next" '+(a.offset+a.rows.length>=a.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
     target.querySelectorAll("[data-search-key]").forEach(b=>b.onclick=()=>{searchSettings.entity=b.dataset.searchKey;searchArt=false;refresh();});
