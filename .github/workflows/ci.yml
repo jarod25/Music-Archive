@@ -55,6 +55,8 @@ jobs:
           node --max-old-space-size="$heap" tests/benchmark-import.mjs "$BENCHMARK_EVENTS"
       - name: Large collection import and research benchmark
         run: node --max-old-space-size=2048 tests/benchmark-collections.mjs
+      - name: Streaming selected track lifecycle benchmark
+        run: node --max-old-space-size=512 tests/benchmark-track-lifecycle.mjs 5000000
       - name: Large portable backup roundtrip
         run: node --max-old-space-size=4096 tests/benchmark-backup.mjs 500000
       - name: Large compressed backup roundtrip

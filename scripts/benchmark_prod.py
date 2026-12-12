@@ -659,6 +659,11 @@ def run(count, distinct=3000):
             filtered = timed("/api/stats?year=2016","events",expected_year)
             artist_events = max(0,(count-1-42)//artist_count+1)
             entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
+            track_lifecycle, track_lifecycle_payload = timed("/api/analysis?kind=track-lifecycle&entity=spotify%3Atrack%3A0", "plays", (count-1)//distinct+1, capture=True)
+            track_lifecycle_cached = timed("/api/analysis?kind=track-lifecycle&entity=spotify%3Atrack%3A0", "plays", (count-1)//distinct+1)
+            assert sum(r["ms"] for r in track_lifecycle_payload["series"]["weekly"]) == ((count-1)//distinct+1)*1000
+            assert main._activity_days.peek(main._activity_revision(), "prod") is not None
+            print("Selected lifecycle benchmark " + json.dumps(dict(events=count, selected_plays=track_lifecycle_payload["plays"], cold_ms=track_lifecycle, cached_ms=track_lifecycle_cached, result_bytes=len(json.dumps(track_lifecycle_payload)))))
             quality = timed("/api/analysis?kind=quality", "observed_months", (datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).year*12+(datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).month-2015*12)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
