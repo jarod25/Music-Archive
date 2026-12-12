@@ -2979,3 +2979,26 @@ test("track lifecycle does not treat unobserved weeks, zero duration or sparse d
     const days=Array.from({length:3661},(_,i)=>[new Date(Date.UTC(2010,0,1)+i*86400000).toISOString().slice(0,10),1000]);
     const long=trackLifecycle([],{entity:uri},days);assert.equal(long.daily_available,false);assert.equal(long.series.daily.length,0);
 });
+
+
+test("lifecycle counts only positive events strictly before each actual membership date",()=>{
+    const uri="spotify:track:date";
+    const rows=[{uri,ts:"2024-01-03T00:00:00Z",ms:1000},{uri,ts:"2024-01-01T00:00:00Z",ms:1000},{uri,ts:"2024-01-02T00:00:00Z",ms:1000},{uri,ts:"2023-01-01T00:00:00Z",ms:0},{uri:"spotify:track:other",ts:"2024-01-01T00:00:00Z",ms:1000}];
+    const dates=["2024-01-02T00:00:00Z","2024-01-05T00:00:00Z","2024-01-05T00:00:00.000Z","1970-01-01T00:00:00Z","invalid","2023-12-01T00:00:00Z"];
+    const r=trackLifecycle(rows,{entity:uri,addition_dates:dates});
+    assert.deepEqual(r.addition_counts,[{added_at:"2023-12-01T00:00:00.000Z",plays_before_addition:0},{added_at:"2024-01-02T00:00:00.000Z",plays_before_addition:1},{added_at:"2024-01-05T00:00:00.000Z",plays_before_addition:3}]);
+});
+test("DEV lifecycle route reuses history and invalidates after import",async()=>{
+    clearMemory();
+    try{
+        const uri="spotify:track:date", event=(ts,ms=1000)=>({ts,ms_played:ms,spotify_track_uri:uri,master_metadata_track_name:"Date",master_metadata_album_artist_name:"Fixture"});
+        const load=async(name,value)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([value])});
+        await load("history.json",JSON.stringify([event("2024-01-01T00:00:00Z"),event("2024-01-02T00:00:00Z")]));
+        await load("All.csv","Track URI,Track Name,Added At\n"+uri+",Date,2024-01-02T00:00:00Z\n");
+        const query="analysis?kind=track-lifecycle&entity="+encodeURIComponent(uri);
+        const first=await memoryApi(query);assert.equal(first.plays,2);assert.equal(first.addition_counts[0].plays_before_addition,1);
+        assert.deepEqual(await memoryApi(query),first);
+        await load("earlier.json",JSON.stringify([event("2023-12-01T00:00:00Z")]));
+        const changed=await memoryApi(query);assert.equal(changed.plays,3);assert.equal(changed.addition_counts[0].plays_before_addition,2);
+    }finally{clearMemory();}
+});

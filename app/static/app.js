@@ -662,8 +662,11 @@ async function searchArchive(ticket){
 function trackLifecycleView(result,detail,host){
     const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
     const choices=[...(result.daily_available?[["daily","Daily"]]:[]),["weekly","Weekly"],["monthly","Monthly"],["annual","Annual"]];
-    let granularity="monthly",year="",metric="ms",markers=true;
+    let granularity="monthly",year="",metric="ms",markers=true,selection="",archive="";
     const additions=detail.collections.filter(p=>p.added_at);
+    const counts=new Map(result.addition_counts.map(r=>[r.added_at,r.plays_before_addition]));
+    const role=p=>String(p.id)===selection?t("Selection"):String(p.id)===archive?t("Archiving"):"";
+    const roleChoice=(id,label)=>'<label>'+tr(label)+'<select id="'+id+'"><option value="">'+tr("Not assigned")+'</option>'+additions.map(p=>'<option value="'+esc(String(p.id))+'">'+esc(p.name)+'</option>').join("")+'</select></label>';
     const phases={intensive:"Intensive listening (inferred)",resurgence:"Resurgence (inferred)"};
     const day=value=>Date.parse(value.slice(0,10)+"T00:00:00Z");
     const bucketEnd=label=>{
@@ -716,7 +719,7 @@ function trackLifecycleView(result,detail,host){
                 };
                 mark(result.first,t("First known listen (UTC)"),"lifecycle-fact");
                 mark(result.last,t("Last observed play"),"lifecycle-fact");
-                for(const p of additions)mark(p.added_at,p.name,"lifecycle-addition");
+                for(const p of additions)mark(p.added_at,(role(p)?role(p)+" · ":"")+p.name,"lifecycle-addition");
                 for(const g of result.returns)mark(g.to,t("Observed rediscoveries"),"lifecycle-return");
                 if(result.peak)mark(result.peak.week+"T00:00:00Z",t("Historical peak week"),"lifecycle-peak");
             }
@@ -725,6 +728,7 @@ function trackLifecycleView(result,detail,host){
         }
         host.querySelector("#lifecycle-chart-result").innerHTML=svg;
         host.querySelector("#lifecycle-period-table").innerHTML=table(["Period","Plays with listening time","Listening time","Observed days"],rows.slice(-366).map(r=>[esc(r.label),fmt(r.plays),hours(r.ms),fmt(r.observed_days)]))+(rows.length>366?'<p>'+tr("Table shows the last 366 observed periods; choose a year for earlier details.")+'</p>':"");
+        host.querySelector("#lifecycle-additions-table").innerHTML=table(["Collection","Playlist role","Playlist addition date","Observed plays before addition"],additions.map(p=>[esc(p.name),esc(role(p)||"—"),esc(p.added_at),counts.has(p.added_at)?fmt(counts.get(p.added_at)):"—"]));
     }
     host.innerHTML=panel("Track listening lifecycle","Observed events and inferred phases are separate. A missing event does not prove that you did not listen.",stats([
         ["First known listen (UTC)",date(result.first)],["Last observed play",date(result.last)],["Historical peak week",result.peak?result.peak.week+" · "+hours(result.peak.ms):"—"],
@@ -733,15 +737,18 @@ function trackLifecycleView(result,detail,host){
         ["Days to first intensive period",num(result.metrics.first_intensive_delay_days)],["Mean intensive period (weeks)",num(result.metrics.mean_intensive_weeks)],
         ["Intensive cycles",fmt(result.metrics.cycles)],["Observed rediscoveries",fmt(result.metrics.rediscoveries)],["Longest qualified dormant interval (days)",num(result.metrics.longest_dormancy_days)],
         ["Unverified long gaps",fmt(result.unverified_gap_count)],["Adaptive dormancy threshold (days)",num(result.gap_threshold_days)],["Adaptive intensity threshold (listening share)",result.intensity_threshold==null?"—":percent(result.intensity_threshold)]
-    ])+(result.insufficient_evidence?'<p>'+tr("Insufficient active weeks for reliable intensity inference (at least four required).")+'</p>':"")+
+    ])+(!result.plays?'<p>'+tr("No positive playback of this identity was observed in the available archive.")+'</p>':"")+(result.insufficient_evidence?'<p>'+tr("Insufficient active weeks for reliable intensity inference (at least four required).")+'</p>':"")+
         (result.ongoing_gap?'<p>'+tr("Open absence at the archive end, not necessarily today.")+' '+esc(fmt(result.ongoing_gap.days,1))+' '+tr("Days")+' · '+tr(result.ongoing_gap.qualified?"Coverage-qualified gap":"Insufficient coverage")+'</p>':"")+
         '<div class="movement-controls"><label>'+tr("Granularity")+'<select id="lifecycle-granularity">'+choices.map(([v,l])=>'<option value="'+v+'" '+(v===granularity?"selected":"")+'>'+tr(l)+'</option>').join("")+'</select></label>'+selectYear()+'<label>'+tr("Metric")+'<select id="lifecycle-metric"><option value="ms">'+tr("Listening time")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label><label><input id="lifecycle-markers" type="checkbox" checked> '+tr("Show dated event markers")+'</label></div><div id="lifecycle-chart-result"></div>'+
         '<p class="movement-note">'+tr("Green shading: inferred intensity; muted shading: qualified gaps; lines: playback bounds, peak, returns and dated playlist additions.")+'</p><details><summary>'+tr("Observed period data")+'</summary><div id="lifecycle-period-table"></div></details>')+
         panel("Inferred phases","Weekly descriptive thresholds; not a diagnosis of preference or emotion.",table(["Phase","Start date","End date","Weeks","Listening time","Relative to historical share peak"],result.episodes.map(p=>[tr(phases[p.phase]),esc(p.start),esc(p.end),fmt(p.weeks),hours(p.ms),percent(p.relative_to_historical_peak)]))+
         (result.declines.length?table(["Phase","Start date","End date"],result.declines.map(p=>[tr("Decline (inferred)"),esc(p.start),esc(p.end)])):"")+
         (result.returns.length?table(["Last observed play","Observed return date","Gap (days)","Observed week coverage"],result.returns.map(g=>[esc(date(g.from)),esc(date(g.to)),fmt(g.days,1),percent(g.coverage)])):""))+
-        panel("Dated playlist events","Current dated memberships only; additions never determine listening phases.",table(["Collection","Playlist addition date"],additions.map(p=>[esc(p.name),esc(p.added_at)])));
+        panel("Dated playlist events","Current dated memberships only; additions never determine listening phases.",'<div class="movement-controls">'+roleChoice("lifecycle-selection","Selection playlist")+roleChoice("lifecycle-archive","Archiving playlist")+'</div><p>'+tr("Playlist roles are local display annotations for this view; they do not change statistics or the archive.")+'</p><div id="lifecycle-additions-table"></div>');
     const gran=host.querySelector("#lifecycle-granularity"),yr=host.querySelector("#lifecycle-year"),met=host.querySelector("#lifecycle-metric"),marker=host.querySelector("#lifecycle-markers");
+    const sel=host.querySelector("#lifecycle-selection"),arc=host.querySelector("#lifecycle-archive");
+    sel.onchange=()=>{selection=sel.value;if(selection&&selection===archive){archive="";arc.value="";}draw();};
+    arc.onchange=()=>{archive=arc.value;if(archive&&archive===selection){selection="";sel.value="";}draw();};
     gran.onchange=()=>{granularity=gran.value;if(granularity==="daily"&&!year){year=years.at(-1)||"";yr.value=year;}draw();};
     yr.onchange=()=>{year=yr.value;draw();};met.onchange=()=>{metric=met.value;draw();};marker.onchange=()=>{markers=marker.checked;draw();};draw();
 }

@@ -28,6 +28,10 @@ export function trackLifecycle(events,params,context){
 export function* trackLifecycleReducer(params,context=[]){
     const uri=params.entity;
     if(!validLifecycleUri(uri))throw Error("Lifecycle requires an exact Spotify track identity.");
+    // Dates are supplied from the current collection, never inferred from playback.
+    const additions=[...new Set((Array.isArray(params.addition_dates)?params.addition_dates:[]).filter(s=>typeof s==="string"&&!s.startsWith("1970")).map(Date.parse).filter(Number.isFinite))].sort(cmp);
+    if(additions.length>10000)throw Error("Lifecycle coverage exceeds supported range.");
+    const before=new Float64Array(additions.length);
     const byDay=new Map();let total=0,plays=0,first=null,last=null;
     for(let e=yield;e!==null;e=yield){
         if(e.uri!==uri||!(e.ms>0))continue;
@@ -37,6 +41,11 @@ export function* trackLifecycleReducer(params,context=[]){
         if(!r){r={ms:0,plays:0,first:at,last:at};byDay.set(day,r);if(byDay.size>MAX_DAYS)throw Error("Lifecycle coverage exceeds supported range.");}
         r.ms+=e.ms;r.plays++;r.first=Math.min(r.first,at);r.last=Math.max(r.last,at);
         total+=e.ms;plays++;first=first===null?at:Math.min(first,at);last=last===null?at:Math.max(last,at);
+        // A single binary search per selected event; cumulative counts
+        // give strictly-before results for every dated membership.
+        let lo=0,hi=additions.length;
+        while(lo<hi){const mid=(lo+hi)>>1;if(additions[mid]<=at)lo=mid+1;else hi=mid;}
+        if(lo<before.length)before[lo]++;
     }
     const globalDays=new Map(),weeks=new Map();
     for(const [label,ms] of context){
@@ -131,11 +140,13 @@ export function* trackLifecycleReducer(params,context=[]){
     const describe=w=>w?{week:iso(w.start),ms:w.ms,plays:w.plays,share:w.share}:null;
     const firstIntensive=episodes[0]?Math.max(0,(dayMs(episodes[0].start)-dayMs(new Date(first).toISOString()))/DAY):null;
     const returnRows=returns.map(g=>({from:new Date(g.from).toISOString(),to:new Date(g.to).toISOString(),days:g.days,observed_weeks:g.observed_weeks,expected_weeks:g.expected_weeks,coverage:g.coverage}));
+    let cumulative=0;
+    const addition_counts=additions.map((at,i)=>({added_at:new Date(at).toISOString(),plays_before_addition:(cumulative+=before[i])}));
     return {method:"observed-weekly-v1",uri,first:first===null?null:new Date(first).toISOString(),last:last===null?null:new Date(last).toISOString(),archive_start:start===null?null:iso(start),archive_end:end===null?null:iso(end),
         ms:total,plays,active_days:byDay.size,active_weeks:active.length,observed_weeks:rows.length,insufficient_evidence:active.length<4,
         typical_weekly_share:median,intensity_threshold:threshold,gap_threshold_days:gapThreshold,adoption,peak:describe(peak),share_peak:describe(sharePeak),frequency_peak:describe(frequencyPeak),
         episodes,declines,returns:returnRows,unverified_gap_count:uncertainGaps,ongoing_gap:ongoing,
         metrics:{first_intensive_delay_days:firstIntensive,mean_intensive_weeks:episodes.length?episodes.reduce((s,e)=>s+e.weeks,0)/episodes.length:null,
             cycles:episodes.length,rediscoveries:returns.length,longest_dormancy_days:returns.length?returns.reduce((m,g)=>Math.max(m,g.days),0):null},
-        daily_available:dailyAvailable,series};
+        daily_available:dailyAvailable,addition_counts,series};
 }

@@ -976,11 +976,14 @@ def _calculate_track_lifecycle(params):
             with connect() as c:
                 cursor = c.cursor()
                 cursor.row_factory = None
+                # The same earliest dated current membership rule as chronology.
+                dates = [public_timestamp(r[0]) for r in c.execute(
+                    "SELECT MIN(added) FROM entries WHERE uri=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY playlist_id", (entity,))]
                 def events():
                     for ts, uri, ms in cursor.execute("SELECT ts,uri,ms FROM plays WHERE uri=? AND ms>0", (entity,)):
                         yield (public_timestamp(ts), uri, ms)
                 try:
-                    result = run_analysis(ROOT / "analysis-cli.mjs", dict(params, activity_days=context), [], events(), packed="date-uri", normalized_timestamps=True)
+                    result = run_analysis(ROOT / "analysis-cli.mjs", dict(params, activity_days=context, addition_dates=dates), [], events(), packed="date-uri", normalized_timestamps=True)
                 finally:
                     cursor.close()
             # SQLite may create/remove a WAL file on a writable connection;

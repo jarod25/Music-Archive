@@ -263,6 +263,9 @@ export async function memoryApi(path,options={},report=()=>{}){
         const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>{
             const result=statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary(),historySummary(scope.tz),events.chronological);
             rememberSummary(scope.tz,result.ms);
+            // Reuse a full UTC dashboard already requested by the user.
+            if(!lifecycleDays&&scope.tz==="UTC"&&scope.year==="all"&&!scope.until&&!scope.since&&result.ms.days.length<=36600)
+                lifecycleDays=result.ms.days.filter(r=>r.ms>0).map(r=>[r.label,r.ms]);
             return result;
         });
         return results[metric];
@@ -274,7 +277,13 @@ export async function memoryApi(path,options={},report=()=>{}){
         const kind=p.get("kind");
         if(kind==="track-lifecycle"){
             lifecycleDays??=activityDays(events.values());
-            return trackLifecycle(events.values(),params,lifecycleDays);
+            const dates=[];
+            for(const p of playlists.values()){
+                let first=null;
+                for(const t of p.tracks)if(t.uri===params.entity&&t.added&&!t.added.startsWith("1970")&&(!first||t.added<first))first=t.added;
+                if(first)dates.push(first);
+            }
+            return trackLifecycle(events.values(),{...params,addition_dates:dates},lifecycleDays);
         }
         const needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
