@@ -3,6 +3,7 @@ import {snapshotView} from "./static/snapshots.js";
 import {analysis,historyReducer,insightsReducer,entityReducer,rankingComparisonReducer,annualRankingReducer} from "./static/analytics.js";
 import {searchReducer,recapReducer,decadesReducer} from "./static/extras.js";
 import {lifecycleReducer} from "./static/lifecycle.js";
+import {trackLifecycleReducer} from "./static/track-lifecycle.js";
 import {concentrationReducer} from "./static/concentration.js";
 import {qualityReducer,collectionReducer,archaeologyReducer,timeMachineReducer} from "./static/research.js";
 import {profileReducer,chaosReducer} from "./static/musical-profile.js";
@@ -12,6 +13,7 @@ function reducerFor(h){
     const p=h.params,c=h.playlists,normalized=h.normalized_timestamps===true;
     switch(p.kind){
         case "entity":return entityReducer(p,normalized);
+        case "track-lifecycle":return trackLifecycleReducer(p,p.activity_days);
         case "ranking-comparison":return rankingComparisonReducer(p,true,normalized);
         case "ranking-history":return annualRankingReducer(p,true,true,normalized,normalized,h.ordered===true&&h.ranking_stream_safe===true);
         case "multi-artists":return annualRankingReducer({...p,type:"artists"},true,true,normalized,normalized,h.ordered===true&&h.ranking_stream_safe===true);

@@ -26,7 +26,7 @@ def build():
         shutil.rmtree(DIST)
     assets = DIST / "assets"
     assets.mkdir(parents=True)
-    for name in ("app.js", "style.css", "memory-api.js", "playlist-name.js", "local-core.js", "local-zip.js", "i18n.js", "analytics.js", "backup.js", "data-worker.js", "worker-client.js", "extras.js", "recap-card.js", "favicon.svg", "snapshots.js", "platform.js", "wrapped.js", "report.js", "calendar.js", "backup-reader.js", "clock.js", "research.js", "musical-profile.js", "research-notes.js", "observed-order.js", "classifications.js", "lifecycle.js", "research-paging.js", "bounded-cache.js", "concentration.js", "playlist-diversity.js", "prefetch.js", "event-store.js", "best-rows.js", "ordered-year.js", "packed-annual.js", "loading.js"):
+    for name in ("app.js", "style.css", "memory-api.js", "playlist-name.js", "local-core.js", "local-zip.js", "i18n.js", "analytics.js", "backup.js", "data-worker.js", "worker-client.js", "extras.js", "recap-card.js", "favicon.svg", "snapshots.js", "platform.js", "wrapped.js", "report.js", "calendar.js", "backup-reader.js", "clock.js", "research.js", "musical-profile.js", "research-notes.js", "observed-order.js", "classifications.js", "lifecycle.js", "track-lifecycle.js", "research-paging.js", "bounded-cache.js", "concentration.js", "playlist-diversity.js", "prefetch.js", "event-store.js", "best-rows.js", "ordered-year.js", "packed-annual.js", "loading.js"):
         shutil.copyfile(SRC / name, assets / name)
     validate_local_imports(assets)
     html = (SRC / "index.html").read_text(encoding="utf-8")
