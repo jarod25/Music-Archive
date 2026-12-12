@@ -717,12 +717,18 @@ def run(count, distinct=3000):
                 fixed_cpu[enabled].append(round((process_time()-cpu)*1000,3))
             assert values[0] == values[1]
         print("Production fixed identity metadata benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=fixed_times[False],fixed_ms=fixed_times[True],legacy_cpu_ms=fixed_cpu[False],fixed_cpu_ms=fixed_cpu[True])))
-        # The synthetic fixture issues twelve distinct cold Node analyses and
-        # one cached repeat. Record actual executable HWM, not inherited
-        # parent maxRSS; a missing child record must not silently look like 0.
+        # Thirteen distinct cold Node analyses and two cached repeats.
+        # Check each request, not just the total: a missing cold child must
+        # never be compensated by an unexpected subprocess on a cache hit.
         measured = [child for item in node_profiles for child in item["children"]]
         if sys.platform.startswith("linux"):
-            assert len(measured) == 12, node_profiles
+            assert len(node_profiles) == 15, node_profiles
+            assert len(measured) == 13, node_profiles
+            seen = set()
+            for item in node_profiles:
+                request = item["request"]
+                assert len(item["children"]) == (0 if request in seen else 1), item
+                seen.add(request)
             assert all(child["exit_code"] == 0 and child["rss_source"] == "linux-vmhwm" for child in measured)
         actual_peaks = [child["max_rss_kib"] for child in measured if child["rss_source"] == "linux-vmhwm"]
         print("Production Node endpoint profiles "+json.dumps(dict(profiles=node_profiles)))
