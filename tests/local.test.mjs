@@ -2890,3 +2890,22 @@ test("MVP 0 manual fixtures reconcile in the real DEV memory engine",async()=>{
     }finally{clearMemory();}
     assert.equal((await memoryApi("stats")).events,0);
 });
+
+
+test("archive delay compares observed playback and earliest current playlist dates without double counting",()=>{
+    const t=(id,added)=>({uri:"spotify:track:"+id,title:id,artist:"Fixture",added});
+    const p=[{id:1,name:"All",tracks:[t("A","2024-10-01T12:00:00.000Z"),t("A","2024-10-02T00:00:00.000Z"),t("B","2024-10-01T12:00:00.000Z"),t("C","2024-10-01T12:00:00.000Z"),t("U",null)]},{id:2,name:"MyAuDHD",tracks:[t("A","2024-01-03T00:00:00.000Z"),t("B","2024-10-01T12:00:00.000Z")]}];
+    const e=(id,ts,ms=1000)=>({...t(id,null),ts,ms});
+    const events=[e("A","2024-01-01T00:00:00.000Z"),e("A","2024-01-02T00:00:00.000Z"),e("A","2024-01-03T00:00:00.000Z"),e("B","2024-10-01T18:00:00.000Z"),e("C","2024-10-01T00:00:00.000Z",0),e("U","2024-01-01T00:00:00.000Z"),e("X","2024-01-01T00:00:00.000Z")];
+    const a=collectionListening(p,events,{mode:"matched"});
+    assert.equal(a.collection_tracks,4);assert.equal(a.history_events,6);assert.equal(a.matched,3);assert.equal(a.outside,1);assert.equal(a.unobserved,1);
+    assert.equal(a.dated_matches,2);assert.equal(a.mean_signed_delay_days,.875);assert.equal(a.median_signed_delay_days,.875);assert.equal(a.added_before_observed,1);
+    assert.equal(a.nonnegative_dated_matches,1);assert.equal(a.median_post_listen_delay_days,2);assert.equal(a.mean_post_listen_delay_days,2);
+    assert.equal(a.plays_before_addition,2);assert.equal(a.rows.find(r=>r.title==="A").plays_before_addition,2);assert.equal(a.rows.find(r=>r.title==="B").delay_days,-.25);assert.equal(a.rows.find(r=>r.title==="U").plays_before_addition,null);
+    assert.deepEqual(a.largest_addition_days,[{day:"2024-10-01",tracks:2},{day:"2024-01-03",tracks:1}]);
+    const all=collectionListening(p,events,{id:"1",mode:"matched"});assert.equal(all.rows.find(r=>r.title==="A").plays_before_addition,3);assert.equal(all.rows.find(r=>r.title==="A").delay_days,274.5);assert.deepEqual(all.largest_addition_days,[{day:"2024-10-01",tracks:3}]);
+    assert.equal(collectionListening(p,events,{mode:"outside"}).rows[0].plays_before_addition,null);
+    assert.equal(collectionListening(p,events,{mode:"unobserved"}).rows[0].plays_before_addition,0);
+    assert.deepEqual(collectionListening(p,[...events].reverse(),{mode:"matched"}),a);
+    const empty=collectionListening(p,[],{mode:"matched"});assert.equal(empty.median_signed_delay_days,null);assert.equal(empty.median_post_listen_delay_days,null);
+});
