@@ -55,7 +55,17 @@ export function* qualityReducer(p,s={},normalized=false){
 }
 export function collectionListening(p,events,s={},bounded=true,compactOutside=true){return consumeResearch(collectionReducer(p,s,bounded,compactOutside),events);}
 export function* collectionReducer(p,s={},bounded=true,compactOutside=true){
-    const items=catalog(scope(p,s)),heard=new Map();let history_events=0,history_ms=0;
+    const items=catalog(scope(p,s)),heard=new Map(),addedAt=new Map(),additionDays=new Map();
+    let history_events=0,history_ms=0;
+    // Earliest dated current membership within the selected scope, not a reconstruction of past removals.
+    for(const [id,t] of items)if(t.added){
+        const at=Date.parse(t.added);
+        if(Number.isFinite(at)){
+            addedAt.set(id,at);
+            const day=new Date(at).toISOString().slice(0,10);
+            additionDays.set(day,(additionDays.get(day)||0)+1);
+        }
+    }
     const retainOutside=!compactOutside||s.mode==="outside";
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         history_events++;history_ms+=e.ms;const id=key(e);
@@ -63,21 +73,47 @@ export function* collectionReducer(p,s={},bounded=true,compactOutside=true){
         // but never the outside identities' metadata or listening totals.
         if(!retainOutside&&!items.has(id)){if(!heard.has(id))heard.set(id,null);continue;}
         let r=heard.get(id);
-        if(!r){r={...row(e),first:e.ts,last:e.ts,ms:0,plays:0};heard.set(id,r);}
+        if(!r){r={...row(e),first:e.ts,last:e.ts,ms:0,plays:0,before_added:0};heard.set(id,r);}
         if(e.ts<r.first)r.first=e.ts;if(e.ts>r.last)r.last=e.ts;r.ms+=e.ms;r.plays++;
+        const added=addedAt.get(id);
+        if(added!==undefined&&Date.parse(e.ts)<added)r.before_added++;
     }
     const mode=s.mode||"unobserved",q=norm(s.q);if(!["unobserved","matched","outside"].includes(mode))throw Error("Invalid research selection.");
-    let matched=0,matched_ms=0,dated_matches=0,delaySum=0,added_before_observed=0,entries=0;
+    let matched=0,matched_ms=0,delaySum=0,added_before_observed=0,entries=0,postSum=0,plays_before_addition=0;
+    const delays=[],postDelays=[];
+    const utcDay=at=>new Date(at).toISOString().slice(0,10);
     function* candidates(){
     for(const [id,t] of items){
-        entries+=t.entries;const h=heard.get(id);let delay=null;
-        if(h){matched++;matched_ms+=h.ms;if(t.added){const diff=Date.parse(t.added)-Date.parse(h.first);delay=Math.trunc(diff/DAY);dated_matches++;delaySum+=delay;if(diff<0)added_before_observed++;}}
-        if((mode==="matched"&&h||mode==="unobserved"&&!h)&&search(t,q))yield {...t,added:t.added?.slice(0,10)||null,first:h?.first?.slice(0,10)||null,last:h?.last?.slice(0,10)||null,delay_days:delay,ms:h?.ms||0,plays:h?.plays||0};
+        entries+=t.entries;const h=heard.get(id),at=addedAt.get(id);let delay=null;
+        if(h){
+            matched++;matched_ms+=h.ms;
+            if(at!==undefined){
+                const diff=at-Date.parse(h.first);
+                delay=diff/DAY;delays.push(delay);delaySum+=delay;
+                if(diff<0)added_before_observed++;
+                else{postDelays.push(delay);postSum+=delay;}
+                plays_before_addition+=h.before_added;
+            }
+        }
+        if((mode==="matched"&&h||mode==="unobserved"&&!h)&&search(t,q))yield {...t,added:at===undefined?null:utcDay(at),first:h?.first?.slice(0,10)||null,last:h?.last?.slice(0,10)||null,delay_days:delay,plays_before_addition:at===undefined?null:h?.before_added||0,ms:h?.ms||0,plays:h?.plays||0};
     }
-    if(mode==="outside")for(const [id,h] of heard)if(!items.has(id)&&search(h,q))yield {...h,first:h.first.slice(0,10),last:h.last.slice(0,10),added:null,delay_days:null,entries:0};
+    if(mode==="outside")for(const [id,h] of heard)if(!items.has(id)&&search(h,q)){
+        const {before_added,...r}=h;
+        yield {...r,first:h.first.slice(0,10),last:h.last.slice(0,10),added:null,delay_days:null,plays_before_addition:null,entries:0};
+    }
     }
     const resultPage=rankedResearchPage(candidates(),(a,b)=>b.ms-a.ms||cmp(a.title,b.title)||cmp(a.id,b.id),s,bounded);
-    return {entries,collection_tracks:items.size,history_tracks:heard.size,history_events,history_ms,matched,matched_ms,unobserved:items.size-matched,outside:heard.size-matched,dated_matches,mean_signed_delay_days:dated_matches?delaySum/dated_matches:null,added_before_observed,...resultPage};
+    const median=values=>{
+        if(!values.length)return null;
+        values.sort((a,b)=>a-b);
+        const mid=Math.floor(values.length/2);
+        return values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
+    };
+    const largest_addition_days=stableBestRows([...additionDays].map(([day,tracks])=>({day,tracks})),(a,b)=>b.tracks-a.tracks||cmp(a.day,b.day),20);
+    return {entries,collection_tracks:items.size,history_tracks:heard.size,history_events,history_ms,matched,matched_ms,unobserved:items.size-matched,outside:heard.size-matched,
+        dated_matches:delays.length,mean_signed_delay_days:delays.length?delaySum/delays.length:null,median_signed_delay_days:median(delays),added_before_observed,
+        nonnegative_dated_matches:postDelays.length,mean_post_listen_delay_days:postDelays.length?postSum/postDelays.length:null,median_post_listen_delay_days:median(postDelays),
+        plays_before_addition,dated_collection_tracks:addedAt.size,addition_day_count:additionDays.size,largest_addition_days,...resultPage};
 }
 export function genealogy(p,s={}){
     const selected=pick(p,s.id);if(!selected)return {selected:null,unique:0,exclusive:0,shared:0,relations:[],relation_count:0,...page([],s)};

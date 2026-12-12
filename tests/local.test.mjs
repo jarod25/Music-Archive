@@ -2890,3 +2890,52 @@ test("MVP 0 manual fixtures reconcile in the real DEV memory engine",async()=>{
     }finally{clearMemory();}
     assert.equal((await memoryApi("stats")).events,0);
 });
+
+
+test("archive delay compares observed playback and earliest current playlist dates without double counting",()=>{
+    const t=(id,added)=>({uri:"spotify:track:"+id,title:id,artist:"Fixture",added});
+    const p=[{id:1,name:"All",tracks:[t("A","2024-10-01T12:00:00.000Z"),t("A","2024-10-02T00:00:00.000Z"),t("B","2024-10-01T12:00:00.000Z"),t("C","2024-10-01T12:00:00.000Z"),t("U",null)]},{id:2,name:"MyAuDHD",tracks:[t("A","2024-01-03T00:00:00.000Z"),t("B","2024-10-01T12:00:00.000Z")]}];
+    const e=(id,ts,ms=1000)=>({...t(id,null),ts,ms});
+    const events=[e("A","2024-01-01T00:00:00.000Z"),e("A","2024-01-02T00:00:00.000Z"),e("A","2024-01-03T00:00:00.000Z"),e("B","2024-10-01T18:00:00.000Z"),e("C","2024-10-01T00:00:00.000Z",0),e("U","2024-01-01T00:00:00.000Z"),e("X","2024-01-01T00:00:00.000Z")];
+    const a=collectionListening(p,events,{mode:"matched"});
+    assert.equal(a.collection_tracks,4);assert.equal(a.history_events,6);assert.equal(a.matched,3);assert.equal(a.outside,1);assert.equal(a.unobserved,1);
+    assert.equal(a.dated_matches,2);assert.equal(a.mean_signed_delay_days,.875);assert.equal(a.median_signed_delay_days,.875);assert.equal(a.added_before_observed,1);
+    assert.equal(a.nonnegative_dated_matches,1);assert.equal(a.median_post_listen_delay_days,2);assert.equal(a.mean_post_listen_delay_days,2);
+    assert.equal(a.plays_before_addition,2);assert.equal(a.rows.find(r=>r.title==="A").plays_before_addition,2);assert.equal(a.rows.find(r=>r.title==="B").delay_days,-.25);assert.equal(a.rows.find(r=>r.title==="U").plays_before_addition,null);
+    assert.deepEqual(a.largest_addition_days,[{day:"2024-10-01",tracks:2},{day:"2024-01-03",tracks:1}]);
+    const all=collectionListening(p,events,{id:"1",mode:"matched"});assert.equal(all.rows.find(r=>r.title==="A").plays_before_addition,3);assert.equal(all.rows.find(r=>r.title==="A").delay_days,274.5);assert.deepEqual(all.largest_addition_days,[{day:"2024-10-01",tracks:3}]);
+    assert.equal(collectionListening(p,events,{mode:"outside"}).rows[0].plays_before_addition,null);
+    assert.equal(collectionListening(p,events,{mode:"unobserved"}).rows[0].plays_before_addition,0);
+    assert.deepEqual(collectionListening(p,[...events].reverse(),{mode:"matched"}),a);
+    const empty=collectionListening(p,[],{mode:"matched"});assert.equal(empty.median_signed_delay_days,null);assert.equal(empty.median_post_listen_delay_days,null);
+});
+
+
+test("selected search chronology preserves exact playlist dates and independent positive playback",()=>{
+    const song={uri:"spotify:track:one",title:"Song",artist:"Artist",album:"Album",release_date:"2020-03",isrc:"USABC1234567"};
+    const same={...song,uri:"spotify:track:other"};
+    const p=[{id:1,name:"All",tracks:[{...song,added:"2024-10-01T12:00:00Z"},{...song,added:"2024-10-02T00:00:00Z"},{...same,added:"2020-01-01T00:00:00Z"}]},{id:2,name:"MyAuDHD",tracks:[{...song,added:"2024-01-03T00:00:00Z",release_date:"2021"}]},{id:3,name:"Unknown",tracks:[{...song,added:"1970-01-01T00:00:00Z",release_date:"2024-02-30"}]}];
+    const events=[{...song,ts:"2024-03-01T00:00:00Z",ms:1000},{...same,ts:"2020-01-01T00:00:00Z",ms:2000},{...song,ts:"2024-01-01T00:00:00Z",ms:1000},{...song,ts:"2023-01-01T00:00:00Z",ms:0}];
+    const entity=JSON.stringify(["tracks",song.uri]);
+    const ordinary=archiveSearch(p,events,{q:"Song",type:"tracks"});assert.equal(ordinary.total,2);assert.ok(ordinary.rows.every(r=>!Object.hasOwn(r,"chronology")));
+    const result=archiveSearch(p,events,{q:"Song",type:"tracks",entity});const d=result.detail;
+    assert.deepEqual(d.chronology,{first:"2024-01-01T00:00:00.000Z",last:"2024-03-01T00:00:00.000Z",first_added:"2024-01-03T00:00:00.000Z",delay_days:2,album_release_dates:["2020-03","2021"],album_release_date_count:2});
+    assert.equal(d.collection_count,3);assert.equal(d.plays,2);assert.equal(d.ms,2000);assert.equal(d.collections.find(x=>x.id===1).added_at,"2024-10-01T12:00:00.000Z");assert.equal(d.collections.find(x=>x.id===3).added_at,null);
+    const artist=archiveSearch(p,events,{q:"Artist",type:"artists",entity:JSON.stringify(["artists","Artist"])}).detail;
+    assert.equal(artist.chronology.first,"2020-01-01T00:00:00.000Z");assert.equal(artist.chronology.last,"2024-03-01T00:00:00.000Z");assert.deepEqual(artist.chronology.album_release_dates,[]);assert.equal(artist.chronology.delay_days,null);
+    assert.deepEqual(archiveSearch(p,[...events].reverse(),{q:"Song",type:"tracks",entity}).detail,d);
+    assert.equal(archiveSearch(p,[],{q:"Song",type:"tracks",entity}).detail.chronology.first,null);
+    assert.equal(archiveSearch([],events,{q:"Song",type:"tracks",entity}).detail.chronology.first_added,null);
+});
+
+
+test("classified genre chronology uses positive history and selected timezone, never playlist additions",()=>{
+    const a={uri:"spotify:track:a",title:"A",artist:"Artist",added:"2025-12-01T00:00:00Z"},b={uri:"spotify:track:b",title:"B",artist:"Artist"},u={uri:"spotify:track:u",title:"Unknown"};
+    const notes={classifications:[{identity:a.uri,dimension:"genre",label:"Rock",source:"Fixture"},{identity:b.uri,dimension:"genre",label:"Metal",source:"Fixture"}]};
+    const events=[{...a,ts:"2025-03-01T00:00:00.000Z",ms:1000},{...a,ts:"2023-01-01T00:00:00.000Z",ms:0},{...u,ts:"2022-01-01T00:00:00.000Z",ms:1000},{...a,ts:"2024-12-31T16:00:00.000Z",ms:1000},{...b,ts:"2024-10-01T00:00:00.000Z",ms:1000}];
+    const p=[{id:1,name:"All",tracks:[a,b]}];
+    const utc=classify(p,events,{mode:"listening",type:"genre",tz:"UTC"},notes),tokyo=classify(p,events,{mode:"listening",type:"genre",tz:"Asia/Tokyo"},notes);
+    assert.equal(utc.rows.find(r=>r.label==="Rock").first_observed_day,"2024-12-31");assert.equal(tokyo.rows.find(r=>r.label==="Rock").first_observed_day,"2025-01-01");
+    assert.equal(tokyo.rows.find(r=>r.label==="Rock").last_observed_day,"2025-03-01");assert.equal(tokyo.rows.find(r=>r.label==="Metal").first_observed_day,"2024-10-01");assert.equal(tokyo.coverage,.75);
+    assert.ok(classify(p,events,{mode:"playlist",type:"genre",id:"1"},notes).rows.every(r=>!Object.hasOwn(r,"first_observed_day")));
+});

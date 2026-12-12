@@ -35,6 +35,7 @@ def collection_scope(params):
 # and ordering of playlist containers unchanged; only project entry fields.
 ENTRY_PROJECTIONS = {
     "search": ("uri", "title", "artist", "album", "artwork"),
+    "search-detail": ("uri", "title", "artist", "album", "artwork", "added", "release_date"),
     "similar": ("uri", "title", "artist"),
     "library": ("uri", "title", "artist", "album", "album_uri", "duration", "added", "release_date", "isrc"),
     "compare": ("uri", "title", "artist", "album", "duration", "release_date", "isrc"),
@@ -53,6 +54,9 @@ ENTRY_PROJECTIONS = {
 
 def entry_projection_for(params):
     kind, mode = params["kind"], params.get("mode")
+    # Only a selected detail needs addition and release evidence.
+    if kind == "search" and params.get("entity"):
+        return "search-detail"
     if kind == "musical-chaos":
         return "musical-chaos-listening" if mode == "listening" else "musical-chaos-playlist" if mode in ("", None, "playlist") else None
     if kind == "classifications":
