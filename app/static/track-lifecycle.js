@@ -42,6 +42,7 @@ export function* trackLifecycleReducer(params,context=[]){
     for(const [label,ms] of context){
         if(!(ms>0))continue;
         const d=dayMs(label);if(!Number.isFinite(d))continue;
+        if(globalDays.has(d))throw Error("Lifecycle observation context is inconsistent.");
         globalDays.set(d,ms);
         const w=weekOf(d);let r=weeks.get(w);if(!r){r={start:w,global_ms:0,observed_days:0,ms:0,plays:0,active_days:0};weeks.set(w,r);}
         r.global_ms+=ms;r.observed_days++;

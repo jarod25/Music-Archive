@@ -660,12 +660,12 @@ async function searchArchive(ticket){
 }
 
 function trackLifecycleView(result,detail,host){
+    const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
     const choices=[...(result.daily_available?[["daily","Daily"]]:[]),["weekly","Weekly"],["monthly","Monthly"],["annual","Annual"]];
     let granularity="monthly",year="",metric="ms",markers=true;
     const additions=detail.collections.filter(p=>p.added_at);
     const phases={intensive:"Intensive listening (inferred)",resurgence:"Resurgence (inferred)"};
     const day=value=>Date.parse(value.slice(0,10)+"T00:00:00Z");
-    const period=value=>granularity==="annual"?value.slice(0,4):granularity==="monthly"?value.slice(0,7):granularity==="weekly"?value.slice(0,10):value.slice(0,10);
     const bucketEnd=label=>{
         const at=day(label.length===4?label+"-01-01":label.length===7?label+"-01":label);
         if(granularity==="annual"){const d=new Date(at);d.setUTCFullYear(d.getUTCFullYear()+1);return d.getTime();}
@@ -683,10 +683,13 @@ function trackLifecycleView(result,detail,host){
     function draw(){
         const rows=result.series[granularity].filter(r=>!year||r.label.slice(0,4)===year);
         let svg=empty("No observed listening in this period.");
-        if(rows.length){
-            // Preserve real calendar spacing. Do not interpolate absent observations.
-            const start=bucketStart(rows[0].label),end=bucketEnd(rows.at(-1).label),span=Math.max(1,end-start);
-            const max=Math.max(metric==="plays"?1:.01,...rows.map(value));
+        const dated=markers?additions.filter(p=>!year||p.added_at.slice(0,4)===year).map(p=>day(p.added_at)):[];
+        if(rows.length||dated.length){
+            // Preserve real calendar spacing, including additions outside observed history.
+            const start=Math.min(rows.length?bucketStart(rows[0].label):Infinity,...dated);
+            const end=Math.max(rows.length?bucketEnd(rows.at(-1).label):-Infinity,...dated.map(d=>d+86400000));
+            const span=Math.max(1,end-start);
+            const max=rows.reduce((m,r)=>Math.max(m,value(r)),metric==="plays"?1:.01);
             const x=v=>52+Math.max(0,Math.min(1,(v-start)/span))*576,y=v=>174-v/max*138;
             svg='<svg class="chart lifecycle-chart" viewBox="0 0 655 222" role="img" aria-label="'+tr("Observed track listening timeline")+'">';
             for(const p of result.episodes){
@@ -718,7 +721,7 @@ function trackLifecycleView(result,detail,host){
                 if(result.peak)mark(result.peak.week+"T00:00:00Z",t("Historical peak week"),"lifecycle-peak");
             }
             const stride=Math.max(1,Math.ceil(rows.length/5));for(let i=0;i<rows.length;i+=stride)svg+='<text x="'+x((bucketStart(rows[i].label)+bucketEnd(rows[i].label))/2)+'" y="198" text-anchor="middle">'+esc(rows[i].label)+'</text>';
-            svg+='</svg><p class="movement-note">'+esc(unit())+' · '+tr("UTC observation windows; absent archive periods are not connected.")+'</p>';
+            svg+='</svg><p class="movement-note">'+esc(unit())+' · '+tr("UTC observation windows; absent archive periods are not connected.")+'</p>'+(!rows.length?empty("No observed listening in this period."):"");
         }
         host.querySelector("#lifecycle-chart-result").innerHTML=svg;
         host.querySelector("#lifecycle-period-table").innerHTML=table(["Period","Plays with listening time","Listening time","Observed days"],rows.slice(-366).map(r=>[esc(r.label),fmt(r.plays),hours(r.ms),fmt(r.observed_days)]))+(rows.length>366?'<p>'+tr("Table shows the last 366 observed periods; choose a year for earlier details.")+'</p>':"");
