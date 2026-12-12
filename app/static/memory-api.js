@@ -12,6 +12,7 @@ import {makeBackup,makeCompressedBackup,validateBackup} from "./backup.js";
 import {researchBlock,projectResearchPage} from "./research-paging.js";
 import {boundedCache} from "./bounded-cache.js";
 import {CompactEventStore,sortJournalRows} from "./event-store.js";
+import {activityDays,trackLifecycle} from "./track-lifecycle.js";
 import {MAX_BYTES,zipEntries,zipLookahead} from "./local-zip.js";
 let playlists=new Map(),events=new CompactEventStore(),wrapped=new Map(),albums=[],nextId=1;
 let demoActive=false,orderedIndex=null,orderKind=null,notes=emptyNotes(),librarySummary=null;
@@ -26,8 +27,9 @@ function invalidateLibrary(){librarySummary=null;growthCache.clear();playlistSea
 function currentLibrary(){return librarySummary??=libraryCounts(playlists.values());}
 // At most four time-zone summaries; never retain an extra history index.
 const historySummaries=new Map();
+let lifecycleDays=null;
 function invalidateOrder(){orderedIndex=null;orderKind=null;}
-function invalidateHistory(){invalidateOrder();historySummaries.clear();}
+function invalidateHistory(){invalidateOrder();historySummaries.clear();lifecycleDays=null;}
 function historySummary(tz){const v=historySummaries.get(tz);if(v){historySummaries.delete(tz);historySummaries.set(tz,v);}return v??null;}
 function rememberSummary(tz,v){
     historySummaries.delete(tz);
@@ -261,6 +263,9 @@ export async function memoryApi(path,options={},report=()=>{}){
         const results=cached("stats?"+new URLSearchParams(scope).toString(),()=>{
             const result=statsForMetrics(events.values(),[],[...wrapped.values()],albums,scope,true,true,currentLibrary(),historySummary(scope.tz),events.chronological);
             rememberSummary(scope.tz,result.ms);
+            // Reuse a full UTC dashboard already requested by the user.
+            if(!lifecycleDays&&scope.tz==="UTC"&&scope.year==="all"&&!scope.until&&!scope.since&&result.ms.days.length<=36600)
+                lifecycleDays=result.ms.days.filter(r=>r.ms>0).map(r=>[r.label,r.ms]);
             return result;
         });
         return results[metric];
@@ -269,7 +274,18 @@ export async function memoryApi(path,options={},report=()=>{}){
         // Internal page size is assigned by the cache plan; query order is canonical.
         const {key,plan,params}=analysisKey(p);
         const result=cached(key,()=>{
-        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
+        const kind=p.get("kind");
+        if(kind==="track-lifecycle"){
+            lifecycleDays??=activityDays(events.values());
+            const dates=[];
+            for(const p of playlists.values()){
+                let first=null;
+                for(const t of p.tracks)if(t.uri===params.entity&&t.added&&!t.added.startsWith("1970")&&(!first||t.added<first))first=t.added;
+                if(first)dates.push(first);
+            }
+            return trackLifecycle(events.values(),{...params,addition_dates:dates},lifecycleDays);
+        }
+        const needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
         const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
             return listeningJournal(historyOrder("journal"),params,true,true);

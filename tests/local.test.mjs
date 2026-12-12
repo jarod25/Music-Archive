@@ -2939,3 +2939,66 @@ test("classified genre chronology uses positive history and selected timezone, n
     assert.equal(tokyo.rows.find(r=>r.label==="Rock").last_observed_day,"2025-03-01");assert.equal(tokyo.rows.find(r=>r.label==="Metal").first_observed_day,"2024-10-01");assert.equal(tokyo.coverage,.75);
     assert.ok(classify(p,events,{mode:"playlist",type:"genre",id:"1"},notes).rows.every(r=>!Object.hasOwn(r,"first_observed_day")));
 });
+
+
+import {activityDays,trackLifecycle,trackLifecycleReducer} from "../app/static/track-lifecycle.js";
+function lifecycleFixture(scale=1){
+    const uri="spotify:track:lifecycle",rows=[],start=Date.UTC(2024,0,1),counts=[1,1,2,8,9,4,2,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,9,4,2,1,1,1,1,1,1];
+    const event=(id,w,d,h,ms)=>({uri:id,title:id,artist:"Fixture",ts:new Date(start+(w*7+d)*86400000+h*3600000).toISOString(),ms:ms*scale});
+    for(let w=0;w<counts.length;w++){
+        for(let d=0;d<7;d++)rows.push(event("spotify:track:other",w,d,1,3600000));
+        for(let j=0;j<counts[w];j++)rows.push(event(uri,w,j%3,j+2,180000));
+    }
+    return {uri,rows};
+}
+test("track lifecycle detects adaptive intensive cycles, declines and coverage-qualified resurgence",()=>{
+    const {uri,rows}=lifecycleFixture(),r=trackLifecycle(rows,{entity:uri});
+    assert.equal(r.plays,57);assert.equal(r.active_weeks,18);assert.equal(r.metrics.cycles,2);assert.equal(r.metrics.rediscoveries,1);
+    assert.deepEqual(r.episodes.map(e=>[e.start,e.end,e.phase]),[["2024-01-22","2024-02-11","intensive"],["2024-06-03","2024-06-23","resurgence"]]);
+    assert.equal(r.metrics.longest_dormancy_days,105);assert.equal(r.metrics.first_intensive_delay_days,21);assert.equal(r.metrics.mean_intensive_weeks,3);
+    assert.equal(r.returns[0].coverage,1);assert.equal(r.declines.length,2);
+    assert.equal(r.adoption.start,"2024-01-01");assert.equal(r.peak.week,"2024-01-29");
+    for(const rows of Object.values(r.series)){assert.equal(rows.reduce((n,x)=>n+x.plays,0),57);assert.equal(rows.reduce((n,x)=>n+x.ms,0),57*180000);}
+    assert.deepEqual(trackLifecycle([...rows].reverse(),{entity:uri}),r);
+    const iter=(function*(){yield*rows;})();assert.deepEqual(trackLifecycle(iter,{entity:uri}),r);
+    const scaled=trackLifecycle(lifecycleFixture(10).rows,{entity:uri});
+    assert.equal(scaled.metrics.cycles,2);assert.deepEqual(scaled.episodes.map(e=>e.phase),r.episodes.map(e=>e.phase));
+    const selected=trackLifecycleReducer({entity:uri},activityDays(rows));selected.next();for(const e of rows)if(e.uri===uri)selected.next(e);
+    assert.deepEqual(selected.next(null).value,r);
+});
+test("track lifecycle does not treat unobserved weeks, zero duration or sparse data as preference evidence",()=>{
+    const {uri,rows}=lifecycleFixture();
+    const filtered=rows.filter(e=>e.uri===uri||e.ts<"2024-02-20"||e.ts>="2024-06-03");
+    const r=trackLifecycle(filtered,{entity:uri});
+    assert.equal(r.returns.length,0);assert.equal(r.unverified_gap_count,1);assert.ok(r.episodes.every(e=>e.phase!=="resurgence"));
+    assert.ok(!r.series.weekly.some(x=>x.label==="2024-04-01"));
+    const single=trackLifecycle([{uri,ts:"2024-01-01T10:00:00Z",ms:1000},{uri,ts:"2023-01-01T00:00:00Z",ms:0}],{entity:uri});
+    assert.equal(single.first,"2024-01-01T10:00:00.000Z");assert.equal(single.plays,1);assert.equal(single.insufficient_evidence,true);assert.equal(single.episodes.length,0);
+    const absent=trackLifecycle(rows,{entity:"spotify:track:absent"});assert.equal(absent.first,null);assert.equal(absent.peak,null);assert.equal(absent.metrics.cycles,0);
+    assert.throws(()=>trackLifecycle(rows,{entity:"unknown"}),/exact Spotify/);
+    const days=Array.from({length:3661},(_,i)=>[new Date(Date.UTC(2010,0,1)+i*86400000).toISOString().slice(0,10),1000]);
+    const long=trackLifecycle([],{entity:uri},days);assert.equal(long.daily_available,false);assert.equal(long.series.daily.length,0);
+});
+
+
+test("lifecycle counts only positive events strictly before each actual membership date",()=>{
+    const uri="spotify:track:date";
+    const rows=[{uri,ts:"2024-01-03T00:00:00Z",ms:1000},{uri,ts:"2024-01-01T00:00:00Z",ms:1000},{uri,ts:"2024-01-02T00:00:00Z",ms:1000},{uri,ts:"2023-01-01T00:00:00Z",ms:0},{uri:"spotify:track:other",ts:"2024-01-01T00:00:00Z",ms:1000}];
+    const dates=["2024-01-02T00:00:00Z","2024-01-05T00:00:00Z","2024-01-05T00:00:00.000Z","1970-01-01T00:00:00Z","invalid","2023-12-01T00:00:00Z"];
+    const r=trackLifecycle(rows,{entity:uri,addition_dates:dates});
+    assert.deepEqual(r.addition_counts,[{added_at:"2023-12-01T00:00:00.000Z",plays_before_addition:0},{added_at:"2024-01-02T00:00:00.000Z",plays_before_addition:1},{added_at:"2024-01-05T00:00:00.000Z",plays_before_addition:3}]);
+});
+test("DEV lifecycle route reuses history and invalidates after import",async()=>{
+    clearMemory();
+    try{
+        const uri="spotify:track:date", event=(ts,ms=1000)=>({ts,ms_played:ms,spotify_track_uri:uri,master_metadata_track_name:"Date",master_metadata_album_artist_name:"Fixture"});
+        const load=async(name,value)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([value])});
+        await load("history.json",JSON.stringify([event("2024-01-01T00:00:00Z"),event("2024-01-02T00:00:00Z")]));
+        await load("All.csv","Track URI,Track Name,Added At\n"+uri+",Date,2024-01-02T00:00:00Z\n");
+        const query="analysis?kind=track-lifecycle&entity="+encodeURIComponent(uri);
+        const first=await memoryApi(query);assert.equal(first.plays,2);assert.equal(first.addition_counts[0].plays_before_addition,1);
+        assert.deepEqual(await memoryApi(query),first);
+        await load("earlier.json",JSON.stringify([event("2023-12-01T00:00:00Z")]));
+        const changed=await memoryApi(query);assert.equal(changed.plays,3);assert.equal(changed.addition_counts[0].plays_before_addition,2);
+    }finally{clearMemory();}
+});

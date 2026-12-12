@@ -923,8 +923,83 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
+def _activity_revision():
+    # Admin WAL writes can change history without replacing the main file.
+    revision = _db_revision()
+    try:
+        wal = Path(str(DB) + "-wal").stat()
+        return (*revision, wal.st_ino, wal.st_size, wal.st_mtime_ns, wal.st_ctime_ns)
+    except FileNotFoundError:
+        return (*revision, None)
+
+
+@bounded_result_cache(maxsize=2, maxbytes=2 * 1024 * 1024, maxheapbytes=8 * 1024 * 1024)
+def _activity_days(revision, mode):
+    # Reuse an already-prepared UTC dashboard when present. Otherwise scan
+    # only timestamp/duration once per database revision, never per track.
+    if mode == "prod":
+        base = _cached_stats.peek(revision[:5], "all", "UTC", "", "")
+        if base is None:
+            base = load_snapshot(DB, "UTC", app.version, revision[:5])
+        if base is not None:
+            days = [[r["label"], r["ms"]] for r in base["common"]["days"] if r["ms"] > 0]
+            if len(days) > 36600:
+                raise HTTPException(400, "Lifecycle coverage exceeds supported range.")
+            return days
+    days = {}
+    with connect() as c:
+        cursor = c.cursor()
+        cursor.row_factory = None
+        try:
+            for day, ms in cursor.execute("SELECT substr(ts,1,10),ms FROM plays WHERE ms>0"):
+                days[day] = days.get(day, 0) + ms
+                if len(days) > 36600:
+                    raise HTTPException(400, "Lifecycle coverage exceeds supported range.")
+        finally:
+            cursor.close()
+    return sorted(days.items())
+
+
+def _calculate_track_lifecycle(params):
+    entity = params["entity"]
+    if not re.fullmatch(r"spotify:(?:track|local):[^\s]+", entity) or len(entity) > 2000:
+        raise HTTPException(400, "Lifecycle requires an exact Spotify track identity.")
+    # Serialize with HTTP owner writes; public replacements are detected by
+    # comparing revisions before and after the calculation.
+    owner = MODE == "admin"
+    if owner and not OWNER_WRITES.acquire(blocking=False):
+        raise HTTPException(503, "Archive is busy. Try again.")
+    try:
+        with computation_slot():
+            revision = _activity_revision()
+            context = _activity_days(revision, MODE)
+            with connect() as c:
+                cursor = c.cursor()
+                cursor.row_factory = None
+                # The same earliest dated current membership rule as chronology.
+                dates = [public_timestamp(r[0]) for r in c.execute(
+                    "SELECT MIN(added) FROM entries WHERE uri=? AND added IS NOT NULL AND substr(added,1,4)!='1970' GROUP BY playlist_id", (entity,))]
+                def events():
+                    for ts, uri, ms in cursor.execute("SELECT ts,uri,ms FROM plays WHERE uri=? AND ms>0", (entity,)):
+                        yield (public_timestamp(ts), uri, ms)
+                try:
+                    result = run_analysis(ROOT / "analysis-cli.mjs", dict(params, activity_days=context, addition_dates=dates), [], events(), packed="date-uri", normalized_timestamps=True)
+                finally:
+                    cursor.close()
+            # SQLite may create/remove a WAL file on a writable connection;
+            # owner writes were excluded throughout. PROD is immutable per revision.
+            if not owner and _activity_revision() != revision:
+                raise HTTPException(503, "Archive changed during analysis. Try again.")
+            return result
+    finally:
+        if owner:
+            OWNER_WRITES.release()
+
+
 def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True, narrow_collections=True):
     kind = params["kind"]
+    if kind == "track-lifecycle":
+        return _calculate_track_lifecycle(params)
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
     if kind == "history" and not params["id"]:
@@ -1025,7 +1100,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
 
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top", selected: str = ""):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine", "musical-profile", "musical-chaos", "classifications", "lifecycle", "concentration", "playlist-diversity") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
+    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine", "musical-profile", "musical-chaos", "classifications", "lifecycle", "track-lifecycle", "concentration", "playlist-diversity") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
         raise HTTPException(400, "Invalid analysis request")
     if any(len(value) > bound for value, bound in ((year,4),(until,10),(since,10),(id,32),(a,32),(b,32),(mode,16),(type,16),(metric,5),(start_a,10),(end_a,10),(start_b,10),(end_b,10),(from_year,4),(to_year,4),(sort,16),(scope,16))) or abs(offset)>2**53-1 or (limit is not None and abs(limit)>10000):
         raise HTTPException(400, "Invalid analysis request")

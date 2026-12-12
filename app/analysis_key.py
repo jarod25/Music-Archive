@@ -22,6 +22,7 @@ _FIELDS = {
     "quality": ("tz",),
     "concentration": ("tz", "mode", "metric", "offset", "_page_size"),
     "lifecycle": ("tz", "mode", "type", "offset", "_page_size"),
+    "track-lifecycle": ("entity",),
     "musical-profile": ("tz", "mode", "type", "offset", "_page_size"),
     "archaeology": ("limit", "mode", "type", "q", "offset", "_page_size"),
 }

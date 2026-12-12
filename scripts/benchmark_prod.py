@@ -659,6 +659,11 @@ def run(count, distinct=3000):
             filtered = timed("/api/stats?year=2016","events",expected_year)
             artist_events = max(0,(count-1-42)//artist_count+1)
             entity = timed("/api/analysis?kind=entity&type=artists&entity=Artist%2042","plays",artist_events)
+            track_lifecycle, track_lifecycle_payload = timed("/api/analysis?kind=track-lifecycle&entity=spotify%3Atrack%3A0", "plays", (count-1)//distinct+1, capture=True)
+            track_lifecycle_cached = timed("/api/analysis?kind=track-lifecycle&entity=spotify%3Atrack%3A0", "plays", (count-1)//distinct+1)
+            assert sum(r["ms"] for r in track_lifecycle_payload["series"]["weekly"]) == ((count-1)//distinct+1)*1000
+            assert main._activity_days.peek(main._activity_revision(), "prod") is not None
+            print("Selected lifecycle benchmark " + json.dumps(dict(events=count, selected_plays=track_lifecycle_payload["plays"], cold_ms=track_lifecycle, cached_ms=track_lifecycle_cached, result_bytes=len(json.dumps(track_lifecycle_payload)))))
             quality = timed("/api/analysis?kind=quality", "observed_months", (datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).year*12+(datetime(2015,1,1)+timedelta(minutes=(count-1)*10)).month-2015*12)
             insights = timed("/api/analysis?kind=insights", "plays", count)
             cached = timed("/api/analysis?kind=insights", "plays", count)
@@ -712,12 +717,18 @@ def run(count, distinct=3000):
                 fixed_cpu[enabled].append(round((process_time()-cpu)*1000,3))
             assert values[0] == values[1]
         print("Production fixed identity metadata benchmark "+json.dumps(dict(events=values[0]["common"]["events"],legacy_ms=fixed_times[False],fixed_ms=fixed_times[True],legacy_cpu_ms=fixed_cpu[False],fixed_cpu_ms=fixed_cpu[True])))
-        # The synthetic fixture issues twelve distinct cold Node analyses and
-        # one cached repeat. Record actual executable HWM, not inherited
-        # parent maxRSS; a missing child record must not silently look like 0.
+        # Thirteen distinct cold Node analyses and two cached repeats.
+        # Check each request, not just the total: a missing cold child must
+        # never be compensated by an unexpected subprocess on a cache hit.
         measured = [child for item in node_profiles for child in item["children"]]
         if sys.platform.startswith("linux"):
-            assert len(measured) == 12, node_profiles
+            assert len(node_profiles) == 15, node_profiles
+            assert len(measured) == 13, node_profiles
+            seen = set()
+            for item in node_profiles:
+                request = item["request"]
+                assert len(item["children"]) == (0 if request in seen else 1), item
+                seen.add(request)
             assert all(child["exit_code"] == 0 and child["rss_source"] == "linux-vmhwm" for child in measured)
         actual_peaks = [child["max_rss_kib"] for child in measured if child["rss_source"] == "linux-vmhwm"]
         print("Production Node endpoint profiles "+json.dumps(dict(profiles=node_profiles)))

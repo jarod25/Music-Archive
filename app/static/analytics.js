@@ -4,6 +4,7 @@ import {PackedAnnualItems} from "./packed-annual.js";
 import {stableBestRows} from "./best-rows.js";
 import {quality,collectionListening,genealogy,candidates,archaeology,timeMachine,consumeResearch,chronological} from "./research.js";
 import {listeningLifecycle} from "./lifecycle.js";
+import {trackLifecycle} from "./track-lifecycle.js";
 import {listeningConcentration} from "./concentration.js";
 import {playlistDiversity} from "./playlist-diversity.js";
 import {musicalProfile,musicalChaos} from "./musical-profile.js";
@@ -616,6 +617,7 @@ export function analysis(playlists,events,params={},notes={},normalized=false){
         case "musical-chaos":return musicalChaos(playlists,events,params);
         case "classifications":return classify(playlists,events,params,notes);
         case "lifecycle":return listeningLifecycle(events,params,normalized);
+        case "track-lifecycle":return trackLifecycle(events,params,params.activity_days);
         case "concentration":return listeningConcentration(events,params,normalized);
         case "playlist-diversity":return playlistDiversity(playlists,params);
         default:throw Error("Unknown analysis");
