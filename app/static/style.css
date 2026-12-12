@@ -250,3 +250,12 @@ button:not(.text-button):not(.primary):not(.calendar-day),input,select{border-co
 .owner-controls button{width:100%}
 #publish-archive,#restore-public,#refresh-public{min-height:44px;white-space:normal;max-width:100%;overflow-wrap:anywhere}
 @media(max-width:720px){.owner-controls{grid-template-columns:repeat(2,minmax(0,1fr));margin:6px 0 0}.owner-controls nav{display:block}.owner-controls nav a{display:flex;align-items:center}.owner-controls form{min-width:0}.toolbar:has(#publish-archive)>button{flex:1 1 100%}}
+
+/* Lifecycle chart: observation and inference remain visually separate. */
+.lifecycle-chart .lifecycle-intensive{fill:#42d9a0;opacity:.14}
+.lifecycle-chart .lifecycle-dormant{fill:#94a3b8;opacity:.19}
+.lifecycle-chart .lifecycle-marker{stroke-width:1.5;stroke-dasharray:4 3}
+.lifecycle-chart .lifecycle-fact{stroke:currentColor}
+.lifecycle-chart .lifecycle-addition{stroke:#e9a064}
+.lifecycle-chart .lifecycle-return{stroke:#42d9a0}
+.lifecycle-chart .lifecycle-peak{stroke:#818cf8}

@@ -3,7 +3,7 @@
 const DAY=86400000,WEEK=7*DAY,MAX_DAYS=36600,MAX_DAILY_SERIES=3660;
 const dayMs=s=>Date.parse(s.slice(0,10)+"T00:00:00Z");
 const iso=n=>new Date(n).toISOString().slice(0,10);
-const weekOf=n=>n-((new Date(n).getUTCDay()+6)%7)*DAY;
+const weekOf=n=>{const d=Math.floor(n/DAY)*DAY;return d-((new Date(d).getUTCDay()+6)%7)*DAY;};
 const cmp=(a,b)=>a-b;
 const quantile=(values,p)=>{if(!values.length)return null;const i=(values.length-1)*p,j=Math.floor(i);return values[j]+(values[Math.ceil(i)]-values[j])*(i-j);};
 export function validLifecycleUri(uri){return typeof uri==="string"&&uri.length<=2000&&/^spotify:(track|local):[^\s]+$/u.test(uri);}
@@ -13,8 +13,17 @@ export function activityDays(events){
     return [...days].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
 }
 export function trackLifecycle(events,params,context){
-    const reducer=trackLifecycleReducer(params,context??activityDays(events));
-    reducer.next();for(const e of events)reducer.next(e);return reducer.next(null).value;
+    // A caller may supply a one-shot iterator. When no context is available,
+    // build the compact global day map during that same pass.
+    const days=context??[],building=context==null?new Map():null;
+    const reducer=trackLifecycleReducer(params,days);
+    reducer.next();
+    for(const e of events){
+        if(building&&e.ms>0){const d=e.ts.slice(0,10);building.set(d,(building.get(d)||0)+e.ms);if(building.size>MAX_DAYS)throw Error("Lifecycle coverage exceeds supported range.");}
+        reducer.next(e);
+    }
+    if(building)for(const entry of building)days.push(entry);
+    return reducer.next(null).value;
 }
 export function* trackLifecycleReducer(params,context=[]){
     const uri=params.entity;
@@ -25,7 +34,7 @@ export function* trackLifecycleReducer(params,context=[]){
         const at=Date.parse(e.ts),day=dayMs(e.ts);
         if(!Number.isFinite(at)||!Number.isFinite(day))continue;
         let r=byDay.get(day);
-        if(!r){r={ms:0,plays:0,first:at,last:at};byDay.set(day,r);}
+        if(!r){r={ms:0,plays:0,first:at,last:at};byDay.set(day,r);if(byDay.size>MAX_DAYS)throw Error("Lifecycle coverage exceeds supported range.");}
         r.ms+=e.ms;r.plays++;r.first=Math.min(r.first,at);r.last=Math.max(r.last,at);
         total+=e.ms;plays++;first=first===null?at:Math.min(first,at);last=last===null?at:Math.max(last,at);
     }
@@ -82,7 +91,7 @@ export function* trackLifecycleReducer(params,context=[]){
         if(!adoption&&i>=2&&w.start-rows[i-2].start===2*WEEK){
             const set=rows.slice(i-2,i+1);
             if(set.filter(x=>x.plays>0).length>=2&&set.reduce((s,x)=>s+x.active_days,0)>=3&&set.reduce((s,x)=>s+x.plays,0)>=3)
-                adoption={start:iso(set[0].start),end:iso(w.start+6*DAY)};
+                adoption={start:iso(set.find(x=>x.plays>0).start),end:iso(w.start+6*DAY)};
         }
         if(!intensive(w)){current=null;continue;}
         if(!current||w.start-current.end!==WEEK){

@@ -639,7 +639,8 @@ async function searchArchive(ticket){
     const detail=d?panel(d.name,"",'<div class="search-detail">'+image+'<div><p>'+tr(categoryName[d.type])+' · '+esc(d.artist||"")+'</p>'+stat("Source",t(source(d)))+(d.history?stat("Total listening time",hours(d.ms))+stat("Plays with listening time",fmt(d.plays)):"")+stat("Collections containing this item",fmt(d.collection_count))+'</div></div>'+
         (d.collections.length?'<div class="search-collections">'+d.collections.map(p=>'<button class="text-button" data-search-pid="'+Number(p.id)+'">'+esc(p.name)+' →</button>').join("")+'</div>':"")+
         (d.history&&d.type!=="playlists"?'<button id="open-history" class="text-button">'+tr("View annual ranking history")+' →</button>':""),'<button id="close-search-detail" class="text-button">'+tr("Close details")+'</button>',true):"";
-    target.innerHTML=detail+chronologyPanel+panel("Search results","Results combine current playlist metadata and recorded listening history. Artist credits may differ between the two exports.",table(["Name","Ranking category","Source","Time listened"],a.rows.map(r=>[
+    const lifecycleAction=d?.type==="tracks"&&/^spotify:(track|local):[^\s]+$/u.test(d.id)?'<div class="toolbar"><button id="open-track-lifecycle">'+tr("Explore track lifecycle")+'</button></div><div id="track-lifecycle-result" aria-live="polite"></div>':"";
+    target.innerHTML=detail+chronologyPanel+lifecycleAction+panel("Search results","Results combine current playlist metadata and recorded listening history. Artist credits may differ between the two exports.",table(["Name","Ranking category","Source","Time listened"],a.rows.map(r=>[
         '<button class="rank-entity" data-search-key="'+esc(r.key)+'">'+esc(r.name)+'</button>'+(r.artist?'<small>'+esc(r.artist)+'</small>':""),tr(categoryName[r.type]),tr(source(r)),r.history?hours(r.ms):"—"]))+
         '<div class="toolbar evolution-pagination"><button id="search-prev" '+(a.offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(a.total?a.offset+1:0)+'–'+fmt(Math.min(a.total,a.offset+a.rows.length))+' / '+fmt(a.total)+'</small><button id="search-next" '+(a.offset+a.rows.length>=a.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
     target.querySelectorAll("[data-search-key]").forEach(b=>b.onclick=()=>{searchSettings.entity=b.dataset.searchKey;searchArt=false;refresh();});
@@ -647,10 +648,101 @@ async function searchArchive(ticket){
     if(d){
         $("#close-search-detail").onclick=()=>{searchSettings.entity="";refresh();};
         if($("#load-artwork"))$("#load-artwork").onclick=()=>{searchArt=true;refresh();};
+        if($("#open-track-lifecycle"))$("#open-track-lifecycle").onclick=async()=>{
+            const button=$("#open-track-lifecycle"),host=$("#track-lifecycle-result");button.disabled=true;host.innerHTML=loading();
+            try{const result=await analysisRequest("track-lifecycle",{entity:d.id});if(ticket===run&&host.isConnected)trackLifecycleView(result,d,host);}
+            catch(error){if(ticket===run&&host.isConnected)host.textContent=translateError(error);}
+            finally{if(button.isConnected)button.disabled=false;}
+        };
         target.querySelectorAll("[data-search-pid]").forEach(b=>b.onclick=()=>{const id=Number(b.dataset.searchPid);libraryTab="collections";pendingPlaylist=id;location.hash="playlists";});
         if($("#open-history"))$("#open-history").onclick=()=>{pendingEvolution={type:d.type,entity:d.id,q:d.name};location.hash="evolution";};
     }
 }
+
+function trackLifecycleView(result,detail,host){
+    const choices=[...(result.daily_available?[["daily","Daily"]]:[]),["weekly","Weekly"],["monthly","Monthly"],["annual","Annual"]];
+    let granularity="monthly",year="",metric="ms",markers=true;
+    const additions=detail.collections.filter(p=>p.added_at);
+    const phases={intensive:"Intensive listening (inferred)",resurgence:"Resurgence (inferred)"};
+    const day=value=>Date.parse(value.slice(0,10)+"T00:00:00Z");
+    const period=value=>granularity==="annual"?value.slice(0,4):granularity==="monthly"?value.slice(0,7):granularity==="weekly"?value.slice(0,10):value.slice(0,10);
+    const bucketEnd=label=>{
+        const at=day(label.length===4?label+"-01-01":label.length===7?label+"-01":label);
+        if(granularity==="annual"){const d=new Date(at);d.setUTCFullYear(d.getUTCFullYear()+1);return d.getTime();}
+        if(granularity==="monthly"){const d=new Date(at);d.setUTCMonth(d.getUTCMonth()+1);return d.getTime();}
+        return at+(granularity==="weekly"?7:1)*86400000;
+    };
+    const bucketStart=label=>day(label.length===4?label+"-01-01":label.length===7?label+"-01":label);
+    const value=r=>metric==="plays"?r.plays:r.ms/3600000;
+    const unit=()=>metric==="plays"?t("Plays with listening time"):t("Listening time");
+    const date=v=>v?.slice(0,10)||"—";
+    const num=v=>v==null?"—":fmt(v,2);
+    const addYears=new Set(additions.map(p=>p.added_at.slice(0,4)));
+    const years=[...new Set([...result.series.annual.map(r=>r.label),...addYears])].sort();
+    const selectYear=()=>'<label>'+tr("Year")+'<select id="lifecycle-year"><option value="">'+tr("All years")+'</option>'+years.map(y=>'<option value="'+esc(y)+'" '+(y===year?"selected":"")+'>'+esc(y)+'</option>').join("")+'</select></label>';
+    function draw(){
+        const rows=result.series[granularity].filter(r=>!year||r.label.slice(0,4)===year);
+        let svg=empty("No observed listening in this period.");
+        if(rows.length){
+            // Preserve real calendar spacing. Do not interpolate absent observations.
+            const start=bucketStart(rows[0].label),end=bucketEnd(rows.at(-1).label),span=Math.max(1,end-start);
+            const max=Math.max(metric==="plays"?1:.01,...rows.map(value));
+            const x=v=>52+Math.max(0,Math.min(1,(v-start)/span))*576,y=v=>174-v/max*138;
+            svg='<svg class="chart lifecycle-chart" viewBox="0 0 655 222" role="img" aria-label="'+tr("Observed track listening timeline")+'">';
+            for(const p of result.episodes){
+                const a=day(p.start),b=day(p.end)+86400000;
+                if(b>start&&a<end)svg+='<rect x="'+x(a)+'" y="24" width="'+Math.max(1,x(b)-x(a))+'" height="150" class="lifecycle-intensive"><title>'+tr(phases[p.phase])+' · '+esc(p.start+" – "+p.end)+'</title></rect>';
+            }
+            for(const g of result.returns){
+                const a=day(g.from),b=day(g.to);
+                if(b>start&&a<end)svg+='<rect x="'+x(a)+'" y="24" width="'+Math.max(1,x(b)-x(a))+'" height="150" class="lifecycle-dormant"><title>'+tr("Observed dormant interval")+' · '+esc(fmt(g.days,1))+' '+tr("Days")+'</title></rect>';
+            }
+            for(const f of [0,.5,1])svg+='<line x1="52" x2="628" y1="'+y(max*f)+'" y2="'+y(max*f)+'" class="gridline"/><text x="45" y="'+(y(max*f)+4)+'" text-anchor="end">'+esc(fmt(max*f,2))+'</text>';
+            let previous=null;
+            for(const r of rows){
+                const a=bucketStart(r.label),b=bucketEnd(r.label),at=(a+b)/2,px=x(at),py=y(value(r));
+                // No connecting line over an absent period.
+                if(previous&&previous.end===a)svg+='<line class="series" x1="'+previous.x+'" y1="'+previous.y+'" x2="'+px+'" y2="'+py+'"/>';
+                svg+='<circle class="point" cx="'+px+'" cy="'+py+'" r="2.4"><title>'+esc(r.label+" · "+hours(r.ms)+" · "+fmt(r.plays)+" "+t("Plays with listening time"))+'</title></circle>';
+                previous={end:b,x:px,y:py};
+            }
+            if(markers){
+                const mark=(at,label,kind)=>{
+                    if(!at)return;const ms=Date.parse(at);if(!Number.isFinite(ms)||ms<start||ms>=end)return;
+                    const px=x(ms);svg+='<line class="lifecycle-marker '+kind+'" x1="'+px+'" x2="'+px+'" y1="18" y2="174"><title>'+esc(label+" · "+at)+'</title></line>';
+                };
+                mark(result.first,t("First known listen (UTC)"),"lifecycle-fact");
+                mark(result.last,t("Last observed play"),"lifecycle-fact");
+                for(const p of additions)mark(p.added_at,p.name,"lifecycle-addition");
+                for(const g of result.returns)mark(g.to,t("Observed rediscoveries"),"lifecycle-return");
+                if(result.peak)mark(result.peak.week+"T00:00:00Z",t("Historical peak week"),"lifecycle-peak");
+            }
+            const stride=Math.max(1,Math.ceil(rows.length/5));for(let i=0;i<rows.length;i+=stride)svg+='<text x="'+x((bucketStart(rows[i].label)+bucketEnd(rows[i].label))/2)+'" y="198" text-anchor="middle">'+esc(rows[i].label)+'</text>';
+            svg+='</svg><p class="movement-note">'+esc(unit())+' · '+tr("UTC observation windows; absent archive periods are not connected.")+'</p>';
+        }
+        host.querySelector("#lifecycle-chart-result").innerHTML=svg;
+        host.querySelector("#lifecycle-period-table").innerHTML=table(["Period","Plays with listening time","Listening time","Observed days"],rows.slice(-366).map(r=>[esc(r.label),fmt(r.plays),hours(r.ms),fmt(r.observed_days)]))+(rows.length>366?'<p>'+tr("Table shows the last 366 observed periods; choose a year for earlier details.")+'</p>':"");
+    }
+    host.innerHTML=panel("Track listening lifecycle","Observed events and inferred phases are separate. A missing event does not prove that you did not listen.",stats([
+        ["First known listen (UTC)",date(result.first)],["Last observed play",date(result.last)],["Historical peak week",result.peak?result.peak.week+" · "+hours(result.peak.ms):"—"],
+        ["Peak weekly play count",result.frequency_peak?result.frequency_peak.week+" · "+fmt(result.frequency_peak.plays):"—"],
+        ["Adoption window (inferred)",result.adoption?result.adoption.start+" – "+result.adoption.end:"—"],
+        ["Days to first intensive period",num(result.metrics.first_intensive_delay_days)],["Mean intensive period (weeks)",num(result.metrics.mean_intensive_weeks)],
+        ["Intensive cycles",fmt(result.metrics.cycles)],["Observed rediscoveries",fmt(result.metrics.rediscoveries)],["Longest qualified dormant interval (days)",num(result.metrics.longest_dormancy_days)],
+        ["Unverified long gaps",fmt(result.unverified_gap_count)],["Adaptive dormancy threshold (days)",num(result.gap_threshold_days)],["Adaptive intensity threshold (listening share)",result.intensity_threshold==null?"—":percent(result.intensity_threshold)]
+    ])+(result.insufficient_evidence?'<p>'+tr("Insufficient active weeks for reliable intensity inference (at least four required).")+'</p>':"")+
+        (result.ongoing_gap?'<p>'+tr("Open absence at the archive end, not necessarily today.")+' '+esc(fmt(result.ongoing_gap.days,1))+' '+tr("Days")+' · '+tr(result.ongoing_gap.qualified?"Coverage-qualified gap":"Insufficient coverage")+'</p>':"")+
+        '<div class="movement-controls"><label>'+tr("Granularity")+'<select id="lifecycle-granularity">'+choices.map(([v,l])=>'<option value="'+v+'" '+(v===granularity?"selected":"")+'>'+tr(l)+'</option>').join("")+'</select></label>'+selectYear()+'<label>'+tr("Metric")+'<select id="lifecycle-metric"><option value="ms">'+tr("Listening time")+'</option><option value="plays">'+tr("Plays with listening time")+'</option></select></label><label><input id="lifecycle-markers" type="checkbox" checked> '+tr("Show dated event markers")+'</label></div><div id="lifecycle-chart-result"></div>'+
+        '<p class="movement-note">'+tr("Green shading: inferred intensity; muted shading: qualified gaps; lines: playback bounds, peak, returns and dated playlist additions.")+'</p><details><summary>'+tr("Observed period data")+'</summary><div id="lifecycle-period-table"></div></details>')+
+        panel("Inferred phases","Weekly descriptive thresholds; not a diagnosis of preference or emotion.",table(["Phase","Start date","End date","Weeks","Listening time","Relative to historical share peak"],result.episodes.map(p=>[tr(phases[p.phase]),esc(p.start),esc(p.end),fmt(p.weeks),hours(p.ms),percent(p.relative_to_historical_peak)]))+
+        (result.declines.length?table(["Phase","Start date","End date"],result.declines.map(p=>[tr("Decline (inferred)"),esc(p.start),esc(p.end)])):"")+
+        (result.returns.length?table(["Last observed play","Observed return date","Gap (days)","Observed week coverage"],result.returns.map(g=>[esc(date(g.from)),esc(date(g.to)),fmt(g.days,1),percent(g.coverage)])):""))+
+        panel("Dated playlist events","Current dated memberships only; additions never determine listening phases.",table(["Collection","Playlist addition date"],additions.map(p=>[esc(p.name),esc(p.added_at)])));
+    const gran=host.querySelector("#lifecycle-granularity"),yr=host.querySelector("#lifecycle-year"),met=host.querySelector("#lifecycle-metric"),marker=host.querySelector("#lifecycle-markers");
+    gran.onchange=()=>{granularity=gran.value;if(granularity==="daily"&&!year){year=years.at(-1)||"";yr.value=year;}draw();};
+    yr.onchange=()=>{year=yr.value;draw();};met.onchange=()=>{metric=met.value;draw();};marker.onchange=()=>{markers=marker.checked;draw();};draw();
+}
+
 let pendingPlaylist=null,pendingEvolution=null;
 let selectedWrappedYear="";
 async function wrappedView(ticket){
