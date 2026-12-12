@@ -2927,3 +2927,15 @@ test("selected search chronology preserves exact playlist dates and independent 
     assert.equal(archiveSearch(p,[],{q:"Song",type:"tracks",entity}).detail.chronology.first,null);
     assert.equal(archiveSearch([],events,{q:"Song",type:"tracks",entity}).detail.chronology.first_added,null);
 });
+
+
+test("classified genre chronology uses positive history and selected timezone, never playlist additions",()=>{
+    const a={uri:"spotify:track:a",title:"A",artist:"Artist",added:"2025-12-01T00:00:00Z"},b={uri:"spotify:track:b",title:"B",artist:"Artist"},u={uri:"spotify:track:u",title:"Unknown"};
+    const notes={classifications:[{identity:a.uri,dimension:"genre",label:"Rock",source:"Fixture"},{identity:b.uri,dimension:"genre",label:"Metal",source:"Fixture"}]};
+    const events=[{...a,ts:"2025-03-01T00:00:00.000Z",ms:1000},{...a,ts:"2023-01-01T00:00:00.000Z",ms:0},{...u,ts:"2022-01-01T00:00:00.000Z",ms:1000},{...a,ts:"2024-12-31T16:00:00.000Z",ms:1000},{...b,ts:"2024-10-01T00:00:00.000Z",ms:1000}];
+    const p=[{id:1,name:"All",tracks:[a,b]}];
+    const utc=classify(p,events,{mode:"listening",type:"genre",tz:"UTC"},notes),tokyo=classify(p,events,{mode:"listening",type:"genre",tz:"Asia/Tokyo"},notes);
+    assert.equal(utc.rows.find(r=>r.label==="Rock").first_observed_day,"2024-12-31");assert.equal(tokyo.rows.find(r=>r.label==="Rock").first_observed_day,"2025-01-01");
+    assert.equal(tokyo.rows.find(r=>r.label==="Rock").last_observed_day,"2025-03-01");assert.equal(tokyo.rows.find(r=>r.label==="Metal").first_observed_day,"2024-10-01");assert.equal(tokyo.coverage,.75);
+    assert.ok(classify(p,events,{mode:"playlist",type:"genre",id:"1"},notes).rows.every(r=>!Object.hasOwn(r,"first_observed_day")));
+});

@@ -19,12 +19,13 @@ export function* classificationReducer(playlists,params={},notes={},normalized=f
     let exclusions={ambiguous:0,overlap:0,session_breaks:0};
     function observe(t){
         const w=mode==="playlist"?1:t.ms;entries++;weight+=w;
-        const key=identity(t),r=assigned.get(key),year=mode==="listening"?dayOf(t.ts).slice(0,4):null;
+        const key=identity(t),r=assigned.get(key),day=mode==="listening"?dayOf(t.ts):null,year=day?.slice(0,4)||null;
         let y=null;if(year){y=periods.get(year);if(!y){y={year,weight:0,known:0,labels:new Map()};periods.set(year,y);}y.weight+=w;}
         if(!r)return;
         matched.add(key);knownEntries++;knownWeight+=w;
-        let l=labels.get(r.label);if(!l){l={label:r.label,entries:0,weight:0,identities:new Set()};labels.set(r.label,l);}
+        let l=labels.get(r.label);if(!l){l={label:r.label,entries:0,weight:0,identities:new Set(),first_observed_day:null,last_observed_day:null};labels.set(r.label,l);}
         l.entries++;l.weight+=w;l.identities.add(key);
+        if(day){if(!l.first_observed_day||day<l.first_observed_day)l.first_observed_day=day;if(!l.last_observed_day||day>l.last_observed_day)l.last_observed_day=day;}
         if(y){y.known+=w;y.labels.set(r.label,(y.labels.get(r.label)||0)+w);}
     }
     function pair(a,b){pairs++;const x=assigned.get(identity(a)),y=assigned.get(identity(b));if(x&&y){knownPairs++;if(x.label!==y.label)changes++;}}
@@ -37,7 +38,7 @@ export function* classificationReducer(playlists,params={},notes={},normalized=f
         for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){observe(e);order.add(e);}
         exclusions=order.finish();
     }
-    const rows=[...labels.values()].sort((a,b)=>b.weight-a.weight||cmp(a.label,b.label)).map(r=>({label:r.label,entries:r.entries,weight:r.weight,identities:r.identities.size,share_known:knownWeight?r.weight/knownWeight:null,share_all:weight?r.weight/weight:null}));
+    const rows=[...labels.values()].sort((a,b)=>b.weight-a.weight||cmp(a.label,b.label)).map(r=>({label:r.label,entries:r.entries,weight:r.weight,identities:r.identities.size,share_known:knownWeight?r.weight/knownWeight:null,share_all:weight?r.weight/weight:null,...(mode==="listening"?{first_observed_day:r.first_observed_day,last_observed_day:r.last_observed_day}:{})}));
     const years=[...periods.values()].sort((a,b)=>cmp(a.year,b.year)).map(y=>({year:y.year,weight:y.weight,known:y.known,coverage:y.weight?y.known/y.weight:null,top:[...y.labels].sort((a,b)=>b[1]-a[1]||cmp(a[0],b[0])).slice(0,5).map(([label,w])=>({label,weight:w,share_known:y.known?w/y.known:null}))}));
      return {mode,dimension,entries,weight,known_entries:knownEntries,known_weight:knownWeight,coverage:weight?knownWeight/weight:null,annotated_identities:assigned.size,matched_identities:matched.size,transitions:pairs,known_pairs:knownPairs,changes,change_rate:knownPairs?changes/knownPairs:null,...exclusions,...researchPage(rows,params),years:years.slice(-100),year_count:years.length};
 }
