@@ -2922,7 +2922,7 @@ test("selected search chronology preserves exact playlist dates and independent 
     assert.deepEqual(d.chronology,{first:"2024-01-01T00:00:00.000Z",last:"2024-03-01T00:00:00.000Z",first_added:"2024-01-03T00:00:00.000Z",delay_days:2,album_release_dates:["2020-03","2021"],album_release_date_count:2});
     assert.equal(d.collection_count,3);assert.equal(d.plays,2);assert.equal(d.ms,2000);assert.equal(d.collections.find(x=>x.id===1).added_at,"2024-10-01T12:00:00.000Z");assert.equal(d.collections.find(x=>x.id===3).added_at,null);
     const artist=archiveSearch(p,events,{q:"Artist",type:"artists",entity:JSON.stringify(["artists","Artist"])}).detail;
-    assert.equal(artist.chronology.first,"2020-01-01T00:00:00.000Z");assert.equal(artist.chronology.last,"2024-03-01T00:00:00.000Z");assert.deepEqual(artist.chronology.album_release_dates,[]);
+    assert.equal(artist.chronology.first,"2020-01-01T00:00:00.000Z");assert.equal(artist.chronology.last,"2024-03-01T00:00:00.000Z");assert.deepEqual(artist.chronology.album_release_dates,[]);assert.equal(artist.chronology.delay_days,null);
     assert.deepEqual(archiveSearch(p,[...events].reverse(),{q:"Song",type:"tracks",entity}).detail,d);
     assert.equal(archiveSearch(p,[],{q:"Song",type:"tracks",entity}).detail.chronology.first,null);
     assert.equal(archiveSearch([],events,{q:"Song",type:"tracks",entity}).detail.chronology.first_added,null);

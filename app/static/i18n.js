@@ -292,6 +292,7 @@ const fr = {
     "Top 20 UTC days by distinct identities with their earliest dated current membership in this scope. Not a complete record of past additions.":"Les 20 principaux jours UTC par nombre d’identités distinctes selon leur plus ancien ajout daté parmi les appartenances actuelles du périmètre. Ce n’est pas un historique complet des ajouts.",
     "Dated collection identities":"Identités de collection datées",
     "Distinct addition days":"Jours d’ajout distincts",
+    "Day":"Jour",
     "Dates are UTC days; delays use exact elapsed time. The addition is the earliest dated current membership in the selected scope. Negative delays may indicate missing history.":"Les dates sont en UTC ; les délais utilisent le temps écoulé exact. L’ajout correspond à la plus ancienne appartenance actuelle datée dans le périmètre sélectionné. Les délais négatifs peuvent indiquer un historique incomplet.",
     "Track results":"Résultats des morceaux",
     "Dates are UTC days. Negative delays mean an addition precedes the first observed playback.":"Les dates sont en UTC. Un délai négatif signifie un ajout antérieur à la première écoute observée.",

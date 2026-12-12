@@ -106,7 +106,7 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
     const detail=d?{...simplify(d),collections:[...(d.collections||[])].map(([id,name])=>chronology?{id,name,added_at:chronology.additions.get(id)||null}:{id,name}).sort((a,b)=>cmp(a.name,b.name)).slice(0,100)}:null;
     if(detail&&chronology){
         const {first,last,first_added,release_dates}=chronology;
-        detail.chronology={first,last,first_added,delay_days:first&&first_added?(Date.parse(first_added)-Date.parse(first))/86400000:null,
+        detail.chronology={first,last,first_added,delay_days:d.type==="tracks"&&first&&first_added?(Date.parse(first_added)-Date.parse(first))/86400000:null,
             album_release_dates:[...release_dates].sort(cmp).slice(0,100),album_release_date_count:release_dates.size};
     }
     return {rows:rows.map(simplify),total,offset,page_size:pageSize,detail};
