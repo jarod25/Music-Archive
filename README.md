@@ -27,6 +27,26 @@ Explore your own music history, from your first stream to your latest playlist. 
 
 Both editions share a Midnight Blue foundation and two interchangeable accents: Mint (`#42D9A0`) and Copper (`#E9A064`). The Accent selector applies the chosen theme to navigation, buttons and charts and remembers it locally. The theme tokens live in `app/static/style.css`; use `var(--accent)` for theme-aware components. Mint is the provisional default; Copper can be selected for comparison. The interface is English by default, with authored French translations and localized number formatting. Both choices are saved locally. Translation strings live in `app/static/i18n.js` (no translation service or network calls). Imported titles, artist names and playlist names are preserved as supplied. Some low-level parser diagnostics may remain in English.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph DEV["DEV — browser-only demo"]
+        Files["Spotify JSON / Exportify CSV / ZIP"] --> Worker["Web Worker · imports and analytics"]
+        Worker <--> Memory[("Temporary in-memory archive")]
+        Worker <--> Demo["Shared dashboard"]
+    end
+    subgraph OWNER["Private owner workspace"]
+        Exports["Private exports"] --> Admin["Authenticated FastAPI admin / CLI"]
+        Admin <--> Working[("Writable SQLite archive")]
+    end
+    subgraph PROD["PROD — read-only archive"]
+        Public[("Published SQLite archive")] --> API["FastAPI · read-only statistics API"]
+        API --> Dashboard["Shared dashboard"]
+    end
+    Working -->|Explicit publication| Public
+```
+
 ## Deployment modes
 
 | | dev | prod |
