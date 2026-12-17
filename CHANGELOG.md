@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased — MVP 0 identity resolution (phase 1)
+
+- Add a read-only Spotify ID evidence audit and candidate-only artist/album previews in DEV, owner and PROD. Preserve source names, fingerprints and existing analytics until the identity migration is complete.
+- Add bounded streamed resolution, synthetic localization/homonym parity tests and an isolated 5M-event reducer benchmark. Document remaining MVP 0 acceptance gates.
+
 ## 0.9.2 — private owner login and revocable sessions
 
 - Replace browser HTTP Basic with an owner-only bilingual login page and opaque, server-revocable sessions; add idle/absolute expiry, bounded credential attempts and explicit logout.

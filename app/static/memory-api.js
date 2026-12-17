@@ -269,8 +269,8 @@ export async function memoryApi(path,options={},report=()=>{}){
         // Internal page size is assigned by the cache plan; query order is canonical.
         const {key,plan,params}=analysisKey(p);
         const result=cached(key,()=>{
-        const kind=p.get("kind"),needsLibrary=["library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
-        const needsHistory=["history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
+        const kind=p.get("kind"),needsLibrary=["identity-audit","library","compare","similar","history","search","decades","quality","collection-listening","genealogy","track-candidates","musical-chaos","playlist-diversity"].includes(kind)||kind==="classifications"&&p.get("mode")==="playlist";
+        const needsHistory=["identity-audit","history","entity","ranking-comparison","ranking-history","search","recap","decades","insights","journal","multi-artists","quality","collection-listening","archaeology","time-machine","musical-profile","lifecycle","concentration"].includes(kind)||kind==="musical-chaos"&&p.get("mode")==="listening"||kind==="classifications"&&p.get("mode")!=="playlist";
         if(kind==="journal"){
             return listeningJournal(historyOrder("journal"),params,true,true);
         }

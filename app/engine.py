@@ -27,7 +27,7 @@ def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordere
         header["event_encoding"] = {"core": "rows-core-v1", "album": "rows-album-v1",
                                     "date-uri": "rows-date-uri-v1", "date-artist": "rows-date-artist-v1",
                                     "artist-music": "rows-artist-music-v1", "quality": "rows-quality-v1",
-                                    "insights": "rows-insights-v1"}.get(packed, "rows-v1")
+                                    "insights": "rows-insights-v1", "identity-audit": "identity-audit-v1"}.get(packed, "rows-v1")
     if snapshots is not None:
         header["snapshots"] = snapshots
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

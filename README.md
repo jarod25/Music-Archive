@@ -896,6 +896,10 @@ The authenticated owner sidebar includes Security sessions, showing only the act
 
 Private HTML uses `Referrer-Policy: same-origin` so native login, logout and session-revocation forms preserve the required exact Origin header. It still sends no referrer to other origins. Public PROD retains `no-referrer`; missing, null and cross-site write origins remain rejected in the owner service.
 
+## Spotify identity audit
+
+Research → Spotify identity audit measures how much positive listening history can be linked to artist and album ID evidence from Exportify by exact Spotify track URI. It distinguishes matching credits, candidates, conflicting IDs and missing evidence without changing the current rankings. See [identity resolution design and remaining MVP 0 gates](docs/spotify-identity-resolution.md).
+
 ## MVP 0 acceptance
 
 See [MVP 0 acceptance checklist](docs/mvp0-acceptance.md) for the local synthetic-data rehearsal, manual product acceptance and deployment gates. Passing CI is necessary but does not replace the owner's visual and privacy review.

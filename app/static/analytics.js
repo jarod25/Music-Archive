@@ -1,3 +1,4 @@
+import {auditIdentities} from "./spotify-identities.js";
 import {localClock} from "./clock.js";
 import {orderedYearSweep} from "./ordered-year.js";
 import {PackedAnnualItems} from "./packed-annual.js";
@@ -606,6 +607,7 @@ export function analysis(playlists,events,params={},notes={},normalized=false){
         case "decades":return listeningDecades(playlists,events,params);
         case "insights":return listeningInsights(events,params,true,normalized);
         case "journal":return listeningJournal(events,params);
+        case "identity-audit":return auditIdentities(playlists,events);
         case "quality":return quality(playlists,events,params,normalized);
         case "collection-listening":return collectionListening(playlists,events,params);
         case "genealogy":return genealogy(playlists,params);

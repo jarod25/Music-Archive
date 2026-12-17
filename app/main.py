@@ -925,6 +925,20 @@ def _history_row_layout(c, params, narrow=True):
 
 def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True, narrow_collections=True):
     kind = params["kind"]
+    if kind == "identity-audit":
+        # One consistent read snapshot. Stream only the evidence needed, never
+        # materialize collections or duplicate the entire history in memory.
+        with computation_slot(), connect() as c:
+            c.execute("BEGIN")
+            columns = {r[1] for r in c.execute("PRAGMA table_info(entries)")}
+            artist = "artist_uris" if "artist_uris" in columns else "NULL"
+            album = "album_uri" if "album_uri" in columns else "NULL"
+            def evidence():
+                for r in c.execute(f"SELECT uri,artist,album,{artist},{album} FROM entries"):
+                    yield (True, *r)
+                for r in c.execute("SELECT uri,artist,album,ms FROM plays WHERE ms>0"):
+                    yield (False, *r)
+            return run_analysis(ROOT / "analysis-cli.mjs", params, [], evidence(), packed="identity-audit")
     needs_history = kind in ("history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "archaeology", "time-machine", "musical-profile", "lifecycle", "concentration") or kind == "musical-chaos" and params["mode"] == "listening" or kind == "classifications" and params["mode"] != "playlist"
     needs_library = kind in ("library", "compare", "similar", "history", "search", "decades", "quality", "collection-listening", "genealogy", "track-candidates", "musical-chaos", "playlist-diversity") or kind == "classifications" and params["mode"] == "playlist"
     if kind == "history" and not params["id"]:
@@ -1025,7 +1039,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
 
 @app.get("/api/analysis")
 def aggregate_analysis(kind: str, year: str = "all", tz: str = "UTC", until: str = "", since: str = "", id: str = "", a: str = "", b: str = "", mode: str = "", q: str = "", offset: int = 0, type: str = "", entity: str = "", metric: str = "ms", limit: int | None = None, start_a: str = "", end_a: str = "", start_b: str = "", end_b: str = "", from_year: str = "", to_year: str = "", sort: str = "best", scope: str = "top", selected: str = ""):
-    if kind not in ("library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine", "musical-profile", "musical-chaos", "classifications", "lifecycle", "concentration", "playlist-diversity") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
+    if kind not in ("identity-audit", "library", "compare", "similar", "history", "entity", "ranking-comparison", "ranking-history", "search", "recap", "decades", "insights", "multi-artists", "quality", "collection-listening", "genealogy", "track-candidates", "archaeology", "time-machine", "musical-profile", "musical-chaos", "classifications", "lifecycle", "concentration", "playlist-diversity") or len(q)>500 or len(entity)>2000 or len(tz)>100 or len(selected)>12000:
         raise HTTPException(400, "Invalid analysis request")
     if any(len(value) > bound for value, bound in ((year,4),(until,10),(since,10),(id,32),(a,32),(b,32),(mode,16),(type,16),(metric,5),(start_a,10),(end_a,10),(start_b,10),(end_b,10),(from_year,4),(to_year,4),(sort,16),(scope,16))) or abs(offset)>2**53-1 or (limit is not None and abs(limit)>10000):
         raise HTTPException(400, "Invalid analysis request")

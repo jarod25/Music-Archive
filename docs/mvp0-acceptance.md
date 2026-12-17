@@ -7,6 +7,7 @@ Status: candidate preparation. This document is a test plan, not a claim of comp
 - [ ] Exact candidate SHA passes regular Python/JS tests, browser smoke (DEV, PROD and authenticated owner), security audit and 5M-event DEV/PROD/backup checks.
 - [ ] All blocking regressions are corrected and candidate is on main.
 - [ ] Local acceptance instructions reviewed; no live deployment or secrets required.
+- [ ] Spotify identity migration complete and verified across all analytics; see [identity resolution gates](spotify-identity-resolution.md). The evidence audit alone does not satisfy this gate.
 
 ## Rehearsal on a private Linux machine / WSL
 
@@ -79,6 +80,7 @@ Record pass/fail, browser, viewport and a short description. Use synthetic data 
 | D03 | Switch timezone, period and metric; compare ranking totals | Consistent values; explicit coverage and units |
 | D04 | Search, inspect entity and playlist, export recap | Correct results and usable exports |
 | D05 | Download backup, reset, restore, reload | Restored content correct; reload clears temporary archive |
+| D06 | Research → Spotify identity audit using localized synthetic credits | Matching, candidate, ambiguous and missing ID coverage is correct; existing totals and source data remain unchanged |
 | P01 | Open public site without credentials | Readable public archive, no login/admin/import controls |
 | P02 | Attempt direct write and private route | Rejected, no data modification |
 | A01 | Open owner URL, wrong then correct password | Wrong password rejected, correct password opens private workspace |

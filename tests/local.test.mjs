@@ -2890,3 +2890,35 @@ test("MVP 0 manual fixtures reconcile in the real DEV memory engine",async()=>{
     }finally{clearMemory();}
     assert.equal((await memoryApi("stats")).events,0);
 });
+
+import {identityIndex,auditIdentities} from "../app/static/spotify-identities.js";
+test("Spotify identity evidence is conservative, order-independent and bounded",()=>{
+    const uri=k=>"spotify:track:"+String(k).repeat(22);
+    const artist=k=>"spotify:artist:"+String(k).repeat(22);
+    const album=k=>"spotify:album:"+String(k).repeat(22);
+    const t={uri:uri(1),artist:"Linkin Park",artist_uris:artist(1),album:"Meteora",album_uri:album(1)};
+    const homonym={...t,uri:uri(2),artist_uris:artist(2)};
+    const conflict={...t,uri:uri(3)},other={...conflict,artist_uris:artist(3),album_uri:album(3)};
+    const multiple={...t,uri:uri(4),artist_uris:artist(1)+","+artist(2)};
+    const playlists=[{tracks:[t,homonym,conflict,other,multiple]}];
+    const events=[{...t,ms:100},{...t,artist:"リンキン・パーク",album:"メテオラ",ms:200},
+        {...homonym,ms:300},{...conflict,ms:400},{...multiple,ms:500},
+        {uri:uri(5),artist:"Linkin Park",ms:600},{...t,ms:0}];
+    const before=JSON.stringify({playlists,events});
+    const a=auditIdentities(playlists,events);
+    assert.equal(a.ms,2100);assert.equal(a.events,6);assert.equal(a.indexed_tracks,4);
+    assert.equal(a.artist_ids,2);
+    assert.deepEqual(a.artist_preview.map(r=>[r.id,r.ms,r.candidate_ms]),[[artist(1),300,200],[artist(2),300,0]]);
+    assert.equal(a.album_ids,1);assert.equal(a.album_preview[0].ms,1100);
+    assert.deepEqual(a.artist,{matching_credit:{events:2,ms:400},candidate:{events:1,ms:200},ambiguous:{events:2,ms:900},missing:{events:1,ms:600}});
+    assert.deepEqual(a.album,{matching_credit:{events:3,ms:900},candidate:{events:1,ms:200},ambiguous:{events:1,ms:400},missing:{events:1,ms:600}});
+    assert.deepEqual(a,auditIdentities([{tracks:[...playlists[0].tracks].reverse()}],events));
+    assert.equal(JSON.stringify({playlists,events}),before);
+    const index=identityIndex({maxTracks:1});index.add(t);
+    assert.equal(index.resolve(t).artist,artist(1));
+    assert.throws(()=>index.add(homonym),/track limit/);
+    assert.throws(()=>identityIndex({maxChars:1}).add(t),/metadata limit/);
+    const aliasIndex=identityIndex();aliasIndex.add(t);aliasIndex.add({...t,artist:"リンキン・パーク"});
+    assert.equal(aliasIndex.resolve(t).artist,artist(1));
+    assert.equal(aliasIndex.resolve(t).artistNamesDiffer,true);
+});

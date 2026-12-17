@@ -811,7 +811,7 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
+const researchTabs=[["quality","Data quality"],["identity-audit","Spotify identity audit"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
@@ -876,7 +876,15 @@ async function researchView(ticket){
     const name=r=>esc(r.title)+(r.artist?' <small>'+esc(r.artist)+'</small>':"");
     const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
     let html="";
-    if(tab==="quality"){
+    if(tab==="identity-audit"){
+        const rate=n=>a.events?percent(n/a.events):"—";
+        const groups=[["Matching credit","matching_credit"],["Candidate ID, credit differs or is missing","candidate"],["Conflicting or multiple IDs","ambiguous"],["No ID evidence","missing"]];
+        html=panel("Spotify identity audit","Read-only preview. No names or rankings are changed. Matching track IDs provide evidence, not proof of album-artist identity.",
+            stats([["Positive-duration events",fmt(a.events)],["Listening time",hours(a.ms)],["Valid Spotify track ID",rate(a.track.events)],["Indexed collection tracks",fmt(a.indexed_tracks)]])+table(["Evidence","Artist events","Artist time","Album events","Album time"],groups.map(([label,key])=>[tr(label),fmt(a.artist[key].events),hours(a.artist[key].ms),fmt(a.album[key].events),hours(a.album[key].ms)])));
+        const preview=(title,rows,count)=>panel(title,"Candidate-only grouping; these are not authoritative listening rankings. At most 20 IDs are shown.",
+            stat("Distinct candidate IDs",fmt(count))+table(["Name","Spotify ID","Positive-duration events","Listening time","Candidate time"],rows.map(r=>[esc(r.name||"—"),esc(r.id),fmt(r.events),hours(r.ms),hours(r.candidate_ms)])));
+        html+=preview("Artist ID preview",a.artist_preview,a.artist_ids)+preview("Album ID preview",a.album_preview,a.album_ids);
+    }else if(tab==="quality"){
         const c=a.collection,h=a.history,rate=(n,total)=>fmt(n)+" / "+fmt(total)+(total?" ("+percent(n/total)+")":"");
         const fields=[["Spotify URI",c.spotify_uri],["Local URI",c.local_uri],["Metadata-only identity",c.fallback],["Artist metadata",c.artist],["Album metadata",c.album],["ISRC",c.isrc],["Album release date",c.release],["Playlist addition date",c.addition],["Known duration",c.duration]];
         const hist=[["Spotify URI",h.spotify_uri],["Local URI",h.local_uri],["Artist metadata",h.artist],["Album metadata",h.album],["Known shuffle flag",h.shuffle],["Known platform",h.platform],["Positive-duration events",h.positive]];

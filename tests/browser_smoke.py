@@ -252,6 +252,10 @@ def main():
             page.goto(base + "/#research")
             expect(page.get_by_role("heading",name="Music research",exact=True)).to_be_visible()
             expect(page.get_by_role("heading",name="Collection metadata",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Spotify identity audit",exact=True).click()
+            expect(page.get_by_role("heading",name="Artist ID preview",exact=True)).to_be_visible()
+            expect(page.get_by_role("heading",name="Album ID preview",exact=True)).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Identity audit mobile overflow"
             page.get_by_role("button",name="Collection vs listening",exact=True).click()
             expect(page.get_by_role("heading",name="Track results",exact=True)).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Research mobile overflow"

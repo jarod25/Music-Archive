@@ -4,6 +4,7 @@ Call after public request validation and internal page planning. Unknown kinds
 retain their entire argument set. Never remove a parameter read by a reducer.
 """
 _FIELDS = {
+    "identity-audit": (),
     "library": ("id",),
     "collection-listening": ("id", "mode", "q", "offset", "_page_size"),
     "genealogy": ("id", "mode", "q", "offset", "_page_size"),
