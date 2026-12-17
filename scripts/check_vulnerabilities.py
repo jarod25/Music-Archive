@@ -26,7 +26,8 @@ def inspect(report):
         state = fix.get("state", "unknown")
         if not isinstance(state, str):
             raise ValueError("Invalid Grype fix state")
-        severity, state = severity.lower(), state.lower()
+        severity, state = severity.lower(), state.lower() or "unknown"
+        # Grype may emit an empty string when the fix state is unavailable.
         if severity not in SEVERITIES:
             raise ValueError("Unrecognized Grype severity")
         if state not in FIX_STATES:
@@ -38,7 +39,8 @@ def inspect(report):
         counts[severity] += 1
         finding = (severity, state, name, identifier)
         findings.append(finding)
-        if severity == "critical" or severity == "high" and state == "fixed":
+        if severity == "critical" or (severity == "high" and (state == "fixed" or versions)):
+            # An explicit fix version is evidence even if the state is unknown.
             blocked.append(finding)
     return counts, blocked, findings
 
@@ -50,7 +52,8 @@ def main(path):
     for match in report["matches"]:
         vulnerability = match["vulnerability"]
         artifact = match["artifact"]
-        if vulnerability["severity"].lower() in ("critical", "high") and vulnerability.get("fix", {}).get("state", "").lower() == "fixed":
+        fix = vulnerability.get("fix", {})
+        if vulnerability["severity"].lower() in ("critical", "high") and (fix.get("state", "").lower() == "fixed" or fix.get("versions")):
             print("Fix available:", json.dumps({"package": artifact["name"], "installed": artifact.get("version"), "cve": vulnerability["id"], "fixed_versions": vulnerability.get("fix", {}).get("versions", [])}, ensure_ascii=True))
     for severity, state, name, identifier in findings:
         if severity in ("critical", "high"):
