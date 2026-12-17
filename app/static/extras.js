@@ -1,3 +1,4 @@
+import {artistKey,albumKey} from "./identity-resolution.js";
 import {localClock as dateKey} from "./clock.js";
 import {stableBestRows} from "./best-rows.js";
 // Read-only analytics. No network calls, no persistence, no raw history response.
@@ -37,23 +38,30 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
     // via its empty entity string. Reject nonmatching metadata before building
     // identities, without changing match-cache order or selected-detail rules.
     const fastReject=optimized&&earlyFilter&&!selected;
-    function add(type,id,name,artist,source,ms=0,playlist=null,art=null,matched=false){
+    function add(type,id,name,artist,source,ms=0,playlist=null,art=null,matched=false,alias=""){
         if(!name)return;
         if(!includes(type))return;
-        if(fastReject&&!matched&&!matches(name,artist))return;
+        const hit=matched||matches(name,alias?(artist||"")+" "+alias:artist);
+        if(fastReject&&!hit)return;
         const key=JSON.stringify([type,id]);
-        if(!fastReject&&key!==selected&&(!["all",type].includes(kind)||!matches(name,artist)))return;
+        if(!fastReject&&key!==selected&&(!["all",type].includes(kind)||!hit))return;
         let r=catalog.get(key);
-        if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:optimized?null:new Map(),artwork:null};catalog.set(key,r);}
+        if(!r){r={key,type,id,name,artist:artist||null,ms:0,plays:0,library:false,history:false,collections:optimized?null:new Map(),artwork:null,matched:hit};catalog.set(key,r);}
+        else if(hit)r.matched=true;
         if(source==="history"){r.history=true;r.ms+=ms;r.plays++;}
         else{r.library=true;if(playlist){if(!r.collections)r.collections=new Map();r.collections.set(playlist.id,labels.get(playlist.id));}}
         if(art&&!r.artwork)r.artwork=safeArtwork(art);
     }
     function track(t,source,p=null){
         const artist=t.artist||"Unknown artist",album=t.album||"Unknown album";
-        if(includes("artists"))add("artists",artist,artist,null,source,t.ms||0,p);
-        if(includes("tracks")&&(!fastReject||t.title&&matches(t.title,artist)))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork,fastReject);
-        if(includes("albums")&&(!fastReject||matches(album,artist)))add("albums",JSON.stringify([artist,album]),album,artist,source,t.ms||0,p,t.artwork,fastReject);
+        const ak=artistKey(t)||"Unknown artist",identity=params._identity,alias=identity?.aliases(ak)||"";
+        const credit=alias?artist+" "+alias:artist;
+        if(includes("artists"))add("artists",ak,artist,null,source,t.ms||0,p,null,false,alias);
+        if(includes("tracks")&&(!fastReject||t.title&&matches(t.title,credit)))add("tracks",uriKey(t),t.title,artist,source,t.ms||0,p,t.artwork,fastReject,alias);
+        if(includes("albums")){
+            const albumAlias=identity?.aliases(t.album_id)||"";
+            if(!fastReject||matches(album,albumAlias?credit+" "+albumAlias:credit))add("albums",albumKey(t),album,artist,source,t.ms||0,p,t.artwork,fastReject,albumAlias?alias+" "+albumAlias:alias);
+        }
     }
     for(const p of playlists){
         add("playlists",String(p.id),labels.get(p.id),null,"library",0,p);
@@ -61,14 +69,14 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
     }
     const includeHistory=kind!=="playlists"||(selectedType&&selectedType!=="playlists");
     for(let e=yield;e!==null;e=yield)if(includeHistory&&e.ms>0&&music(e))track(e,"history");
-    const simplify=r=>{const {collections,...rest}=r;return {...rest,collection_count:collections?.size||0};};
+    const simplify=r=>{const {collections,matched,...rest}=r;return {...rest,collection_count:collections?.size||0};};
     let rows,total;
     if(optimized){
         // Compute the normalized match score once per candidate, not on
         // every comparison. Retain only the requested shallow prefix.
         let count=0;
         function* candidates(){
-            for(const r of catalog.values())if(["all",r.type].includes(kind)&&matches(r.name,r.artist)){
+            for(const r of catalog.values())if(["all",r.type].includes(kind)&&r.matched){
                 const name=norm(r.name);count++;
                 yield {r,score:name===query?0:name.startsWith(query)?1:2};
             }
@@ -78,7 +86,7 @@ export function* searchReducer(playlists,params={},optimized=true,earlyFilter=tr
         rows=ranked.slice(offset,end).map(x=>x.r);total=count;
     }else{
         const score=r=>norm(r.name)===query?0:norm(r.name).startsWith(query)?1:2;
-        const ranked=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&matches(r.name,r.artist)).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
+        const ranked=[...catalog.values()].filter(r=>["all",r.type].includes(kind)&&r.matched).sort((a,b)=>score(a)-score(b)||b.ms-a.ms||cmp(a.name,b.name)||cmp(a.key,b.key));
         rows=ranked.slice(offset,offset+pageSize);total=ranked.length;
     }
     const d=catalog.get(selected);
@@ -97,7 +105,7 @@ export function* recapReducer(params={},normalized=false){
         if(day<start||day>end||e.ms<=0)continue;
         ms+=e.ms;plays++;days.set(day,(days.get(day)||0)+e.ms);
         const artist=e.artist||"Unknown artist",album=e.album||"Unknown album";
-        add(artists,artist,artist,null,e);add(tracks,uriKey(e),e.title,artist,e);add(albums,JSON.stringify([artist,album]),album,artist,e);
+        add(artists,artistKey(e)||"Unknown artist",artist,null,e);add(tracks,uriKey(e),e.title,artist,e);add(albums,albumKey(e),album,artist,e);
     }
     const top=m=>stableBestRows(m.values(),(a,b)=>b[metric]-a[metric]||cmp(a.name,b.name)||cmp(a.artist||"",b.artist||""),limit);
     let peak;for(const entry of days)if(!peak||entry[1]>peak[1]||entry[1]===peak[1]&&cmp(entry[0],peak[0])<0)peak=entry;

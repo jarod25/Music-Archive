@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from .engine import run_analysis, TIMEOUT_SECONDS
+from .identity_resolution import build_wire, IdentityResolver, IDENTITY_KINDS, name_key, identity_entity_clause
 from .owner_auth import load_owner_auth
 from .owner_sessions import owner_gate
 from .publication import publish_archive, restore_previous, refresh_public_snapshots, PublicationError
@@ -49,7 +50,7 @@ if MODE not in ("prod", "admin"):
 # HTTP admin fails closed at startup. Offline CLI and tests can use the
 # existing internal writable mode without starting an unauthenticated server.
 OWNER_AUTH = load_owner_auth(os.getenv("MUSIC_ARCHIVE_ADMIN_ORIGIN"), os.getenv("MUSIC_ARCHIVE_ADMIN_HASH_FILE")) if MODE == "admin" else None
-app = FastAPI(title="Music Archive", version="0.9.2", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Music Archive", version="0.9.3", docs_url=None, redoc_url=None, openapi_url=None)
 ANALYSIS_CONCURRENCY = int(os.getenv("MUSIC_ARCHIVE_ANALYSIS_SLOTS", "2"))
 if not 1 <= ANALYSIS_CONCURRENCY <= 4:
     raise RuntimeError("MUSIC_ARCHIVE_ANALYSIS_SLOTS must be between 1 and 4")
@@ -827,7 +828,7 @@ def store_research_notes(value):
 
 @app.get("/api/research-notes")
 def get_research_notes(section: str = "all"):
-    if section not in ("all", "eras", "reviews", "classifications", "summary"):
+    if section not in ("all", "eras", "reviews", "classifications", "summary", "artist_aliases"):
         raise HTTPException(400, "Invalid research selection.")
     with connect() as c:
         row = c.execute("SELECT data FROM research_notes WHERE id=1").fetchone() if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_notes'").fetchone() else None
@@ -837,8 +838,24 @@ def get_research_notes(section: str = "all"):
     result = empty_notes()
     result["counts"] = {key: len(notes[key]) for key in ("eras", "reviews", "classifications")}
     if section != "summary":
-        result[section] = notes[section]
+        result[section] = notes.get(section, [])
     return result
+
+@app.post("/api/artist-aliases")
+async def save_artist_aliases(request: Request):
+    if MODE != "admin" or OWNER_AUTH is None:
+        raise HTTPException(404, "Not found")
+    data = await read_admin_json(request)
+    if not isinstance(data, dict) or set(data) != {"artist_aliases"}:
+        raise HTTPException(400, "Invalid research annotations.")
+    def save():
+        try:
+            store_research_notes({**get_research_notes(), "artist_aliases": data["artist_aliases"]})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    await run_in_threadpool(save)
+    return {"ok": True}
+
 
 @app.get("/api/analytics-source")
 def analytics_source(history: bool = False):
@@ -923,6 +940,26 @@ def _history_row_layout(c, params, narrow=True):
     return f"ts,uri,title,artist,album,ms,shuffle,{column}", True
 
 
+def _identity_wire(c):
+    """Derive from the same archive revision, never rewrite raw metadata."""
+    columns = {r[1] for r in c.execute("PRAGMA table_info(entries)")}
+    if not {"artist_uris", "album_uri"}.intersection(columns):
+        return None
+    artist = "artist_uris" if "artist_uris" in columns else "NULL"
+    album = "album_uri" if "album_uri" in columns else "NULL"
+    # Only evidence rows, not every playlist entry; keep the no-ID legacy path cheap.
+    aliases = []
+    if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_notes'").fetchone():
+        row = c.execute("SELECT json_extract(data, '$.artist_aliases') FROM research_notes WHERE id=1").fetchone()
+        if row and row[0]:
+            aliases = json.loads(row[0])
+    try:
+        wire = build_wire(c.execute(f"SELECT uri,artist,album,{artist},{album} FROM entries WHERE {artist} IS NOT NULL OR {album} IS NOT NULL"), aliases)
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return wire if wire["links"] else None
+
+
 def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, stream_profiles=True, quality_native=True, seal_rankings=True, narrow_collections=True):
     kind = params["kind"]
     if kind == "identity-audit":
@@ -957,20 +994,33 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
         projection = entry_projection_for(params) if narrow_collections else None
         collections = _analytics_source(False, playlist_ids=ids, fallback_all=fallback, include_entries=entries, entry_projection=projection)["playlists"] if needs_library else []
         if not needs_history:
-            return run_analysis(ROOT / "analysis-cli.mjs", params, collections)
+            wire = None
+            if kind in IDENTITY_KINDS:
+                with connect() as c:
+                    c.execute("BEGIN")
+                    wire = _identity_wire(c)
+            return run_analysis(ROOT / "analysis-cli.mjs", params, collections, identity_wire=wire)
         with connect() as c:
+            if kind in IDENTITY_KINDS:
+                c.execute("BEGIN")
+                wire = _identity_wire(c)
+            else:
+                wire = None
             profile_stream_safe = ranking_stream_safe = False
             wants_profile = kind == "musical-profile" and stream_profiles
             wants_ranking = seal_rankings and (kind == "multi-artists" or kind == "ranking-history"
                               and params.get("scope", "top") == "top" and not params.get("q") and not params.get("entity"))
             if normalized_clock and (wants_profile or wants_ranking):
                 # The indexed bounds and streamed rows must share a read snapshot.
-                c.execute("BEGIN")
+                if not c.in_transaction:
+                    c.execute("BEGIN")
                 first, last = history_bounds(c)
                 safe_years = bool(first and last and first >= "1970-01-01" and last < "9998-01-01")
                 profile_stream_safe = wants_profile and safe_years
                 ranking_stream_safe = wants_ranking and safe_years
             columns, packed = _history_row_layout(c, params, narrow_history)
+            if wire and packed == "date-artist":
+                columns, packed = "ts,uri,artist,ms", "artist-music"
             quality_zone = params.get("tz") or "UTC"
             quality_samples = quality_zone in ("Asia/Tokyo", "Europe/Paris")
             if quality_native and packed == "quality" and quality_samples:
@@ -1003,7 +1053,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
                     return result
             clause, args = "", ()
             if kind == "entity":
-                clause, args = entity_clause(params["type"], params["entity"])
+                clause, args = identity_entity_clause(wire, params["type"], params["entity"])
             elif kind in ("decades", "history", "insights"):
                 # Decades need only the requested range; chronological views still
                 # need all earlier events for discoveries and repeat context.
@@ -1020,7 +1070,8 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
             queries = [(clause, args)]
             if MODE == "prod" and kind in ("recap", "ranking-comparison"):
                 # Keep bounds and every range on the same SQLite snapshot.
-                c.execute("BEGIN")
+                if not c.in_transaction:
+                    c.execute("BEGIN")
                 queries = coverage_scoped_queries(c, params, clause, args)
             cursor = c.cursor()
             cursor.row_factory = None  # The packed bridge only uses positional values.
@@ -1031,7 +1082,7 @@ def _calculate_analysis(params, *, narrow_history=True, normalized_clock=True, s
             try:
                 return run_analysis(ROOT / "analysis-cli.mjs", params, collections, normalized_events(), ordered=True, packed=packed,
                                     normalized_timestamps=normalized_clock, profile_stream_safe=profile_stream_safe,
-                                    ranking_stream_safe=ranking_stream_safe)
+                                    ranking_stream_safe=ranking_stream_safe, identity_wire=wire)
             finally:
                 cursor.close()
 
@@ -1265,9 +1316,10 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
     if metric not in ("ms", "plays", "both"):
         raise HTTPException(400, "Invalid metric")
     with computation_slot(), connect() as c:
-        if extra_calendars:
-            # One consistent read snapshot for shared calendar and identity output.
-            c.execute("BEGIN")
+        # One consistent read snapshot for metadata evidence and history.
+        c.execute("BEGIN")
+        wire = _identity_wire(c)
+        resolver = IdentityResolver(wire) if wire else None
         wrapped = [dict(r) for r in c.execute("SELECT * FROM wrapped ORDER BY year")]
         artists, tracks, albums = {}, {}, {}
         days, months, years, weeks, countries = (Counter() for _ in range(5))
@@ -1336,18 +1388,24 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
             if ms <= 0:
                 continue
             positive += 1
-            artist, album = artist or "Unknown artist", album or "Unknown album"
-            if fixed_metadata:
+            if resolver is not None:
+                artist_key, artist, album_key, album = resolver.resolve(uri, artist, album)
+                add(artists, artist_key, artist, ms)
+                add(tracks, uri or (artist, title), title, ms, artist)
+                add(albums, album_key, album, ms, artist)
+            elif fixed_metadata:
+                artist, album = artist or "Unknown artist", album or "Unknown album"
                 # Artist and album keys already determine every metadata field.
                 # Only a track URI can acquire different names/artist metadata.
-                item = artists.get(artist)
+                artist_key = name_key(artist)
+                item = artists.get(artist_key)
                 if item is None:
-                    artists[artist] = [artist, artist, None, ms, 1]
+                    artists[artist_key] = [artist_key, artist, None, ms, 1]
                 else:
                     item[3] += ms
                     item[4] += 1
                 add(tracks, uri or (artist, title), title, ms, artist)
-                album_key = (artist, album)
+                album_key = (artist_key, album)
                 item = albums.get(album_key)
                 if item is None:
                     albums[album_key] = [json.dumps(album_key, ensure_ascii=False, separators=(",", ":")), album, artist, ms, 1]
@@ -1355,9 +1413,11 @@ def _calculate_stats(year, tz, metric, until, since, *, calendar_refs=True, comp
                     item[3] += ms
                     item[4] += 1
             else:
-                add(artists, artist, artist, ms)
+                artist, album = artist or "Unknown artist", album or "Unknown album"
+                artist_key = name_key(artist)
+                add(artists, artist_key, artist, ms)
                 add(tracks, uri or (artist, title), title, ms, artist)
-                add(albums, (artist, album), album, ms, artist)
+                add(albums, (artist_key, album), album, ms, artist)
             clock = previous_clock or day_cache.get(day)
             if clock is None:
                 d = date.fromisoformat(day)

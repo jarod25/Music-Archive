@@ -1,3 +1,4 @@
+import {identityResolver} from "./static/identity-resolution.js";
 import {identityAudit} from "./static/spotify-identities.js";
 import {createInterface} from "node:readline";
 import {snapshotView} from "./static/snapshots.js";
@@ -38,10 +39,11 @@ async function calculate(){
         const widths=new Map([["rows-v1",8],["rows-core-v1",5],["rows-album-v1",6],
             ["rows-date-uri-v1",3],["rows-date-artist-v1",3],["rows-artist-music-v1",4],
             ["rows-quality-v1",7],["rows-insights-v1",7],["identity-audit-v1",6]]);
-        let header=null,reducer=null,previous=null,width=0,audit=null,auditHistory=false;
+        let header=null,reducer=null,previous=null,width=0,audit=null,auditHistory=false,identity=null;
         function accept(data){
             if(!data||typeof data!=="object"||Array.isArray(data)||typeof data.ts!=="string")throw Error("Invalid history row");
             if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
+            if(identity)data=identity.project(data);
             if(reducer)reducer.next(data);else header.events.push(data);
         }
         const lines=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});
@@ -54,6 +56,8 @@ async function calculate(){
                     if(!width)throw Error("Unknown event encoding");
                 }
                 if(header.params.kind==="identity-audit"){if(header.event_encoding!=="identity-audit-v1")throw Error("Invalid identity audit encoding");audit=identityAudit();continue;}
+                identity=identityResolver(header.identity_catalog);
+                if(identity){header.params._identity=identity;header.playlists=identity.collections(header.playlists);}
                 reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];
             }else if(audit){
                 // Explicit staging: all collection evidence precedes the history.

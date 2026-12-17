@@ -14,7 +14,7 @@ if not 256 <= NODE_HEAP_MIB <= 8192:
     raise RuntimeError("MUSIC_ARCHIVE_NODE_HEAP_MIB must be between 256 and 8192")
 
 
-def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False, packed=False, normalized_timestamps=False, profile_stream_safe=False, ranking_stream_safe=False):
+def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordered=False, packed=False, normalized_timestamps=False, profile_stream_safe=False, ranking_stream_safe=False, identity_wire=None):
     command = ["node", f"--max-old-space-size={NODE_HEAP_MIB}", str(script), "--ndjson"]
     header = dict(params=params, playlists=playlists, ordered=ordered)
     if normalized_timestamps:
@@ -28,6 +28,8 @@ def run_analysis(script, params, playlists, events=(), snapshots=None, *, ordere
                                     "date-uri": "rows-date-uri-v1", "date-artist": "rows-date-artist-v1",
                                     "artist-music": "rows-artist-music-v1", "quality": "rows-quality-v1",
                                     "insights": "rows-insights-v1", "identity-audit": "identity-audit-v1"}.get(packed, "rows-v1")
+    if identity_wire and identity_wire["links"]:
+        header["identity_catalog"] = identity_wire
     if snapshots is not None:
         header["snapshots"] = snapshots
     process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)

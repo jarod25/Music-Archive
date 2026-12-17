@@ -1,3 +1,4 @@
+import {artistKey} from "./identity-resolution.js";
 // Observed listening cohorts. Censor follow-up at the last positive archive record.
 import {localClock} from "./clock.js";
 import {orderedYearSweep} from "./ordered-year.js";
@@ -22,7 +23,7 @@ export function* lifecycleReducer(params={},normalized=false,streamYears=false){
         const at=Date.parse(e.ts),year=dayOf(e.ts).slice(0,4);
         if(first===null)first=at;last=at;
         events++;ms+=e.ms;
-        const id=mode==="artists"?e.artist:identity(e);
+        const id=mode==="artists"?artistKey(e):identity(e);
         if(!id){unknown++;continue;}
         let r=identities.get(id),fresh=!r;
         if(!r){r={first:at,second:null,year};identities.set(id,r);}

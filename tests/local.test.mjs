@@ -2922,3 +2922,53 @@ test("Spotify identity evidence is conservative, order-independent and bounded",
     assert.equal(aliasIndex.resolve(t).artist,artist(1));
     assert.equal(aliasIndex.resolve(t).artistNamesDiffer,true);
 });
+
+import {buildIdentityWire,identityResolver,artistKey,albumKey} from "../app/static/identity-resolution.js";
+test("verified Spotify identity resolution preserves homonyms, raw data and conservative fallbacks",()=>{
+    const id=(kind,k)=>"spotify:"+kind+":"+String(k).repeat(22);
+    const a=id("artist",1),b=id("artist",2),release=id("album",1),japanese="リンキン・パーク";
+    const t={uri:id("track",1),artist:"Linkin Park",artist_uris:a,album:"Meteora",album_uri:release};
+    const localized={...t,artist:japanese,album:"メテオラ"};
+    const homonym={...t,uri:id("track",2),artist_uris:b};
+    const conflict={...t,uri:id("track",3)},other={...conflict,artist_uris:b,album_uri:id("album",2)};
+    const multi={...t,uri:id("track",4),artist_uris:a+";"+b};
+    const unlisted={...t,uri:id("track",5)};
+    const rows=[t,localized,homonym,conflict,other,multi],source=JSON.stringify(rows);
+    for(const tracks of [rows,[...rows].reverse()]){
+        const r=identityResolver(buildIdentityWire([{tracks}]));
+        for(const e of [t,localized]){
+            const resolved=r.project(e,true);
+            assert.equal(artistKey(resolved),a);assert.equal(resolved.artist,"Linkin Park");assert.equal(albumKey(resolved),release);
+        }
+        assert.equal(artistKey(r.project(homonym,true)),b);
+        for(const e of [conflict,multi,unlisted,{...t,artist:"Various Artists"}])assert.equal(r.project(e,true).artist_id,undefined);
+        assert.equal(r.project(conflict,true).album_id,undefined);
+        assert.equal(r.project({...t,uri:null},true).artist_id,undefined);
+        assert.ok(r.aliases(a).includes(japanese));
+    }
+    assert.equal(JSON.stringify(rows),source);
+    const r=identityResolver(buildIdentityWire([{tracks:[t]}],[{id:a,name:japanese}]));
+    assert.equal(r.project(localized,true).artist_id,a);
+});
+test("DEV alias updates invalidate derived results and survive a raw backup roundtrip",async()=>{
+    clearMemory();
+    const t="spotify:track:"+"A".repeat(22),a="spotify:artist:"+"B".repeat(22),b="spotify:album:"+"C".repeat(22),jp="リンキン・パーク";
+    const csv="Track URI,Track Name,Artist Name(s),Artist URI(s),Album Name,Album URI\n"+t+",Song,Linkin Park,"+a+",Album,"+b+"\n";
+    const history=JSON.stringify(["Linkin Park",jp].map((artist,i)=>({ts:"2026-12-17T00:0"+i+":00Z",ms_played:100,spotify_track_uri:t,master_metadata_track_name:"Song",master_metadata_album_artist_name:artist,master_metadata_album_album_name:"Album"})));
+    try{
+        for(const [name,data] of [["collection.csv",csv],["history.json",history]])await memoryApi("import?filename="+name,{method:"POST",body:new Blob([data])});
+        assert.equal((await memoryApi("stats")).unique_artists,2);
+        const aliases=[{id:a,name:jp}];
+        await memoryApi("artist-aliases",{method:"POST",body:JSON.stringify({artist_aliases:aliases})});
+        const after=await memoryApi("stats");
+        assert.equal(after.unique_artists,1);assert.equal(after.artists[0].key,a);assert.equal(after.artists[0].ms,200);
+        const backup=await memoryApi("backup?format=gzip"),raw=await validateBackup(backup);
+        assert.deepEqual(raw.research_notes.artist_aliases,aliases);assert.ok(raw.events.some(e=>e.artist===jp));
+        clearMemory();await memoryApi("restore",{method:"POST",body:backup});
+        assert.deepEqual(await memoryApi("stats"),after);
+        await memoryApi("artist-aliases",{method:"POST",body:JSON.stringify({artist_aliases:[]})});
+        assert.equal((await memoryApi("stats")).unique_artists,2);
+        const repeat=await memoryApi("import?filename=history.json",{method:"POST",body:new Blob([history])});
+        assert.equal((await memoryApi("stats")).total_ms,200);
+    }finally{clearMemory();}
+});

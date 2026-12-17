@@ -1,3 +1,4 @@
+import {artistKey} from "./identity-resolution.js";
 // Exact observed music identities, no inferred popularity or genre.
 import {localClock} from "./clock.js";
 import {orderedYearSweep} from "./ordered-year.js";
@@ -37,7 +38,7 @@ export function* concentrationReducer(params={},normalized=false,streamYears=fal
     const finalizeYear=(b,year)=>rows.push({year,...concentrationSummary(b)});
     const sweep=streamYears?orderedYearSweep(years,finalizeYear):null;
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
-        const id=mode==="artists"?e.artist:identity(e),weight=metric==="plays"?1:e.ms,year=dayOf(e.ts).slice(0,4);
+        const id=mode==="artists"?artistKey(e):identity(e),weight=metric==="plays"?1:e.ms,year=dayOf(e.ts).slice(0,4);
         if(sweep)sweep(e.ts);
         let b=years.get(year);if(!b){b=bucket();years.set(year,b);}
         add(all,id,weight);add(b,id,weight);

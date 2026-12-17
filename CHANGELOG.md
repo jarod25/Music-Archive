@@ -5,6 +5,20 @@
 - Add a read-only Spotify ID evidence audit and candidate-only artist/album previews in DEV, owner and PROD. Preserve source names, fingerprints and existing analytics until the identity migration is complete.
 - Add bounded streamed resolution, synthetic localization/homonym parity tests and an isolated 5M-event reducer benchmark. Document remaining MVP 0 acceptance gates.
 
+## 0.9.3 — Spotify identity resolution (MVP 0 candidate)
+
+- Group confirmed artist/album identities using typed Spotify URIs from current
+  collection evidence; preserve distinct homonyms, original credits and safe
+  fallbacks for ambiguous, local or unlisted tracks.
+- Support explicit verified artist aliases in DEV and private administration;
+  retain them in existing research notes, backups and publication.
+- Share derived keys across dashboard, listening analytics and research;
+  keep raw histories, fingerprints, snapshots and evidence audit unchanged.
+- Use bounded streaming evidence, indexed entity candidates and revision-aware
+  caches; invalidate older prepared statistics.
+- Add localized identity, parity, authorization and backup regressions and an
+  isolated 5M/50M projection benchmark. See the identity-resolution release gates.
+
 ## 0.9.2 — private owner login and revocable sessions
 
 - Replace browser HTTP Basic with an owner-only bilingual login page and opaque, server-revocable sessions; add idle/absolute expiry, bounded credential attempts and explicit logout.
