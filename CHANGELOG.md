@@ -7,6 +7,8 @@
 
 ## 0.9.3 — Spotify identity resolution (MVP 0 candidate)
 
+- Move the immutable runtime to matched official Alpine 3.24 Python/Node images to remove the unused vulnerable Debian Perl dependency. Preserve the scanner gate, non-root permissions and Compose contract; add actual-container identity/calendar parity and a bounded performance/RSS check.
+
 - Group confirmed artist/album identities using typed Spotify URIs from current
   collection evidence; preserve distinct homonyms, original credits and safe
   fallbacks for ambiguous, local or unlisted tracks.

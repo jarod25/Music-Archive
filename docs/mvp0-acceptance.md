@@ -4,7 +4,7 @@ Status: candidate preparation. This document is a test plan, not a claim of comp
 
 ## Entry gates (developer)
 
-- [ ] Exact candidate SHA passes regular Python/JS tests, browser smoke (DEV, PROD and authenticated owner), security audit and 5M-event DEV/PROD/backup checks.
+- [ ] Exact candidate SHA passes regular Python/JS tests, browser smoke (DEV, PROD and authenticated owner), security audit (including the actual-container runtime parity/performance probe) and 5M-event DEV/PROD/backup checks.
 - [ ] All blocking regressions are corrected and candidate is on main.
 - [ ] Local acceptance instructions reviewed; no live deployment or secrets required.
 - [ ] Spotify identity resolution implemented and verified through CI, scale, manual UI and private real-export reconciliation; see [identity resolution gates](spotify-identity-resolution.md). Synthetic tests alone do not satisfy release acceptance.
