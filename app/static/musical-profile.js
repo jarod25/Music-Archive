@@ -1,3 +1,4 @@
+import {artistKey} from "./identity-resolution.js";
 // Artist-based musical profiles and explicitly defined transition metrics.
 // No inferred genres/languages; no claim that adjacent observations equal actual queue order.
 import {localClock} from "./clock.js";
@@ -26,10 +27,10 @@ function distance(a,b){
     for(const [k,v] of small.artists)overlap+=Math.min(v/small.known_ms,(large.artists.get(k)||0)/large.known_ms);
     return Math.max(0,Math.min(1,1-overlap));
 }
-function summary(b){
+function summary(b,identity){
     const ranked=[],known=b.known_ms,order=(a,b)=>b[1]-a[1]||cmp(a[0],b[0]);
     let square=0;for(const entry of b.artists){const ms=entry[1];square+=(ms/known)**2;if(ranked.length<5||order(entry,ranked[ranked.length-1])<0){ranked.push(entry);ranked.sort(order);if(ranked.length>5)ranked.pop();}}
-    return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([name,ms])=>({name,ms,share:ms/known})),qualified:qualified(b)};
+    return {events:b.events,known_events:b.known_events,ms:b.ms,known_ms:known,known_share:b.ms?known/b.ms:null,active_days:b.days.size,distinct_artists:b.artists.size,effective_artists:square?1/square:null,top:ranked.slice(0,5).map(([id,ms])=>({name:identity?.label(id)||id,ms,share:ms/known,...(identity&&identity.label(id)!==id?{id}:{})})),qualified:qualified(b)};
 }
 const paginate=researchPage;
 // Segmentation and drift need at most two prior months. Transition/drift
@@ -37,7 +38,7 @@ const paginate=researchPage;
 function eraAccumulator(params,tracksByMonth,reuseTracks,demandedOnly){
         const countOnly=demandedOnly&&(params.type==="transitions"||params.type==="drift");
         const transitions=[],eras=[],drift=[];let current=null,previous=null,older=null,sparse=0,qualifiedMonths=0,unknownMonths=0,observed=0,eraCount=0;
-        function finish(){if(current){eraCount++;if(countOnly){current=null;return;}const tracks=[];const order=(a,b)=>b.ms-a.ms||cmp(a.id,b.id);for(const r of current.tracks.values()){if(tracks.length<5||order(r,tracks.at(-1))<0){tracks.push(r);tracks.sort(order);if(tracks.length>5)tracks.pop();}}eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data),tracks});current=null;}}
+        function finish(){if(current){eraCount++;if(countOnly){current=null;return;}const tracks=[];const order=(a,b)=>b.ms-a.ms||cmp(a.id,b.id);for(const r of current.tracks.values()){if(tracks.length<5||order(r,tracks.at(-1))<0){tracks.push(r);tracks.sort(order);if(tracks.length>5)tracks.pop();}}eras.push({start:current.start,end:current.end,months:current.months,reason:current.reason,...summary(current.data,params._identity),tracks});current=null;}}
         function accept(m){
             observed++;
             if(params.type==="drift"&&older&&previous&&qualified(older)&&qualified(previous)&&qualified(m)&&monthIndex(m.label)-monthIndex(previous.label)===1&&monthIndex(previous.label)-monthIndex(older.label)===1){
@@ -109,7 +110,7 @@ export function* profileReducer(params={},reuseTracks=true,normalized=false,dema
         let b=target.get(month);if(!b){b=bucket(month);target.set(month,b);}
         if(e.ms<=0)continue;
         b.events++;b.ms+=e.ms;
-        if(e.artist){b.known_events++;b.known_ms+=e.ms;b.days.add(day);inc(b.artists,e.artist,e.ms);}
+        if(e.artist){b.known_events++;b.known_ms+=e.ms;b.days.add(day);inc(b.artists,artistKey(e),e.ms);}
         if(representative){let tracks=tracksByMonth.get(month);if(!tracks){tracks=new Map();tracksByMonth.set(month,tracks);}const id=identity(e);let r=tracks.get(id);if(!r){r={id,title:e.title,artist:e.artist||null,ms:0};tracks.set(id,r);}r.ms+=e.ms;}
     }
     const ordered=[...months.values()].sort((a,b)=>cmp(a.label,b.label)),rules={min_known_events:MIN_EVENTS,min_known_days:MIN_DAYS,min_known_share:MIN_SHARE,moderate:MODERATE,abrupt:ABRUPT};
@@ -127,12 +128,12 @@ export function* profileReducer(params={},reuseTracks=true,normalized=false,dema
     const wantProfiles=!wantPersistent&&!wantMovement;
     let previous=null;
     for(const y of yearRows){
-        const profile=summary(y),score=previous&&Number(y.label)===Number(previous.label)+1&&qualified(previous)&&profile.qualified?distance(previous,y):null;
+        const profile=summary(y,params._identity),score=previous&&Number(y.label)===Number(previous.label)+1&&qualified(previous)&&profile.qualified?distance(previous,y):null;
         if(!demandedOnly||wantProfiles)profiles.push({year:y.label,...profile,previous_distance:score});
         if(profile.qualified){
-            const top=new Set(profile.top.map(r=>r.name));
+            const top=new Set(profile.top.map(r=>r.id||r.name));
             for(const [name,ms] of y.artists){
-                let r=presence.get(name);if(!r){r={name,years:0,top_years:0,ms:0,first:y.label,last:y.label};presence.set(name,r);}
+                let r=presence.get(name);if(!r){r={name:params._identity?.label(name)||name,years:0,top_years:0,ms:0,first:y.label,last:y.label};presence.set(name,r);}
                 r.years++;if(top.has(name))r.top_years++;r.ms+=ms;r.last=y.label;
             }
         }
@@ -149,7 +150,7 @@ export function* profileReducer(params={},reuseTracks=true,normalized=false,dema
         const names=new Set([...prior.artists.keys(),...last.artists.keys()]);
         for(const name of names){
             const before=(prior.artists.get(name)||0)/prior.known_ms,after=(last.artists.get(name)||0)/last.known_ms;
-            movement.push({name,before,after,change:after-before});
+            movement.push({name:params._identity?.label(name)||name,before,after,change:after-before});
         }
         movement.sort((a,b)=>Math.abs(b.change)-Math.abs(a.change)||cmp(a.name,b.name));
     }
@@ -172,12 +173,12 @@ export function* chaosReducer(playlists,params={}){
     const decade=t=>mode==="playlist"?releaseDecade(t):t.uri?metadata.get(t.uri)??null:null;
     function observe(t){
         entries++;const w=mode==="playlist"?1:t.ms;weight+=w;
-        if(t.artist){knownWeight+=w;inc(artists,t.artist,w);}
+        if(t.artist){knownWeight+=w;inc(artists,artistKey(t),w);}
         const d=decade(t);if(d!==null){knownDecade++;inc(decades,d,w);}
     }
     function pair(a,b){
         transitions++;if(identity(a)!==identity(b))trackChanges++;
-        if(a.artist&&b.artist){artistPairs++;if(a.artist!==b.artist)artistChanges++;}
+        if(a.artist&&b.artist){artistPairs++;if(artistKey(a)!==artistKey(b))artistChanges++;}
         const x=decade(a),y=decade(b);
         if(x!==null&&y!==null){decadePairs++;if(x!==y)decadeChanges++;jumps[Math.min(4,Math.abs(x-y)/10)]++;}
     }

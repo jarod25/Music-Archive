@@ -30,6 +30,14 @@ export function validateNotes(value){
         if(!r||!text(r.identity,2048)||!dimensions.includes(r.dimension)||!text(r.label,120)||!r.label.trim()||!text(r.source,500)||!r.source.trim())fail();
         const k=classificationKey(r);if(tagKeys.has(k))fail();tagKeys.add(k);out.classifications.push({identity:r.identity,dimension:r.dimension,label:r.label,source:r.source});
     }
+    const aliases=value.artist_aliases===undefined?[]:value.artist_aliases;
+    if(!Array.isArray(aliases)||aliases.length>MAX_MANUAL_NOTES)fail();
+    const aliasKeys=new Set();
+    for(const r of aliases){
+        if(!r||typeof r.id!=="string"||!/^spotify:artist:[A-Za-z0-9]{22}$/.test(r.id)||!text(r.name,500)||!r.name.trim())fail();
+        const k=JSON.stringify([r.id,r.name]);if(aliasKeys.has(k))fail();aliasKeys.add(k);
+        (out.artist_aliases??=[]).push({id:r.id,name:r.name});
+    }
     if(new TextEncoder().encode(JSON.stringify(out)).length>NOTE_BYTES)fail();
     return out;
 }

@@ -18,9 +18,29 @@ trap cleanup EXIT
 python tests/preprod_fixture.py prepare "$tmp"
 printf 'services:\n  music-archive:\n    image: music-archive:ci\n' > "$tmp/image.yaml"
 compose config --quiet
-# Always test current base layers and package updates, not a stale cached apt layer.
+# Always test current base layers and package updates, not a stale package layer.
 docker build --pull --no-cache -t music-archive:ci .
-docker run --rm --entrypoint dpkg-query music-archive:ci -W openssl libssl3t64 openssl-provider-legacy
+docker run --rm --entrypoint apk music-archive:ci info -v libssl3 libcrypto3
+# Verify Perl really is absent from both the package inventory and PATH.
+docker run --rm --network none --entrypoint sh music-archive:ci -ec '
+  for package in perl perl-base; do
+    if apk info -e "$package"; then echo "Unexpected Perl package: $package" >&2; exit 1; fi
+  done
+  if command -v perl; then echo "Unexpected Perl runtime" >&2; exit 1; fi
+'
+docker run --rm --network none --entrypoint node music-archive:ci -e '
+  if (process.versions.node.split(".")[0] !== "22") process.exit(1);
+  for (const zone of ["UTC", "Europe/Paris", "Asia/Tokyo"]) new Intl.DateTimeFormat("en", {timeZone: zone}).format(new Date());
+  if (new Intl.DateTimeFormat("ja-JP").resolvedOptions().locale !== "ja-JP") process.exit(1);
+'
+# Native runner and actual final container: identical synthetic fixture, exact
+# accounting, comparable import/query timings and independent process RSS.
+python - < tests/container_runtime_probe.py > "$tmp/native-runtime.json"
+docker run --rm -i --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m \
+  --memory=1536m --entrypoint python music-archive:ci - \
+  < tests/container_runtime_probe.py > "$tmp/container-runtime.json"
+python tests/container_runtime_probe.py "$tmp/native-runtime.json" "$tmp/container-runtime.json"
 # Packaging tools are build-time only; the actual application must still pass all probes.
 docker run --rm --network none --entrypoint python music-archive:ci -c 'import importlib.util; assert all(importlib.util.find_spec(n) is None for n in ("pip", "setuptools", "wheel", "ensurepip")); import fastapi, uvicorn, sqlite3'
 start() {

@@ -6,6 +6,7 @@ const fixture=JSON.parse(input);
 const imports=[];
 for(const f of fixture.files)imports.push(await memoryApi("import?filename="+encodeURIComponent(f.name),{method:"POST",body:new Blob([f.text])}));
 await memoryApi("wrapped",{method:"POST",body:JSON.stringify(fixture.wrapped)});
+if(fixture.notes)await memoryApi("research-notes",{method:"POST",body:JSON.stringify(fixture.notes)});
 const results=[];
 for(const path of fixture.paths)results.push(await memoryApi(path));
 clearMemory();

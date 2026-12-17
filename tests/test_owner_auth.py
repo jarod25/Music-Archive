@@ -258,3 +258,20 @@ def test_session_summary_does_not_extend_idle_timeout(owner, monkeypatch):
     now[0] += 1
     assert owner.get("/sessions").status_code == 303
     assert owner.post("/sessions/revoke-others", headers={"Origin": ORIGIN}).status_code == 401
+
+
+def test_artist_aliases_require_owner_and_preserve_other_notes(owner):
+    url = "/api/artist-aliases"
+    aliases = [{"id": "spotify:artist:" + "A" * 22, "name": "リンキン・パーク"}]
+    payload = {"artist_aliases": aliases}
+    assert owner.post(url, json=payload, headers={"Origin": ORIGIN}).status_code == 401
+    assert login(owner).status_code == 303
+    assert owner.post(url, json=payload, headers={"Origin": "https://other.example.test"}).status_code == 403
+    notes = {**main.empty_notes(), "eras": [{"tz": "UTC", "start": "2026-01", "end": "2026-02", "label": "Era"}]}
+    main.store_research_notes(notes)
+    assert owner.post(url, json=payload, headers={"Origin": ORIGIN}).status_code == 200
+    assert owner.get("/api/research-notes").json() == {**notes, **payload}
+    assert owner.post(url, json={"artist_aliases": aliases * 2}, headers={"Origin": ORIGIN}).status_code == 400
+    assert owner.get("/api/research-notes").json() == {**notes, **payload}
+    assert owner.post(url, json={"artist_aliases": []}, headers={"Origin": ORIGIN}).status_code == 200
+    assert owner.get("/api/research-notes").json() == notes

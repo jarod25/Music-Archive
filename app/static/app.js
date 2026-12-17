@@ -298,7 +298,7 @@ async function multiArtists(ticket){
     if(!data.history_start){root.innerHTML=nav+missing();return;}
     const years=data.available_years.map(Number).sort((a,b)=>a-b);
     if(!years.length){root.innerHTML=nav+empty();return;}
-    if(!multiSettings){multiSettings={from_year:String(Math.max(years[0],years.at(-1)-99)),to_year:String(years.at(-1)),tz:$("#tz").value,metric:"ms",q:""};multiSelection=data.artists.slice(0,3).map(x=>x.name);}
+    if(!multiSettings){multiSettings={from_year:String(Math.max(years[0],years.at(-1)-99)),to_year:String(years.at(-1)),tz:$("#tz").value,metric:"ms",q:""};multiSelection=data.artists.slice(0,3).map(x=>x.key);}
     const s=multiSettings,opts=Array.from({length:Math.min(100,years.at(-1)-years[0]+1)},(_,i)=>String(years.at(-1)-i)).reverse().map(v=>[v,v]);
     root.innerHTML=nav+panel("Compare artists","Select up to six artists. Ranks are calculated against every artist heard, not just the selected artists.",
         '<form id="multi-form" class="movement-controls">'+choice("from_year","First year",opts,s.from_year)+choice("to_year","Last year",opts,s.to_year)+choice("metric","Sort by",[["ms","Time listened"],["plays","Plays with listening time"]],s.metric)+'<label>'+tr("Time zone")+'<input name="tz" value="'+esc(s.tz)+'" required></label><label class="evolution-query">'+tr("Search artists")+'<input name="q" maxlength="500" value="'+esc(s.q)+'"></label><button class="primary">'+tr("Apply")+'</button></form><div id="multi-selected" class="multi-legend"></div><div id="multi-options"></div>')+'<div id="multi-result" aria-live="polite">'+loading()+'</div>';
@@ -307,7 +307,9 @@ async function multiArtists(ticket){
     $("#multi-selected").querySelectorAll("[data-remove-artist]").forEach(b=>b.onclick=()=>{multiSelection.splice(Number(b.dataset.removeArtist),1);refresh();});
     const a=await analysisRequest("multi-artists",{...s,selected:JSON.stringify(multiSelection)});if(ticket!==run)return;
     const options=(a.options||[]).filter(x=>!multiSelection.includes(x));
-    $("#multi-options").innerHTML='<div class="toolbar"><label>'+tr("Add artist")+' <select id="multi-add-select">'+options.map(x=>'<option value="'+esc(x)+'">'+esc(x)+'</option>').join("")+'</select></label><button id="multi-add" '+(!options.length||multiSelection.length>=6?"disabled":"")+'>'+tr("Add artist")+'</button></div><p>'+tr("Search to find artists outside the first 50 results.")+'</p>';
+    const display=id=>{const name=a.option_names?.[id]||id;return name!==id&&id.startsWith("spotify:artist:")?name+" ("+id.slice(-6)+")":name;};
+    $("#multi-selected").querySelectorAll("[data-remove-artist]").forEach(b=>{const name=display(multiSelection[Number(b.dataset.removeArtist)]);b.textContent=name+" ×";b.setAttribute("aria-label",t("Remove artist")+": "+name);});
+    $("#multi-options").innerHTML='<div class="toolbar"><label>'+tr("Add artist")+' <select id="multi-add-select">'+options.map(x=>'<option value="'+esc(x)+'">'+esc(display(x))+'</option>').join("")+'</select></label><button id="multi-add" '+(!options.length||multiSelection.length>=6?"disabled":"")+'>'+tr("Add artist")+'</button></div><p>'+tr("Search to find artists outside the first 50 results.")+'</p>';
     $("#multi-add").onclick=()=>{const name=$("#multi-add-select").value;if(name&&!multiSelection.includes(name)&&multiSelection.length<6){multiSelection.push(name);refresh();}};
     const target=$("#multi-result");
     if(!a.series?.length){target.innerHTML=empty("Select artists to compare.");return;}
@@ -811,7 +813,7 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
+const researchTabs=[["quality","Data quality"],["identity-audit","Spotify identity audit"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
@@ -876,7 +878,28 @@ async function researchView(ticket){
     const name=r=>esc(r.title)+(r.artist?' <small>'+esc(r.artist)+'</small>':"");
     const stats=values=>values.map(([k,v])=>stat(k,v)).join("");
     let html="";
-    if(tab==="quality"){
+    if(tab==="identity-audit"){
+        const rate=n=>a.events?percent(n/a.events):"—";
+        const groups=[["Matching credit","matching_credit"],["Candidate ID, credit differs or is missing","candidate"],["Conflicting or multiple IDs","ambiguous"],["No ID evidence","missing"]];
+        html=panel("Spotify identity audit","Raw source audit. Candidate IDs are evidence, not proof of album-artist identity.",
+            stats([["Positive-duration events",fmt(a.events)],["Listening time",hours(a.ms)],["Valid Spotify track ID",rate(a.track.events)],["Indexed collection tracks",fmt(a.indexed_tracks)]])+table(["Evidence","Artist events","Artist time","Album events","Album time"],groups.map(([label,key])=>[tr(label),fmt(a.artist[key].events),hours(a.artist[key].ms),fmt(a.album[key].events),hours(a.album[key].ms)])));
+        const preview=(title,rows,count)=>panel(title,"Candidate-only grouping; these are not authoritative listening rankings. At most 20 IDs are shown.",
+            stat("Distinct candidate IDs",fmt(count))+table(["Name","Spotify ID","Positive-duration events","Listening time","Candidate time"],rows.map(r=>[esc(r.name||"—"),esc(r.id),fmt(r.events),hours(r.ms),hours(r.candidate_ms)])));
+        html+=preview("Artist ID preview",a.artist_preview,a.artist_ids)+preview("Album ID preview",a.album_preview,a.album_ids);
+        const aliasNotes=await api("research-notes?section=artist_aliases");if(ticket!==run)return;
+        const aliases=aliasNotes.artist_aliases||[],canEdit=(localMode&&!demoActive)||ownerMode;
+        html+=panel("Verified artist aliases","Confirm a localized or historical name only after checking the Spotify artist ID. This applies only to tracks with consistent ID evidence.",
+            (canEdit?'<form id="artist-alias-form" class="movement-controls"><label>'+tr("Spotify artist URI")+'<input name="id" required pattern="spotify:artist:[A-Za-z0-9]{22}" placeholder="spotify:artist:…" maxlength="37"></label><label>'+tr("Original artist name")+'<input name="name" required maxlength="500"></label><button>'+tr("Save alias")+'</button></form>':"")+
+            table(["Spotify ID","Original artist name",...(canEdit?["Action"]:[])],aliases.map((r,i)=>[esc(r.id),esc(r.name),...(canEdit?['<button type="button" data-remove-alias="'+i+'">'+tr("Remove")+'</button>']:[])])));
+        // Bind after rendering, independently of the existing DEV-only annotations.
+        $("#research-results").innerHTML=html;
+        if(canEdit){
+            async function saveAliases(next){if(researchNotesBusy)return;researchNotesBusy=true;try{await api("artist-aliases",{method:"POST",body:JSON.stringify({artist_aliases:next})});if(ticket===run){multiSettings=null;await refresh();}}catch(e){if(ticket===run)$("#status").textContent=translateError(e);}finally{researchNotesBusy=false;}}
+            $("#artist-alias-form").onsubmit=e=>{e.preventDefault();const r=Object.fromEntries(new FormData(e.target));if(aliases.some(a=>a.id===r.id&&a.name===r.name))return;saveAliases([...aliases,r]);};
+            $("#research-results").querySelectorAll("[data-remove-alias]").forEach(b=>b.onclick=()=>saveAliases(aliases.filter((_,i)=>i!==Number(b.dataset.removeAlias))));
+        }
+        return;
+    }else if(tab==="quality"){
         const c=a.collection,h=a.history,rate=(n,total)=>fmt(n)+" / "+fmt(total)+(total?" ("+percent(n/total)+")":"");
         const fields=[["Spotify URI",c.spotify_uri],["Local URI",c.local_uri],["Metadata-only identity",c.fallback],["Artist metadata",c.artist],["Album metadata",c.album],["ISRC",c.isrc],["Album release date",c.release],["Playlist addition date",c.addition],["Known duration",c.duration]];
         const hist=[["Spotify URI",h.spotify_uri],["Local URI",h.local_uri],["Artist metadata",h.artist],["Album metadata",h.album],["Known shuffle flag",h.shuffle],["Known platform",h.platform],["Positive-duration events",h.positive]];
@@ -915,7 +938,7 @@ async function researchView(ticket){
         }
     }else if(tab==="playlist-diversity"){
         const pct=v=>v==null?"—":percent(v),num=v=>v==null?"—":fmt(v,2);
-        html=panel("Playlist diversity","Compare current music entries, including repeated entries. Artist credits are kept as exported; missing credits do not become a single artist.",stats([["Collections",fmt(a.collections)],["Entries",fmt(a.entries)],["Repeated entries",fmt(a.duplicates)],["Local URI",fmt(a.local)]]))+
+        html=panel("Playlist diversity","Compare current music entries, including repeated entries. Verified IDs group equivalent artist credits; missing credits remain unknown.",stats([["Collections",fmt(a.collections)],["Entries",fmt(a.entries)],["Repeated entries",fmt(a.duplicates)],["Local URI",fmt(a.local)]]))+
         panel("Playlist composition","Effective artist credits use the distribution of known-credit entries. Release decades describe album metadata, not original recording dates.",table(["Collection","Entries","Distinct observed identities","Duplicate entry share","Artist credits","Artist coverage","Effective identities","Normalized entropy","Top artist credit","Observed release decades","Release date coverage","Local URI"],a.rows.map(r=>[esc(r.name),fmt(r.entries),fmt(r.unique),pct(r.duplicate_share),fmt(r.artist_credits),pct(r.artist_coverage),num(r.effective_artists),num(r.evenness),r.top_artist?esc(r.top_artist.name)+" ("+pct(r.top_artist.share)+")":"—",fmt(r.decades),pct(r.release_coverage),fmt(r.local)])));
     }else if(concentration){
         const pct=v=>v==null?"—":percent(v),num=v=>v==null?"—":fmt(v,2),count=v=>v==null?"—":fmt(v);

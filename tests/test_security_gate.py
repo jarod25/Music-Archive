@@ -31,7 +31,7 @@ def test_residual_inventory_is_not_zero_risk():
 
 @pytest.mark.parametrize("severity,state", [
     ("Hgh", "fixed"), ("High ", "fixed"), ("severe", "fixed"),
-    ("High", "fixd"), ("High", ""), ("High", "fixed\n"), ("High", "unrecognized"),
+    ("High", "fixd"), ("High", " "), ("High", "fixed\n"), ("High", "unrecognized"),
 ])
 def test_security_gate_rejects_unrecognized_labels(severity, state):
     with pytest.raises(ValueError):
@@ -64,3 +64,39 @@ def test_security_inventory_escapes_scanner_controlled_log_text(tmp_path, capsys
     assert len(lines) == 3
     assert not any(line.startswith("::") for line in lines)
     assert "\\n::warning::injected" in lines[0]
+
+
+@pytest.mark.parametrize("versions", [[], None])
+def test_empty_fix_state_retains_findings_and_blocks_critical(versions):
+    rows = [match("Medium", ""), match("High", ""), match("Critical", "")]
+    for row in rows:
+        row["vulnerability"]["fix"]["versions"] = versions
+    counts, blocked, findings = inspect({"matches": rows})
+    assert counts == {"medium": 1, "high": 1, "critical": 1}
+    assert [row[1] for row in findings] == ["unknown"] * 3
+    assert blocked == [findings[2]]
+
+
+@pytest.mark.parametrize("state", ["", "unknown", "not-fixed", "wont-fix", "won't fix"])
+def test_explicit_fix_version_blocks_high_even_with_incomplete_state(state):
+    row = match("High", state)
+    row["vulnerability"]["fix"]["versions"] = ["1.2.3"]
+    counts, blocked, findings = inspect({"matches": [row]})
+    assert counts == {"high": 1}
+    assert blocked == findings
+
+
+def test_empty_fix_state_with_version_logs_and_exits(tmp_path, capsys):
+    import json
+    from scripts.check_vulnerabilities import main
+    row = match("High", "")
+    row["vulnerability"]["fix"]["versions"] = ["1.2.3"]
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps({"matches": [row]}), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main(path)
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert "Fix available:" in out and "1.2.3" in out
+    assert '"state": "unknown"' in out
+    assert "Blocking critical or fixable high findings: 1" in out

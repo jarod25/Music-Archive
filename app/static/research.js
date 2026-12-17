@@ -1,3 +1,4 @@
+import {artistKey} from "./identity-resolution.js";
 // Read-only evidence-based research. No network or mutation of source identities.
 import {localClock} from "./clock.js";
 import {playlistLabel} from "./playlist-name.js";
@@ -145,7 +146,7 @@ export function* archaeologyReducer(s={},bounded=true){
     const map=new Map();let first=null,last=null;
     for(let e=yield;e!==null;e=yield)if(e.ms>0&&music(e)){
         const at=Date.parse(e.ts);if(first===null)first=at;last=at;
-        const id=artistMode?e.artist:key(e);if(!id)continue;
+        const id=artistMode?artistKey(e):key(e);if(!id)continue;
         let r=map.get(id);if(!r){r={id,title:artistMode?e.artist:e.title,artist:artistMode?null:e.artist||null,first:at,last:at,plays:0,ms:0,gap:0,gap_end:null,returns:0};map.set(id,r);}
         const gap=at-r.last;if(gap>=days*DAY){r.returns++;if(gap>r.gap){r.gap=gap;r.gap_end=at;}}
         r.last=at;r.plays++;r.ms+=e.ms;
@@ -170,7 +171,7 @@ export function* timeMachineReducer(s={},normalized=false){
         if(d.slice(5)!==suffix)continue;
         let y=years.get(d);if(!y){y={day:d,events:0,positive:0,ms:0,artists:new Map(),tracks:new Map()};years.set(d,y);}
         y.events++;if(e.ms<=0)continue;y.positive++;y.ms+=e.ms;
-        for(const [map,id,title,artist] of [[y.artists,e.artist,e.artist,null],[y.tracks,key(e),e.title,e.artist||null]]){
+        for(const [map,id,title,artist] of [[y.artists,artistKey(e),e.artist,null],[y.tracks,key(e),e.title,e.artist||null]]){
             if(!id)continue;let r=map.get(id);if(!r){r={id,title,artist,ms:0,plays:0};map.set(id,r);}r.ms+=e.ms;r.plays++;
         }
     }

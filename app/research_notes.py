@@ -67,6 +67,18 @@ def validate_notes(value):
             fail()
         tag_keys.add(key)
         result["classifications"].append(dict(identity=identity,dimension=dimension,label=label,source=source))
+    aliases = value.get("artist_aliases", [])
+    if not isinstance(aliases, list) or len(aliases) > MAX_MANUAL_NOTES:
+        fail()
+    alias_keys = set()
+    for row in aliases:
+        if not isinstance(row, dict):
+            fail()
+        ident, name = row.get("id"), row.get("name")
+        if not isinstance(ident, str) or not re.fullmatch(r"spotify:artist:[A-Za-z0-9]{22}", ident) or not _text(name, 500) or not name.strip() or (ident, name) in alias_keys:
+            fail()
+        alias_keys.add((ident, name))
+        result.setdefault("artist_aliases", []).append(dict(id=ident, name=name))
     if len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > NOTE_BYTES:
         fail()
     return result

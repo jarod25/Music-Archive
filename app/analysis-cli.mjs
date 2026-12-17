@@ -1,3 +1,5 @@
+import {identityResolver} from "./static/identity-resolution.js";
+import {identityAudit} from "./static/spotify-identities.js";
 import {createInterface} from "node:readline";
 import {snapshotView} from "./static/snapshots.js";
 import {analysis,historyReducer,insightsReducer,entityReducer,rankingComparisonReducer,annualRankingReducer} from "./static/analytics.js";
@@ -36,11 +38,12 @@ async function calculate(){
     if(process.argv.includes("--ndjson")){
         const widths=new Map([["rows-v1",8],["rows-core-v1",5],["rows-album-v1",6],
             ["rows-date-uri-v1",3],["rows-date-artist-v1",3],["rows-artist-music-v1",4],
-            ["rows-quality-v1",7],["rows-insights-v1",7]]);
-        let header=null,reducer=null,previous=null,width=0;
+            ["rows-quality-v1",7],["rows-insights-v1",7],["identity-audit-v1",6]]);
+        let header=null,reducer=null,previous=null,width=0,audit=null,auditHistory=false,identity=null;
         function accept(data){
             if(!data||typeof data!=="object"||Array.isArray(data)||typeof data.ts!=="string")throw Error("Invalid history row");
             if(header.ordered){if(previous!==null&&data.ts<previous)throw Error("Unordered history");previous=data.ts;}
+            if(identity)data=identity.project(data);
             if(reducer)reducer.next(data);else header.events.push(data);
         }
         const lines=createInterface({input:process.stdin,crlfDelay:Infinity,terminal:false});
@@ -52,7 +55,21 @@ async function calculate(){
                     width=widths.get(header.event_encoding);
                     if(!width)throw Error("Unknown event encoding");
                 }
+                if(header.params.kind==="identity-audit"){if(header.event_encoding!=="identity-audit-v1")throw Error("Invalid identity audit encoding");audit=identityAudit();continue;}
+                identity=identityResolver(header.identity_catalog);
+                if(identity){header.params._identity=identity;header.playlists=identity.collections(header.playlists);}
                 reducer=reducerFor(header);if(reducer)reducer.next();else header.events=[];
+            }else if(audit){
+                // Explicit staging: all collection evidence precedes the history.
+                if(!Array.isArray(data)||data.length>256)throw Error("Invalid identity audit batch");
+                for(const r of data){
+                    if(!Array.isArray(r))throw Error("Invalid identity audit row");
+                    if(r[0]===true&&r.length===6&&!auditHistory){
+                        const [,uri,artist,album,artist_uris,album_uri]=r;audit.add({uri,artist,album,artist_uris,album_uri});
+                    }else if(r[0]===false&&r.length===5){
+                        const [,uri,artist,album,ms]=r;auditHistory=true;audit.observe({uri,artist,album,ms});
+                    }else throw Error("Invalid identity audit row");
+                }
             }else if(header.event_encoding!==undefined){
                 if(!Array.isArray(data)||data.length>256)throw Error("Invalid event batch");
                 for(const r of data){
@@ -71,6 +88,7 @@ async function calculate(){
             }else accept(data);
         }
         if(header===null)throw Error("Missing analysis header");
+        if(audit)return audit.result();
         if(reducer)return reducer.next(null).value;
         return header.params.kind==="snapshots"?snapshotView(header.snapshots,header.params,true,header.params._page_size):analysis(header.playlists,header.events,header.params,header.params.research_notes);
     }

@@ -1,3 +1,4 @@
+import {artistKey,albumKey} from "./identity-resolution.js";
 import {classifyPlatform} from "./platform.js";
 import {playlistLabel} from "./playlist-name.js";
 import {safeArtwork} from "./extras.js";
@@ -403,8 +404,8 @@ export function playlistDetail(p,q="",limit=100,offset=0,knownGrowth=null){
 export function stats(events,playlists=[],wrapped=[],savedAlbums=[],params={}){
     return aggregateStats(events,playlists,wrapped,savedAlbums,params,false);
 }
-export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true){
-    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory,chronological,calendarRefs);
+export function statsForMetrics(events,playlists=[],wrapped=[],savedAlbums=[],params={},reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true,identity=null){
+    return aggregateStats(events,playlists,wrapped,savedAlbums,params,true,reuseDay,normalized,knownLibrary,knownHistory,chronological,calendarRefs,identity);
 }
 // Bounded max-heap of the best k rows; comparator has exactly the old rank/tie semantics.
 function bestRows(values,compare,k=100){
@@ -441,7 +442,7 @@ export function libraryCounts(playlists){
     }
     return {playlists:playlistCount,library_tracks:tracks.size,local_tracks:locals.size,library_entries:entries};
 }
-function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true){
+function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDay=true,normalized=false,knownLibrary=null,knownHistory=null,chronological=false,calendarRefs=true,identity=null){
     const {year="all",tz="UTC",metric="ms",until="",since=""}=params;
     if(year!=="all"&&(!/^\d{1,4}$/.test(year)||Number(year)<1))throw Error("Invalid year");
     if(!["ms","plays"].includes(metric))throw Error("Invalid metric");
@@ -493,7 +494,7 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
     // A trusted ascending store can stop at the first out-of-range upper
     // bound, without allocating an index or changing the aggregation order.
     const upperBound=coarseEnd?coarseEnd+"T\uffff":"";
-    for(const r of events){
+    for(let r of events){
         if(!summary){
             if(!start||r.ts<start)start=r.ts;if(!end||r.ts>end)end=r.ts;
         }else{
@@ -513,9 +514,11 @@ function aggregateStats(events,playlists,wrapped,savedAlbums,params,both,reuseDa
         if(r.skipped!==null&&r.skipped!==undefined){known++;if(r.skipped)skips++;}
         if(r.ms<=0)continue;
         positive++;
+        if(identity)r=identity.project(r);
         const artist=r.artist||"Unknown artist",album=r.album||"Unknown album";
-        if(artist!==prevArtist||album!==prevAlbum){prevArtist=artist;prevAlbum=album;prevAlbumKey=JSON.stringify([artist,album]);}
-        add(artists,artist,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,prevAlbumKey,album,r.ms,artist);
+        const ak=artistKey(r)||"Unknown artist";
+        if(!r.album_id&&(ak!==prevArtist||album!==prevAlbum)){prevArtist=ak;prevAlbum=album;prevAlbumKey=albumKey(r);}
+        add(artists,ak,artist,r.ms);add(tracks,r.uri||JSON.stringify([artist,r.title]),r.title,r.ms,artist);add(albums,r.album_id||prevAlbumKey,album,r.ms,artist);
         let clock=previousClock||(direct?days:dayCache).get(day);
         if(!clock){
             const week=isoWeek(day),weekday=(new Date(day+"T00:00:00Z").getUTCDay()+6)%7,month=day.slice(0,7);
