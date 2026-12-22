@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Spotify Account Data
+
+- Import native account listening, playlists and modification operations, liked tracks, saved albums, followed artists, Wrapped, Sound Capsule and monthly search counts in DEV and owner/CLI.
+- Prefer extended history over overlapping minute-precision events; automatically replace provisional rows on later imports without changing extended event fingerprints. Preserve source provenance in SQLite and version 3 portable backups.
+- Add Research account data and playlist operation views, explicit import results, privacy allowlisting and synthetic regression/browser fixtures. See [the source contract](docs/spotify-account-data.md).
+
 ## Unreleased — MVP 0 identity resolution (phase 1)
 
 - Add a read-only Spotify ID evidence audit and candidate-only artist/album previews in DEV, owner and PROD. Preserve source names, fingerprints and existing analytics until the identity migration is complete.
