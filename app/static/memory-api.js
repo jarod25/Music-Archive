@@ -1,3 +1,4 @@
+import {accountKind,accountFolder,accountEvents,accountPlaylists,accountLibrary,accountWrapped,accountCapsule,accountSearch,operationsPage} from "./account-data.js";
 import {buildIdentityWire,identityResolver,IDENTITY_KINDS} from "./identity-resolution.js";
 import {validateWrappedDetails} from "./wrapped.js";
 import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./research-notes.js";
@@ -48,6 +49,74 @@ function historyOrder(kind){
     orderedIndex=rows;orderKind=kind;return kind==="chronology"?chronologicalView(rows):rows;
 }
 const versions=new Map(),wrappedDetails=new Map();
+let accountIds=new Set(),accountFacts=new Map(),extendedMin=null,extendedMax=null;
+function extendBounds(ts){
+    const m=ts.slice(0,16);
+    if(extendedMin===null||m<extendedMin)extendedMin=m;
+    if(extendedMax===null||m>extendedMax)extendedMax=m;
+}
+function covered(ts){const m=ts.slice(0,16);return extendedMin!==null&&m>=extendedMin&&m<=extendedMax;}
+function reconcileAccount(){
+    let removed=0;
+    for(const id of accountIds)if(covered(events.get(id).ts)){events.delete(id);accountIds.delete(id);removed++;}
+    if(removed){invalidateHistory();cache.clear();}
+    return removed;
+}
+function accountSummary(){
+    let ms=0;for(const id of accountIds)ms+=events.get(id).ms;
+    const out={supplemental_events:accountIds.size,supplemental_ms:ms,artists:[],wrapped:[],capsule:[],search:[]};
+    for(const [k,v] of [...accountFacts].sort(([a],[b])=>a.localeCompare(b))){
+        if(k==="artists"||k==="search")out[k]=v;
+        else if(k.startsWith("wrapped:"))out.wrapped.push(v);
+        else if(k.startsWith("capsule:"))out.capsule.push(v);
+    }
+    return out;
+}
+function storeAccountCollection(p){
+    const old=playlists.get(p.name);
+    // Keep previously imported CSV metadata for Liked tracks by exact URI.
+    if(old&&p.name==="liked"){
+        const prior=new Map(old.tracks.filter(t=>t.uri).map(t=>[t.uri,t]));
+        for(const t of p.tracks){const prev=prior.get(t.uri);if(prev)for(const k of ["duration","added","release_date","isrc","album_uri","artist_uris","artwork"])t[k]=prev[k]??null;}
+    }
+    p.id=old?.id??nextId++;
+    if(old?.display_name)p.display_name=old.display_name;
+    const history=versions.get(p.id)||[];
+    if(old&&!history.length)captureSnapshot(history,old.tracks,null);
+    captureSnapshot(history,p.tracks);versions.set(p.id,history);
+    const {history:ops,...collection}=p;
+    if(ops)accountFacts.set("playlist:"+p.id,ops);
+    playlists.set(p.name,collection);invalidateLibrary();
+}
+async function importAccount(name,kind,data,result){
+    if(kind==="music"){
+        const parsed=await accountEvents(data);let added=0,overlap=0,duplicates=0;
+        for(const r of parsed.events){
+            if(covered(r.ts)){overlap++;continue;}
+            if(events.has(r.id)){duplicates++;continue;}
+            events.set(r.id,{...r,title:pool.intern(r.title),artist:pool.intern(r.artist)});
+            accountIds.add(r.id);added++;
+        }
+        result.plays+=added;result.excluded+=parsed.excluded;result.duplicates+=duplicates;
+        result.account_overlap=(result.account_overlap||0)+overlap;
+        if(added)invalidateHistory();
+    }else if(kind==="playlists"){
+        const collections=await accountPlaylists(data);
+        for(const p of collections){storeAccountCollection(p);result.entries+=p.tracks.length;result.playlists++;}
+    }else if(kind==="library"){
+        const d=accountLibrary(data);storeAccountCollection({name:"liked",tracks:d.tracks});
+        const prior=new Map(albums.map(a=>[a.uri,a])),merged=new Map();
+        for(const a of d.albums)merged.set(a.uri,{...a,added:prior.get(a.uri)?.added??null});
+        albums=[...merged.values()];accountFacts.set("artists",d.artists);
+        result.entries+=d.tracks.length;result.saved_albums+=d.albums.length;
+    }else if(kind==="wrapped"){
+        const w=accountWrapped(data,Number(name.slice(-4)));
+        accountFacts.set("wrapped:"+w.year,w);wrapped.set(w.year,{year:w.year,minutes:w.minutes});
+    }else if(kind==="capsule"){
+        for(const r of accountCapsule(data))accountFacts.set("capsule:"+r.date,r);
+    }else if(kind==="search")accountFacts.set("search",accountSearch(data));
+    result.account_members=(result.account_members||0)+1;
+}
 const cache=boundedCache();let pool=metadataPool();
 // Only successful history members are remembered, in session memory only.
 // Exact byte identity uses the full digest, not a filename, CRC or file size.
@@ -62,8 +131,8 @@ function rememberHistory(key,summary){
     recentHistory.delete(key);recentHistory.set(key,summary);
     if(recentHistory.size>RECENT_HISTORY_LIMIT)recentHistory.delete(recentHistory.keys().next().value);
 }
-const snapshot=()=>({playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length||notes.artist_aliases?.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
-export function clearMemory(){recentHistory.clear();notes=emptyNotes();invalidateHistory();pool.clear();playlists.clear();invalidateLibrary();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
+const snapshot=()=>({...(accountIds.size||accountFacts.size?{account_data:{play_ids:[...accountIds],facts:[...accountFacts]}}:{}),playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length||notes.artist_aliases?.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
+export function clearMemory(){accountIds.clear();accountFacts.clear();extendedMin=extendedMax=null;recentHistory.clear();notes=emptyNotes();invalidateHistory();pool.clear();playlists.clear();invalidateLibrary();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
 async function importFile(filename,body,report){
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
@@ -86,6 +155,11 @@ async function importFile(filename,body,report){
                 result.entries+=p.tracks.length;if(name.toLowerCase()!=="liked")result.playlists++;
             }
         }else if(/\.json$/i.test(path)){
+            const account=accountKind(name);
+            if(account){
+                await importAccount(name,account,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),result);
+                accepted++;cache.clear();return;
+            }
             const key=await historyMemberKey(bytes),seen=key===null?null:recentHistory.get(key);
             const progress=p=>report({...p,entry,totalEntries,name:basename(path)});
             if(seen){
@@ -101,7 +175,14 @@ async function importFile(filename,body,report){
             }
             const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
             const parsed=await collectHistory(input,events,progress,pool.intern,budget.nativeLimit,true,true,{compactRows:true,batchSize:budget.batchSize});
-            if(parsed.staged.size){invalidateHistory();events.commitStaged(parsed.staged,progress);}
+            if(parsed.staged.size){
+                invalidateHistory();
+                // commitStaged may take ownership of its input; observe bounds first.
+                for(const e of parsed.staged.values())extendBounds(e.ts);
+                events.commitStaged(parsed.staged,progress);
+                const replaced=reconcileAccount();
+                if(replaced)result.account_replaced=(result.account_replaced||0)+replaced;
+            }
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
             rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded});
@@ -112,7 +193,11 @@ async function importFile(filename,body,report){
         accepted++;cache.clear();
     }
     if(/\.zip$/i.test(filename)){
-        const entries=zipEntries(new Uint8Array(await blob.arrayBuffer())),reader=zipLookahead(entries,{enabled:budget.zipAhead});
+        const all=zipEntries(new Uint8Array(await blob.arrayBuffer()));
+        // Skip non-allowlisted account payloads before even decompressing them.
+        const entries=all.filter(entry=>!accountFolder(entry.name)||(/\.json$/i.test(entry.name)&&accountKind(basename(entry.name).replace(/\.[^.]*$/,""))));
+        if(all.length!==entries.length)result.account_ignored=all.length-entries.length;
+        const reader=zipLookahead(entries,{enabled:budget.zipAhead});
         for(const [i,entry] of entries.entries()){
             report({stage:"entry",entry:i+1,totalEntries:entries.length,name:basename(entry.name)});
             try{await process(entry.name,await reader.take(i),i+1,entries.length);}catch(e){result.warnings.push(basename(entry.name)+": "+e.message);}
@@ -185,7 +270,7 @@ export function createWarmTask(path,hints={}){
 export async function memoryApi(path,options={},report=()=>{}){
     const [route,search=""]=path.split("?"),p=new URLSearchParams(search);
     if(route==="demo"&&options.method==="POST"){
-        if(playlists.size||events.size||wrapped.size||wrappedDetails.size||albums.length||notes.eras.length||notes.reviews.length||notes.classifications.length||notes.artist_aliases?.length)throw Error("Clear the current session before loading demo data.");
+        if(accountFacts.size||playlists.size||events.size||wrapped.size||wrappedDetails.size||albums.length||notes.eras.length||notes.reviews.length||notes.classifications.length||notes.artist_aliases?.length)throw Error("Clear the current session before loading demo data.");
         const names=["Northern Signals","Juniper Echo","Static Hours","Glass Horizon","Copper Pines","Midnight Atlas"],records=[];
         for(let y=2022;y<=2024;y++)for(let m=0;m<12;m++)for(let i=0;i<60;i++){
             const artist=(i+y+m*2)%names.length,track=(i*7+m+y)%48;
@@ -234,6 +319,12 @@ export async function memoryApi(path,options={},report=()=>{}){
         const v=validateWrappedDetails(JSON.parse(options.body));wrappedDetails.set(v.year,v);cache.clear();return {ok:true};
     }
     if(route==="wrapped-details")return [...wrappedDetails.values()].sort((a,b)=>a.year-b.year);
+    if(route==="account-data")return accountSummary();
+    if(/^playlists\/\d+\/operations$/.test(route)){
+        const pid=Number(route.split("/")[1]);
+        if(![...playlists.values()].some(x=>x.id===pid))throw Error("Playlist not found");
+        return operationsPage(accountFacts.get("playlist:"+pid)||[],Number(p.get("offset")||0));
+    }
     if(route==="playlists")return collectionSummaryCache.getOrCompute("summary",()=>playlistSummary([...playlists.values()]));
     if(/^playlists\/\d+\/label$/.test(route)&&options.method==="POST"){
         const id=Number(route.split("/")[1]),p=[...playlists.values()].find(x=>x.id===id);
@@ -307,6 +398,9 @@ export async function memoryApi(path,options={},report=()=>{}){
     if(route==="restore"&&options.method==="POST"){
         const restoredPool=metadataPool(),s=await validateBackup(options.body,{asMap:true,intern:restoredPool.intern,eventStore:new CompactEventStore()});
         clearMemory();pool=restoredPool;events=s.events;notes=s.research_notes||emptyNotes();
+        if(s.account_data){accountIds=s.account_data.ids;accountFacts=s.account_data.facts;}
+        for(const e of events.values())if(!accountIds.size||!accountIds.has(e.id))extendBounds(e.ts);
+        reconcileAccount();
         for(const x of s.playlists){playlists.set(x.name,x);nextId=Math.max(nextId,x.id+1);}
         for(const w of s.wrapped)wrapped.set(w.year,w);for(const w of s.wrapped_details||[])wrappedDetails.set(w.year,w);albums=s.albums;for(const h of s.snapshots||[])versions.set(h.playlist_id,h.versions);
         return {ok:true};

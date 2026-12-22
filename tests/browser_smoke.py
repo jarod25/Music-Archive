@@ -314,6 +314,36 @@ def main():
             page.goto(base + "/#imports")
             page.get_by_role("button", name="Delete local data").click()
             expect(page.locator("#status")).to_contain_text("Local data deleted.")
+            # Native Spotify Account Data: real worker ZIP import, research,
+            # Wrapped and removed playlist entries. No private query is rendered.
+            synthetic=io.BytesIO()
+            item={"track":{"trackUri":"spotify:track:"+"A"*22,"trackName":"Native song","artistName":"Native artist","albumName":"Native album"},"addedDate":"2026-01-02"}
+            with zipfile.ZipFile(synthetic,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                for name, value in {
+                    "StreamingHistory_music_0.json":[{"endTime":"2026-01-02 00:01","msPlayed":120000,"artistName":"Native artist","trackName":"Native song"}],
+                    "Playlist1.json":{"playlists":[{"name":"Native playlist","items":[item],"history":[{"timestamp":"2026-01-02T00:00Z","operations":[{"kind":"remove","items":[item]}]}]}]},
+                    "Wrapped2025.json":{"yearlyMetrics":{"totalMsListened":200000}},
+                    "YourSoundCapsule.json":{"stats":[{"date":"2026-01-01","streamCount":2,"secondsPlayed":200}]},
+                    "SearchQueries.json":[{"searchTime":"2026-01-01T00:00:00Z[UTC]","searchQuery":"PRIVATE_QUERY"}]
+                }.items():
+                    z.writestr("Spotify Account Data/"+name,json.dumps(value))
+            page.locator("#files").set_input_files({"name":"account.zip","mimeType":"application/zip","buffer":synthetic.getvalue()})
+            page.get_by_role("button",name="Import selected files").click()
+            expect(page.locator("#status")).to_contain_text("5 Account Data files imported")
+            page.goto(base+"/#research")
+            page.get_by_role("button",name="Spotify Account Data",exact=True).click()
+            expect(page.get_by_text("Provisional listening events",exact=True)).to_be_visible()
+            expect(page.locator("#content")).not_to_contain_text("PRIVATE_QUERY")
+            page.goto(base+"/#wrapped")
+            expect(page.get_by_text("Exact exported minutes",exact=True)).to_be_visible()
+            page.goto(base+"/#playlists")
+            page.get_by_role("button",name="Collections",exact=True).click()
+            page.locator("#playlistgrid [data-pid]").filter(has_text="Native playlist").click()
+            page.locator("#spotify-ops").click()
+            expect(page.locator("#spotify-operation-content")).to_contain_text("Native song")
+            page.goto(base+"/#imports")
+            page.get_by_role("button",name="Delete local data").click()
+            expect(page.locator("#status")).to_contain_text("Local data deleted.")
             page.get_by_role("button", name="Load fictional demo").click()
             expect(page.locator("#demo-banner")).to_be_visible()
             expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()

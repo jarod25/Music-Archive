@@ -1,3 +1,4 @@
+import {validateAccountState} from "./account-data.js";
 import {CompactEventStore,packDigest} from "./event-store.js";
 import {validateWrappedDetails} from "./wrapped.js";
 import {platformCategories} from "./platform.js";
@@ -19,7 +20,7 @@ const pick=(x,keys)=>Object.fromEntries(keys.map(k=>[k,x[k]??null]));
 const arrayKeys=new Set(["playlists","events","wrapped","albums","snapshots","wrapped_details"]);
 // Shared token generator; never stringify the complete event collection.
 function* backupTokens(s){
-    const data={format:FORMAT,version:VERSION,created_at:new Date().toISOString(),...s};
+    const data={format:FORMAT,version:s.account_data?3:VERSION,created_at:new Date().toISOString(),...s};
     yield "{";let firstKey=true;
     for(const [key,value] of Object.entries(data)){
         if(value===undefined)continue;
@@ -130,11 +131,15 @@ export async function validateBackup(body,{asMap=false,intern=v=>v,eventStore=ne
         await readBackupObject(stream,arrayKeys,key=>present.add(key),(key,row)=>handlers[key](row),(key,value)=>{
             if(arrayKeys.has(key)){if(key!=="wrapped_details"||value!==null)fail();}
             else if(key==="research_notes")metadata.research_notes=validateNotes(value);
+            else if(key==="account_data")metadata.account_data=value;
             else if(key==="format"||key==="version")metadata[key]=value;
         },gzip?MAX_EXPANDED:MAX);
     }catch{fail();}
-    if(metadata.format!==FORMAT||![1,VERSION].includes(metadata.version)||!["playlists","events","wrapped","albums"].every(k=>present.has(k)))fail();
+    if(metadata.format!==FORMAT||![1,VERSION,3].includes(metadata.version)||!["playlists","events","wrapped","albums"].every(k=>present.has(k)))fail();
     const byId=new Map(playlists.map(p=>[p.id,p]));
     for(const h of history){if(!byId.has(h.playlist_id)||h.versions.length&&!sameSequence(h.versions.at(-1).tracks,byId.get(h.playlist_id).tracks))fail();}
-    return {playlists,events:asMap?eventMap:[...eventMap.values()],wrapped,albums,snapshots:history,...(wrapped_details.length?{wrapped_details}:{}),...(metadata.research_notes?{research_notes:metadata.research_notes}:{})};
+    if(metadata.version===3&&!metadata.account_data||metadata.account_data&&metadata.version!==3)fail();
+    let account_data;
+    try{if(metadata.account_data)account_data=validateAccountState(metadata.account_data,eventMap,ids);}catch{fail();}
+    return {...(account_data?{account_data}:{}),playlists,events:asMap?eventMap:[...eventMap.values()],wrapped,albums,snapshots:history,...(wrapped_details.length?{wrapped_details}:{}),...(metadata.research_notes?{research_notes:metadata.research_notes}:{})};
 }
