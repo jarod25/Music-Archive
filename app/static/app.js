@@ -588,17 +588,33 @@ async function showRetention(ticket,pid,mode,offset){
         $("#retention-prev").onclick=()=>showRetention(ticket,pid,mode,Math.max(0,offset-50));$("#retention-next").onclick=()=>showRetention(ticket,pid,mode,offset+50);
     }catch(e){if(ticket===run&&target.isConnected&&target.dataset.seq===String(seq))target.textContent=translateError(e);}
 }
+async function showSpotifyOperations(ticket,pid,offset=0){
+    const target=$("#spotify-operation-content");if(!target)return;
+    target.innerHTML=loading();
+    try{
+        const a=await api("playlists/"+pid+"/operations?offset="+offset);
+        if(ticket!==run||!target.isConnected)return;
+        const kinds={add:"Added",remove:"Removed",update_list_attributes:"Attributes changed"};
+        target.innerHTML=panel("Spotify playlist operations","Actual exported operations, not reconstructed playlist snapshots. Completeness and past ordering are not guaranteed.",
+            stat("Added occurrences",fmt(a.counts.add))+stat("Removed occurrences",fmt(a.counts.remove))+stat("Attribute changes",fmt(a.counts.update_list_attributes))+
+            (a.total?table(["Date (UTC)","Operation","Track"],a.rows.map(r=>[esc(r.ts.slice(0,16).replace("T"," ")),tr(kinds[r.kind]),r.item?esc(r.item.title)+'<small>'+esc(r.item.artist)+'</small>':esc(r.attributes.join(", "))])):empty("No Spotify playlist operations imported."))+
+            '<div class="toolbar"><button id="ops-prev" '+(offset?"":"disabled")+'>'+tr("Previous")+'</button><span>'+fmt(a.total?offset+1:0)+'–'+fmt(Math.min(offset+100,a.total))+' / '+fmt(a.total)+'</span><button id="ops-next" '+(offset+100<a.total?"":"disabled")+'>'+tr("Next")+'</button></div>');
+        $("#ops-prev").onclick=()=>showSpotifyOperations(ticket,pid,Math.max(0,offset-100));
+        $("#ops-next").onclick=()=>showSpotifyOperations(ticket,pid,offset+100);
+    }catch(e){if(ticket===run&&target.isConnected)target.textContent=translateError(e);}
+}
 async function detail(ticket){
     const d=await api("playlists/"+activePlaylist+"?q="+encodeURIComponent(query)+"&offset="+offset+"&limit=100");if(ticket!==run)return;
     let cumulative=0;
     const rename=localMode?'<form id="playlist-label" class="toolbar"><label>'+tr("Playlist display name")+' <input name="label" maxlength="250" value="'+esc(playlistLabel(d.playlist))+'"></label><button>'+tr("Save name")+'</button><button type="button" id="reset-label">'+tr("Reset name")+'</button></form><p>'+tr("Original import name")+': '+esc(d.playlist.name)+'</p>':"";
     root.innerHTML='<button class="text-button" id="back">← '+tr("All playlists")+'</button>'+
-        panel(playlistLabel(d.playlist),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button> <button id="snapshot-open" class="text-button">'+tr("Playlist history")+' →</button>'+rename,"",true)+
-        '<div id="snapshot-content" aria-live="polite"></div>'+panel("Playlist growth","Reconstructed from surviving tracks with known addition dates; removed tracks are not represented.",line(d.growth.map(x=>({name:x.month,value:cumulative+=x.count})),"tracks"))+
+        panel(playlistLabel(d.playlist),"",'<div class="stat-row"><span>'+tr("Track list")+'</span><strong>'+tr("{n} results",{n:fmt(d.total)})+'</strong></div><button id="compare-this" class="text-button">'+tr("Compare this playlist")+' →</button> <button id="snapshot-open" class="text-button">'+tr("Playlist history")+' →</button> <button id="spotify-ops" class="text-button">'+tr("Spotify playlist operations")+' →</button>'+rename,"",true)+
+        '<div id="snapshot-content" aria-live="polite"></div><div id="spotify-operation-content" aria-live="polite"></div>'+panel("Playlist growth","Reconstructed from surviving tracks with known addition dates; removed tracks are not represented.",line(d.growth.map(x=>({name:x.month,value:cumulative+=x.count})),"tracks"))+
         panel("Track list","",'<form id="searchtracks" class="toolbar"><input name="q" value="'+esc(query)+'" placeholder="'+tr("Track or artist")+'" aria-label="'+tr("Track or artist")+'"><button>'+tr("Search")+'</button></form>'+
-        table(["#","Track","Added (UTC)","Track duration"],d.tracks.map(x=>[fmt(x.position+1),((!x.uri||x.uri.startsWith("spotify:track:")||x.uri.startsWith("spotify:local:"))?'<button class="rank-entity" data-library-track="'+esc(JSON.stringify(["tracks",x.uri||JSON.stringify([x.artist||"Unknown artist",x.title])]))+'" data-track-title="'+esc(x.title)+'">'+esc(x.title)+'</button>':'<span class="track-name">'+esc(x.title)+'</span>')+'<small>'+esc(x.artist)+'</small>',esc(x.added?.slice(0,10)||"—"),Math.floor(x.duration/60000)+":"+String(Math.floor(x.duration/1000)%60).padStart(2,"0")]))+
+        table(["#","Track","Added (UTC)","Track duration"],d.tracks.map(x=>[fmt(x.position+1),((!x.uri||x.uri.startsWith("spotify:track:")||x.uri.startsWith("spotify:local:"))?'<button class="rank-entity" data-library-track="'+esc(JSON.stringify(["tracks",x.uri||JSON.stringify([x.artist||"Unknown artist",x.title])]))+'" data-track-title="'+esc(x.title)+'">'+esc(x.title)+'</button>':'<span class="track-name">'+esc(x.title)+'</span>')+'<small>'+esc(x.artist)+'</small>',esc(x.added?.slice(0,10)||"—"),x.duration>0?Math.floor(x.duration/60000)+":"+String(Math.floor(x.duration/1000)%60).padStart(2,"0"):"—"]))+
         '<div class="toolbar" style="margin-top:16px;margin-bottom:0"><button id="prev" '+(offset===0?"disabled":"")+'>'+tr("Previous")+'</button><small>'+fmt(Math.min(offset+1,d.total))+'–'+fmt(Math.min(offset+100,d.total))+' / '+fmt(d.total)+'</small><button id="next" '+(offset+100>=d.total?"disabled":"")+'>'+tr("Next")+'</button></div>');
     $("#snapshot-open").onclick=()=>showSnapshots(ticket);
+    $("#spotify-ops").onclick=()=>showSpotifyOperations(ticket,activePlaylist);
     $("#back").onclick=()=>{activePlaylist=null;refresh();};$("#compare-this").onclick=()=>{compareA=String(activePlaylist);activePlaylist=null;libraryTab="compare";compareOffset=0;refresh();};$("#prev").onclick=()=>{offset=Math.max(0,offset-100);refresh();};$("#next").onclick=()=>{offset+=100;refresh();};
     $("#searchtracks").onsubmit=e=>{e.preventDefault();query=new FormData(e.target).get("q");offset=0;refresh();};
     if(localMode){
@@ -648,15 +664,24 @@ async function searchArchive(ticket){
 let pendingPlaylist=null,pendingEvolution=null;
 let selectedWrappedYear="";
 async function wrappedView(ticket){
-    const [totals,details]=await Promise.all([api("wrapped"),api("wrapped-details")]);if(ticket!==run)return;
+    const [totals,details,account]=await Promise.all([api("wrapped"),api("wrapped-details"),api("account-data")]);if(ticket!==run)return;
     const years=[...new Set([...totals,...details].map(x=>x.year))].sort((a,b)=>b-a);
     const y=Number(selectedWrappedYear)||years[0]||new Date().getFullYear(),w=details.find(x=>x.year===y)||{},minutes=totals.find(x=>x.year===y)?.minutes;
+    const native=account.wrapped.find(x=>x.year===y);
+    const nativePanel=native?panel("Spotify Wrapped export","Official export ranks use Spotify URIs when names are not provided. They remain separate from calculated statistics.",
+        stat("Exact exported minutes",new Intl.NumberFormat(locale(),{maximumFractionDigits:3}).format(native.ms/60000))+
+        stat("Unique artists",native.unique_artists==null?"—":fmt(native.unique_artists))+stat("Unique tracks",native.unique_tracks==null?"—":fmt(native.unique_tracks))+
+        stat("Top fan percentile",native.percentile==null?"—":fmt(native.percentile,6))+
+        table(["Rank","Artists"],native.top_artists.map((u,i)=>[fmt(i+1),esc(account.artists.find(a=>a.uri===u)?.name||u)]))+
+        table(["Rank","Tracks","Streams","Time listened"],native.top_tracks.map((r,i)=>[fmt(i+1),esc(r.uri),r.count==null?"—":fmt(r.count),r.ms==null?"—":hours(r.ms)]))+
+        table(["Rank","Albums"],native.top_albums.map((u,i)=>[fmt(i+1),esc(u)]))+
+        table(["Rank","Genre"],native.top_genres.map((g,i)=>[fmt(i+1),esc(g)]))):"";
     const categories=[["artists","Artists"],["tracks","Tracks"],["albums","Albums"]];
     const show=categories.filter(([k])=>w[k]?.length).map(([k,label])=>panel(label,"",table(["Rank","Name","Artist"],w[k].map((r,i)=>[fmt(i+1),esc(r.name),esc(r.artist)])))).join("");
     const controls='<form id="wrapped-year-form" class="toolbar"><label>'+tr("Year")+' <input type="number" min="1" max="9999" name="year" required value="'+y+'"></label><button>'+tr("Apply")+'</button></form><div class="toolbar">'+years.map(v=>'<button data-wrapped-year="'+v+'" '+(v===y?'aria-current="true"':"")+'>'+v+'</button>').join("")+'</div>';
     const edit=production?"":panel("Edit official rankings","Enter only ranks actually shown by Spotify, in order. One entry per line; optionally separate track or album and artist with a tab. Blank lists mean no saved ranks.",
         '<form id="wrapped-detail-form" data-year="'+y+'">'+categories.map(([k,label])=>'<label class="wrapped-field">'+tr(label)+'<textarea name="'+k+'" rows="5" maxlength="7000">'+esc((w[k]||[]).map(r=>r.name+(r.artist?"\t"+r.artist:"")).join("\n"))+'</textarea></label>').join("")+'<button class="primary">'+tr("Save official rankings")+'</button></form><p>'+tr("Official minutes can be edited in Import data.")+'</p>');
-    root.innerHTML=panel("Official Wrapped archive","Manually transcribed official figures; never merged into calculated listening statistics.",controls+stat("Year",y)+stat("Minutes listened",minutes==null?"—":fmt(minutes)))+(show||empty("No saved official rankings for this year."))+edit;
+    root.innerHTML=panel("Official Wrapped archive","Official imported or manually transcribed figures; never merged into calculated listening statistics.",controls+stat("Year",y)+stat("Minutes listened",minutes==null?"—":fmt(minutes)))+nativePanel+(show||(!native?empty("No saved official rankings for this year."):""))+edit;
     const changeYear=value=>{selectedWrappedYear=value;root.innerHTML=loading();refresh();};
     $("#wrapped-year-form").onsubmit=e=>{e.preventDefault();changeYear(new FormData(e.target).get("year"));};
     root.querySelectorAll("[data-wrapped-year]").forEach(b=>b.onclick=()=>changeYear(b.dataset.wrappedYear));
@@ -726,8 +751,8 @@ function startImportClock(initialPhase){
     return {bar,label,phase,duration,stop(){clearInterval(timer);progress.hidden=true;bar.removeAttribute("value");}};
 }
 function imports(){
-    root.innerHTML=(localMode?panel("Explore with demo data","Fictional listening history and playlists. Only available in an empty session.",'<button id="load-demo" '+(demoActive?"disabled":"")+' >'+tr("Load fictional demo")+'</button>'):"")+panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
-        panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Changed playlists with the same filename retain a new historical version.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
+    root.innerHTML=(localMode?panel("Explore with demo data","Fictional listening history and playlists. Only available in an empty session.",'<button id="load-demo" '+(demoActive?"disabled":"")+' >'+tr("Load fictional demo")+'</button>'):"")+panel("Choose your source","",'<div class="source-grid"><div class="source"><h3>'+tr("Spotify Extended Streaming History")+'</h3><p>'+tr("Full listening history (JSON or ZIP). Request it from Spotify privacy settings.")+'</p><a class="text-button" href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">'+tr("Request Spotify data")+' ↗</a></div><div class="source"><h3>'+tr("Spotify Account Data")+'</h3><p>'+tr("Native playlists, library, Wrapped and minute-precision listening. Extended history takes precedence over overlapping dates.")+'</p></div><div class="source"><h3>'+tr("Exportify playlists")+'</h3><p>'+tr("Export individual playlists as CSV or all playlists as a ZIP archive.")+'</p><a class="text-button" href="https://exportify.app/" target="_blank" rel="noopener noreferrer">'+tr("Open Exportify")+' ↗</a></div></div>')+
+        panel("Import archives","Select CSV, JSON or ZIP files. You can import several files at once.",'<form id="upload" class="upload"><div class="file-picker"><input type="file" id="files" accept=".csv,.json,.zip" multiple required><label class="button" for="files">'+tr("Choose files")+'</label><span id="filecount">'+tr("No file selected")+'</span></div><p>'+tr("Identical listening events are deduplicated. Account Data events inside the observed Extended History date range are excluded; minute-precision events have no Spotify track URI.")+'</p><button class="primary">'+tr("Import selected files")+'</button></form>')+
         panel("Wrapped archive","Optional official minutes",'<form id="wrapped" class="toolbar"><input name="year" type="number" min="1000" max="9999" placeholder="'+tr("Year")+'" aria-label="'+tr("Year")+'" required><input name="minutes" type="number" min="0" max="600000" placeholder="'+tr("Minutes")+'" aria-label="'+tr("Minutes")+'" required><button>'+tr("Save")+'</button></form>'+bars(wrappedSeries()))+
         panel("Privacy",localMode?"Temporary demo":"Private administration",'<p>'+tr(localMode?"Files are processed in memory only. Reloading, closing or leaving the page discards all imported data. Only language and accent preferences are remembered.":"Files are imported into your private working archive. Review the changes before publishing them.")+'</p>'+(localMode?'<button style="margin-top:14px" id="clear-local">'+tr("Delete local data")+'</button>':""))+(localMode?panel("Backup & restore","Optional manual backup file. Nothing is saved automatically.",'<div class="toolbar"><button id="backup">'+tr("Download backup")+'</button><button id="backup-gzip">'+tr("Download compressed backup")+'</button><button id="restore-trigger">'+tr("Restore backup")+'</button><input type="file" id="restore-file" accept=".json,.gz,application/gzip" hidden></div><p>'+tr("Restoring replaces the current temporary session. A downloaded backup is a personal file on your device.")+'</p>'):"");
     if(!localMode&&!production){
@@ -802,7 +827,7 @@ function imports(){
         try{
             for(const [i,file] of files.entries()){
                 show(i,file);$("#status").textContent=t("Importing {file}…",{file:file.name});
-                try{const r=await api("import?filename="+encodeURIComponent(file.name),{method:"POST",body:file},p=>show(i,file,p));messages.push(t("{file}: {entries} entries, {plays} new events, {excluded} excluded, {albums} saved albums",{file:file.name,entries:fmt(r.entries),plays:fmt(r.plays),excluded:fmt(r.excluded),albums:fmt(r.saved_albums)})+(Number.isInteger(r.duplicates)?" · "+t("{n} duplicate events",{n:fmt(r.duplicates)}):""),...r.warnings);}
+                try{const r=await api("import?filename="+encodeURIComponent(file.name),{method:"POST",body:file},p=>show(i,file,p));messages.push(t("{file}: {entries} entries, {plays} new events, {excluded} excluded, {albums} saved albums",{file:file.name,entries:fmt(r.entries),plays:fmt(r.plays),excluded:fmt(r.excluded),albums:fmt(r.saved_albums)})+(Number.isInteger(r.duplicates)?" · "+t("{n} duplicate events",{n:fmt(r.duplicates)}):""),...(r.account_overlap?[t("{n} Account Data events covered by extended history",{n:fmt(r.account_overlap)})]:[]),...(r.account_replaced?[t("{n} provisional events replaced by extended history",{n:fmt(r.account_replaced)})]:[]),...(r.account_ignored?[t("{n} non-music or private files ignored",{n:fmt(r.account_ignored)})]:[]),...(r.account_members?[t("{n} Account Data files imported",{n:fmt(r.account_members)})]:[]),...r.warnings);}
                 catch(err){messages.push(file.name+": "+t("Import failed")+" — "+translateError(err));}
             }
             clock.phase("Refreshing dashboard…");
@@ -813,7 +838,7 @@ function imports(){
 }
 
 let researchTab="quality",researchId="",researchMode="",researchQuery="",researchOffset=0,researchDays="180",researchType="tracks",researchDay="",researchZone="UTC",researchProfileType="";
-const researchTabs=[["quality","Data quality"],["identity-audit","Spotify identity audit"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
+const researchTabs=[["quality","Data quality"],["account-data","Spotify Account Data"],["identity-audit","Spotify identity audit"],["collection-listening","Collection vs listening"],["genealogy","Playlist genealogy"],["track-candidates","Track identities"],["archaeology","Musical archaeology"],["time-machine","Time machine"],["musical-eras","Musical eras"],["musical-dna","Musical DNA"],["musical-chaos","Musical chaos"],["classifications","Music classifications"],["lifecycle","Listening lifecycle"],["concentration","Listening concentration"],["playlist-diversity","Playlist diversity"]];
 const researchModes={
     "collection-listening":[["unobserved","Not observed in history"],["matched","Observed in history"],["outside","Outside collection"]],
     genealogy:[["shared","Shared tracks"],["exclusive","Exclusive tracks"]],
@@ -830,6 +855,18 @@ const reviewLabels={"same-recording":"Owner: same recording","different-recordin
 let researchNotesBusy=false;
 const researchMeter=(label,value)=>'<div class="research-meter"><span>'+tr(label)+'</span><meter min="0" max="1" value="'+value+'" aria-label="'+tr(label)+'"></meter><strong>'+percent(value)+'</strong></div>';
 async function researchView(ticket){
+    if(researchTab==="account-data"){
+        const a=await api("account-data");if(ticket!==run)return;
+        root.innerHTML=toggle("research-tabs",researchTabs,researchTab)+
+            panel("Spotify Account Data","Minute-precision history is provisional. Extended History takes precedence throughout its observed range. Missing metadata is not inferred.",
+                stat("Provisional listening events",fmt(a.supplemental_events))+stat("Time listened",hours(a.supplemental_ms)))+
+            panel("Followed artists","Artists in the exported library, separate from listening rankings.",table(["Artist","Spotify URI"],a.artists.map(r=>[esc(r.name),esc(r.uri)])))+
+            panel("Spotify Sound Capsule","Official weekly observations; not added to calculated listening totals.",table(["Date (UTC)","Streams","Time listened"],a.capsule.map(r=>[esc(r.date),fmt(r.streams),hours(r.seconds*1000)]))+
+                a.capsule.slice().reverse().map(r=>'<details><summary>'+esc(r.date)+'</summary>'+[["top_artists","Artists"],["top_tracks","Tracks"],["top_genres","Genres"]].filter(([k])=>r[k]?.length).map(([k,title])=>'<h3>'+tr(title)+'</h3>'+table(["Rank","Name","Streams","Time listened"],r[k].map((x,i)=>[fmt(i+1),esc(x.name),x.streams==null?"—":fmt(x.streams),x.seconds==null?"—":hours(x.seconds*1000)]))).join("")+'</details>').join(""))+
+            panel("Spotify searches","Monthly counts only. Search terms and personal account fields are never retained.",table(["Month","Searches"],a.search.map(r=>[esc(r.month),fmt(r.count)])));
+        bindToggle("research-tabs",v=>{researchTab=v;researchId="";researchMode="";researchQuery="";researchProfileType="";researchOffset=0;refresh();});
+        return;
+    }
     const tab=researchTab,profile=["musical-eras","musical-dna"].includes(tab),chaos=tab==="musical-chaos",classification=tab==="classifications",lifecycle=tab==="lifecycle",concentration=tab==="concentration",orderedView=chaos||classification||lifecycle||concentration;
     const modes=researchModes[tab]||[];
     if(modes.length&&!modes.some(([v])=>v===researchMode))researchMode=modes[0][0];
