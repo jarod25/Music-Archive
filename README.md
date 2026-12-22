@@ -11,6 +11,7 @@ Explore your own music history, from your first stream to your latest playlist. 
 
 - Import Exportify playlist CSV files, including ZIP archives with multiple CSVs.
 - Import Spotify Extended Streaming History JSON files or ZIP archives.
+- Import native Spotify Account Data: provisional listening, playlists and exported operations, liked tracks, saved albums, followed artists, Wrapped, Sound Capsule and monthly search counts.
 - Merge overlapping history exports by event fingerprint; retain changed playlist sequences by source filename.
 - Browse top tracks, artists and albums by actual time or positive-duration event count.
 - Explore annual/monthly listening, daily/weekly/monthly/yearly records, skip rate and weekly heatmaps.
@@ -96,7 +97,7 @@ Availability depends on Exportify and Spotify API changes. Exportify source: [wa
 3. Confirm the request if required and download the archive when Spotify makes it available.
 4. Import the ZIP or the individual extended-history JSON files.
 
-The export may take time. Its last timestamp determines the actual coverage. See [Understanding my data](https://support.spotify.com/article/understanding-my-data/). The ordinary account-data export is not yet supported as a listening-history source.
+The export may take time. Its last timestamp determines the actual coverage. See [Understanding my data](https://support.spotify.com/article/understanding-my-data/). The ordinary Account Data export is supported as a separate, provisional source; see [Spotify Account Data import](docs/spotify-account-data.md).
 
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
 
