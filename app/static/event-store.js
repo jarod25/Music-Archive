@@ -273,6 +273,13 @@ export class CompactEventStore{
         notify("commit",total);
         return this;
     }
+    // Only the default DEV backend removes superseded minute-precision events.
+    delete(id){
+        if(this.#segmented)throw Error("Removal is not supported by diagnostic stores");
+        const removed=this.#rows.delete(packDigest(id));
+        if(removed){this.#chronological=false;if(!this.#rows.size)this.clear();}
+        return removed;
+    }
     values(){return this.#rows.values();}
     clear(){this.#rows.clear();this.#chronological=true;this.#last=null;}
 }
