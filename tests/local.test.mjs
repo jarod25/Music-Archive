@@ -2972,3 +2972,61 @@ test("DEV alias updates invalidate derived results and survive a raw backup roun
         assert.equal((await memoryApi("stats")).total_ms,200);
     }finally{clearMemory();}
 });
+
+test("Spotify Account Data: minute provenance, order-independent reconciliation and backup",async()=>{
+    const {memoryApi,clearMemory}=await import("../app/static/memory-api.js");
+    const file=(name,data)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([JSON.stringify(data)])});
+    const a=(endTime,msPlayed)=>({endTime,msPlayed,artistName:"Artist",trackName:"Name"});
+    const e=(ts,ms_played)=>({ts,ms_played,master_metadata_album_artist_name:"Artist",master_metadata_track_name:"Real name",spotify_track_uri:"spotify:track:"+"A".repeat(22),skipped:false});
+    const account=[a("2026-01-01 00:00",200),a("2026-01-01 00:01",100),a("2026-01-01 00:01",100),a("2026-01-01 00:02",300)];
+    for(const first of [true,false]){
+        clearMemory();
+        if(first){
+            assert.equal((await file("StreamingHistory_music_0.json",account)).plays,4);
+            assert.equal((await file("history.json",[e("2026-01-01T00:00:42Z",250)])).account_replaced,1);
+        }else{
+            await file("history.json",[e("2026-01-01T00:00:42Z",250)]);
+            assert.equal((await file("StreamingHistory_music_0.json",account)).account_overlap,1);
+        }
+        assert.equal((await memoryApi("stats")).total_ms,750);
+        assert.equal((await memoryApi("account-data")).supplemental_events,3);
+        const backup=await memoryApi("backup?format=gzip");
+        clearMemory();
+        await memoryApi("restore",{method:"POST",body:backup});
+        assert.equal((await file("StreamingHistory_music_0.json",account)).plays,0);
+        assert.equal((await file("history.json",[e("2026-01-01T00:02:01Z",600)])).account_replaced,3);
+        assert.equal((await memoryApi("stats")).total_ms,850);
+        assert.equal((await memoryApi("account-data")).supplemental_events,0);
+    }
+    clearMemory();
+});
+
+test("Spotify Account Data: playlist homonyms, projected history, library and official facts",async()=>{
+    const {memoryApi,clearMemory}=await import("../app/static/memory-api.js");
+    clearMemory();
+    const file=(name,data)=>memoryApi("import?filename="+name,{method:"POST",body:new Blob([JSON.stringify(data)])});
+    const track="spotify:track:"+"A".repeat(22),album="spotify:album:"+"B".repeat(22),artist="spotify:artist:"+"C".repeat(22);
+    const item={track:{trackUri:track,trackName:"Song",artistName:"Artist",albumName:"Album"},addedDate:"2026-01-01"};
+    const item2={...item,track:{...item.track,trackUri:"spotify:track:"+"D".repeat(22),trackName:"Other"}};
+    const playlists={playlists:[{name:"Homonym",items:[item],history:[{timestamp:"2026-01-02T00:00Z",author:"PRIVATE_AUTHOR",operations:[{kind:"add",items:[item,item2]},{kind:"remove",items:[item2]},{kind:"update_list_attributes",changedAttributes:["name","PRIVATE_ATTRIBUTE"]}]}]},{name:"Homonym",items:[item2]}]};
+    await file("Playlist1.json",playlists);await file("Playlist1.json",playlists);
+    assert.equal((await memoryApi("playlists")).length,2);
+    const operations=await memoryApi("playlists/1/operations");
+    assert.deepEqual(operations.counts,{add:2,remove:1,update_list_attributes:1});assert.equal(operations.total,4);
+    await file("YourLibrary.json",{tracks:[{uri:track,track:"Song",artist:"Artist",album:"Album"}],albums:[{uri:album,artist:"Artist",album:"Album"}],artists:[{uri:artist,name:"Artist"}]});
+    await file("Wrapped2025.json",{yearlyMetrics:{totalMsListened:90001},topTracks:{topTracks:[{trackUri:track,count:2,msPlayed:1000}]}});
+    await file("YourSoundCapsule.json",{stats:[{date:"2026-01-01",streamCount:3,secondsPlayed:100,topTracks:[{name:"Song",streamCount:3,secondsPlayed:100}]}]});
+    await file("SearchQueries.json",[{searchTime:"2026-01-01T00:00:00.123Z[UTC]",searchQuery:"PRIVATE_QUERY"}]);
+    const backup=await memoryApi("backup"),raw=await backup.text();
+    assert.equal(JSON.parse(raw).version,3);
+    assert.ok(!raw.includes("PRIVATE_"));
+    await memoryApi("restore",{method:"POST",body:backup});
+    const summary=await memoryApi("account-data");
+    assert.equal(summary.wrapped[0].ms,90001);
+    assert.deepEqual(summary.search,[{month:"2026-01",count:1}]);
+    assert.equal(summary.capsule[0].top_tracks[0].name,"Song");
+    assert.equal(summary.artists[0].uri,artist);
+    assert.equal((await memoryApi("playlists/1/operations")).counts.remove,1);
+    assert.deepEqual(await memoryApi("wrapped"),[{year:2025,minutes:2}]);
+    clearMemory();
+});
