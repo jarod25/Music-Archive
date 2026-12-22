@@ -798,15 +798,15 @@ function imports(){
         });
     }
     if(localMode){
-        $("#load-demo").onclick=async()=>{if(importing)return;importing=true;try{await api("demo",{method:"POST"});setDemo(true);location.hash="overview";}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;}};
+        $("#load-demo").onclick=async()=>{if(importing)return;importing=true;try{await api("demo",{method:"POST"});selectedWrappedYear="";setDemo(true);location.hash="overview";}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;}};
         const backupDownload=async compressed=>{if(importing)return;importing=true;try{$("#status").textContent=t("Preparing backup…");const blob=await api(compressed?"backup?format=gzip":"backup");downloadBlob(blob,"music-archive-backup-"+new Date().toISOString().slice(0,10)+(compressed?".json.gz":".json"));$("#status").textContent=t("Backup prepared.");}catch(err){$("#status").textContent=translateError(err);}finally{importing=false;}};
         $("#backup").onclick=()=>backupDownload(false);
         $("#backup-gzip").onclick=()=>backupDownload(true);
         $("#restore-trigger").onclick=()=>{if(!importing)$("#restore-file").click();};
-        $("#restore-file").onchange=async e=>{const file=e.target.files[0];if(!file||importing)return;if(!confirm(t("Replace all local data with this backup?"))){e.target.value="";return;}importing=true;const clock=startImportClock("Restoring backup…");try{$("#status").textContent=t("Restoring backup…");await api("restore",{method:"POST",body:file});setDemo(false);clock.phase("Refreshing dashboard…");await refresh();$("#status").textContent=t("Backup restored.")+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}catch(err){$("#status").textContent=translateError(err)+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}finally{clock.stop();importing=false;e.target.value="";}};
+        $("#restore-file").onchange=async e=>{const file=e.target.files[0];if(!file||importing)return;if(!confirm(t("Replace all local data with this backup?"))){e.target.value="";return;}importing=true;const clock=startImportClock("Restoring backup…");try{$("#status").textContent=t("Restoring backup…");await api("restore",{method:"POST",body:file});selectedWrappedYear="";setDemo(false);clock.phase("Refreshing dashboard…");await refresh();$("#status").textContent=t("Backup restored.")+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}catch(err){$("#status").textContent=translateError(err)+" — "+t("Elapsed: {duration}",{duration:clock.duration()});}finally{clock.stop();importing=false;e.target.value="";}};
     }
     $("#files").onchange=e=>{$("#filecount").textContent=e.target.files.length?t("{n} files selected",{n:fmt(e.target.files.length)}):t("No file selected");};
-    if(localMode)$("#clear-local").onclick=async()=>{if(importing||!confirm(t("Delete every imported playlist, listening event and Wrapped total from this browser?")))return;try{await clearLocalData();setDemo(false);await refresh();$("#status").textContent=t("Local data deleted.");}catch(err){$("#status").textContent=translateError(err);}};
+    if(localMode)$("#clear-local").onclick=async()=>{if(importing||!confirm(t("Delete every imported playlist, listening event and Wrapped total from this browser?")))return;try{await clearLocalData();selectedWrappedYear="";setDemo(false);await refresh();$("#status").textContent=t("Local data deleted.");}catch(err){$("#status").textContent=translateError(err);}};
     $("#upload").onsubmit=async e=>{
         e.preventDefault();if(importing)return;importing=true;
         const btn=e.target.querySelector("button"),files=Array.from($("#files").files),messages=[];btn.disabled=true;
