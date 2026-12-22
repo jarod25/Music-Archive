@@ -25,6 +25,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from . import account_data
 from .engine import run_analysis, TIMEOUT_SECONDS
 from .identity_resolution import build_wire, IdentityResolver, IDENTITY_KINDS, name_key, identity_entity_clause
 from .owner_auth import load_owner_auth
@@ -96,7 +97,7 @@ async def reject_cross_site(request: Request, call_next):
     if MODE == "prod":
         if request.method not in ("GET", "HEAD"):
             return reject("Read-only archive.",405)
-        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/wrapped-details", "/api/analysis", "/api/research-notes") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots)?", path):
+        if path not in ("/", "/api/stats", "/api/playlists", "/api/wrapped", "/api/wrapped-details", "/api/analysis", "/api/research-notes", "/api/account-data") and not path.startswith("/assets/") and not re.fullmatch(r"/api/playlists/[0-9]+(?:/snapshots|/operations)?", path):
             return reject("Not found",404)
     if request.method not in ("GET", "HEAD", "OPTIONS"):
         origin = request.headers.get("origin")
@@ -165,6 +166,8 @@ def connect():
         CREATE TABLE IF NOT EXISTS playlist_snapshots(playlist_id INTEGER NOT NULL, version INTEGER NOT NULL, observed_at TEXT, tracks_json TEXT NOT NULL, PRIMARY KEY(playlist_id,version));
         CREATE TABLE IF NOT EXISTS saved_albums(uri TEXT PRIMARY KEY, name TEXT, artist TEXT, added TEXT);
         CREATE TABLE IF NOT EXISTS research_notes(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS account_play_ids(id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS account_facts(key TEXT PRIMARY KEY, data TEXT NOT NULL);
         """)
         playlist_columns = {r[1] for r in c.execute("PRAGMA table_info(playlists)")}
         if "display_name" not in playlist_columns:
@@ -556,7 +559,8 @@ def import_archive(raw, filename):
     def process(c, path, blob):
         nonlocal deferred_indexes
         name, ext = Path(path).stem, Path(path).suffix.lower()
-        if ext == ".json" and len(blob) >= DEFER_HISTORY_INDEX_BYTES and not deferred_indexes:
+        account_kind = account_data.kind_for(name) if ext == ".json" else None
+        if ext == ".json" and not account_kind and len(blob) >= DEFER_HISTORY_INDEX_BYTES and not deferred_indexes:
             deferred_indexes = _defer_empty_history_indexes(c)
         c.execute("SAVEPOINT file_import")
         try:
@@ -568,9 +572,17 @@ def import_archive(raw, filename):
                     if name.casefold() != "liked":
                         result["playlists"] += 1
             elif ext == ".json":
-                n, e = import_json(c, blob)
-                result["plays"] += n
-                result["excluded"] += e
+                if account_kind:
+                    changes=account_data.import_member(c,name,json.loads(blob),timestamp,capture_snapshot)
+                    for k,v in changes.items():
+                        result[k]=result.get(k,0)+v
+                else:
+                    n, e = import_json(c, blob)
+                    result["plays"] += n
+                    result["excluded"] += e
+                    replaced=account_data.reconcile(c)
+                    if replaced:
+                        result["account_replaced"]=result.get("account_replaced",0)+replaced
             else:
                 raise ValueError("Unsupported format")
             c.execute("RELEASE file_import")
@@ -591,6 +603,9 @@ def import_archive(raw, filename):
                 if any(i.file_size > MAX_BYTES for i in items):
                     raise ValueError("ZIP member exceeds 150 MiB; extract and split the file")
                 for i in items:
+                    if any(part.casefold()=="spotify account data" for part in Path(i.filename).parts[:-1]) and (Path(i.filename).suffix.lower()!=".json" or not account_data.kind_for(Path(i.filename).stem)):
+                        result["account_ignored"]=result.get("account_ignored",0)+1
+                        continue
                     # Release the previous decompressed member before allocating another.
                     blob = None
                     try:
@@ -743,6 +758,32 @@ def get_wrapped_details():
         if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='wrapped_details'").fetchone():
             return []
         return [json.loads(r["details_json"]) for r in c.execute("SELECT details_json FROM wrapped_details ORDER BY year")]
+
+@app.get("/api/account-data")
+def account_summary():
+    with computation_slot(), connect() as c:
+        return account_data.summary(c)
+
+
+@app.get("/api/playlists/{pid}/operations")
+def playlist_operations(pid: int, offset: int = 0):
+    if not 1<=pid<=2**63-1 or not 0<=offset<=2**31-1:
+        raise HTTPException(400,"Invalid playlist operations page")
+    with computation_slot(), connect() as c:
+        if not c.execute("SELECT 1 FROM playlists WHERE id=?",(pid,)).fetchone():
+            raise HTTPException(404,"Playlist not found")
+        history=account_data.playlist_operations(c,pid)
+    counts={k:sum(len(x["items"]) if k!="update_list_attributes" else 1 for x in history if x["kind"]==k) for k in ("add","remove","update_list_attributes")}
+    # Page by item rather than operation so bulk adds cannot overload the UI.
+    total=0
+    page=[]
+    for x in reversed(history):
+        for item in x["items"] or [None]:
+            if offset<=total<offset+100:
+                page.append(dict(ts=x["ts"],kind=x["kind"],item=item,attributes=x["attributes"]))
+            total+=1
+    return dict(counts=counts,total=total,offset=offset,rows=page)
+
 
 @app.get("/api/playlists/{pid}/snapshots")
 def playlist_snapshots(pid: int, a: str = "", b: str = "", mode: str = "added", q: str = "", offset: int = 0):
