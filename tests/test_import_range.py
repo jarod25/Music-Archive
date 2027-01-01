@@ -2,6 +2,7 @@
 import io
 import json
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -79,6 +80,46 @@ class TestListeningImportRange(unittest.TestCase):
         self.assertEqual(self.client.get("/api/stats").json()["total_ms"], 15200)
         result = self.upload(json.dumps(account).encode(), "StreamingHistory_music_0.json", since="2027-01-02", tz="Asia/Tokyo")
         self.assertEqual((result["plays"], result["duplicates"]), (1, 1))
+
+    def test_dev_owner_prod_import_range_parity(self):
+        # Compare complete response dictionaries, including zero duplicate counts,
+        # rather than masking differences between browser DEV and owner.
+        history = RAW.decode("utf-8")
+        account = json.dumps([
+            {"endTime": "2027-01-02 14:59", "trackName": "Account included", "artistName": "A", "msPlayed": 1200},
+            {"endTime": "2027-01-02 15:00", "trackName": "Account excluded", "artistName": "A", "msPlayed": 1500},
+        ])
+        scope = dict(since="2026-12-31", until="2026-12-31", tz="Asia/Tokyo")
+        historical = dict(name="history.json", text=history, params=scope)
+        collection = dict(name="Current.csv", text="Track URI,Track Name,Artist Name(s),Added At\nspotify:track:current,Current,A,2027-01-03T00:00:00Z\n")
+        files = [
+            historical,
+            historical,
+            dict(historical, params=dict(until="2026-12-31", tz="UTC")),
+            collection,
+            dict(collection, params=scope),
+            dict(name="StreamingHistory_music_0.json", text=account, params=dict(until="2027-01-02", tz="Asia/Tokyo")),
+            dict(name="StreamingHistory_music_0.json", text=account, params=dict(since="2027-01-02", tz="Asia/Tokyo")),
+            dict(historical, params=dict(since="2026-12-31", tz="UTC")),
+            dict(historical, params={}),
+        ]
+        paths = ["stats", "stats?tz=Asia%2FTokyo&year=2026", "stats?tz=UTC&year=2027"]
+        script = Path(__file__).with_name("dev-parity.mjs")
+        dev = json.loads(subprocess.run(
+            ["node", str(script)], input=json.dumps(dict(files=files, wrapped={}, paths=paths)),
+            capture_output=True, text=True, encoding="utf-8", check=True, timeout=60,
+        ).stdout)
+        for f, expected in zip(files, dev["imports"], strict=True):
+            with self.subTest(file=f["name"], params=f.get("params", {})):
+                self.assertEqual(self.upload(f["text"].encode(), f["name"], **f.get("params", {})), expected)
+        self.assertEqual([r["duplicates"] for r in dev["imports"]], [0, 2, 2, 0, 0, 0, 1, 3, 6])
+        self.assertEqual(self.client.get("/api/stats").json()["total_ms"], 17700)
+        public = self.tmp / "public/archive.sqlite3"
+        public.parent.mkdir()
+        publication.publish_archive(main.DB, public)
+        with patch.object(main, "MODE", "prod"), patch.object(main, "DB", public):
+            for path, expected in zip(paths, dev["results"], strict=True):
+                self.assertEqual(self.client.get("/api/" + path).json(), expected, path)
 
     def test_invalid_ranges_do_not_mutate(self):
         for params in (

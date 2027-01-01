@@ -561,7 +561,7 @@ def import_archive(raw, filename, *, since="", until="", tz="UTC"):
     in_range = listening_import_range(since, until, tz)
     if len(raw) > MAX_BYTES:
         raise ValueError("File exceeds 150 MiB")
-    result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, warnings=[])
+    result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, duplicates=0, warnings=[])
     if in_range is not None:
         result["outside_range"] = 0
     deferred_indexes = ()
@@ -591,7 +591,7 @@ def import_archive(raw, filename, *, since="", until="", tz="UTC"):
                     replaced=account_data.reconcile(c)
                     result["plays"] += n
                     result["excluded"] += e
-                    result["duplicates"] = result.get("duplicates", 0) + import_summary["duplicates"]
+                    result["duplicates"] += import_summary["duplicates"]
                     if in_range is not None:
                         result["outside_range"] += import_summary["outside_range"]
                     if replaced:

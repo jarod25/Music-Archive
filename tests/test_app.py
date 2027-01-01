@@ -254,7 +254,7 @@ def test_dev_prod_parity_on_shared_exports(client, monkeypatch):
     for f,expected in zip(files,dev["imports"]):
         response = upload(client,f["name"],f["text"].encode("utf-8"))
         assert response.status_code == 200,response.text
-        assert response.json() == {k:v for k,v in expected.items() if k!="duplicates"}
+        assert response.json() == expected
     assert client.post("/api/wrapped",json=wrapped).status_code == 200
     with sqlite3.connect(main.DB) as conn:
         conn.execute("PRAGMA journal_mode=DELETE")
