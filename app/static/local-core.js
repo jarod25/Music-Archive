@@ -37,6 +37,28 @@ export function timestamp(v) {
     if(!Number.isFinite(date.getTime()))return null;
     const result=date.toISOString();return /^\d{4}-/.test(result)&&!result.startsWith("0000")?result:null;
 }
+// The bounds apply to playback-end local calendar dates, never to existing rows.
+// Return null for the default unlimited path.
+export function listeningImportRange(since="",until="",tz="UTC"){
+    const valid=v=>v===""||typeof v==="string"&&v.length===10&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&timestamp(v+"T00:00:00Z")!==null;
+    let clock;
+    try{
+        if(typeof tz!=="string"||!tz||tz.length>100)throw Error();
+        clock=localClock(tz,false,true);
+    }catch{throw Error("Invalid import time zone.");}
+    if(!valid(since)||!valid(until)||since&&until&&since>until)throw Error("Invalid import date range.");
+    if(!since&&!until)return null;
+    const shifted=(day,delta)=>new Date(Date.parse(day+"T00:00:00Z")+delta*86400000).toISOString().slice(0,10);
+    const before=since&&since!=="0001-01-01"?shifted(since,-1):since;
+    const after=until&&until!=="9999-12-31"?shifted(until,1):until;
+    return ts=>{
+        const day=ts.slice(0,10);
+        if(tz==="UTC")return (!since||day>=since)&&(!until||day<=until);
+        if(since&&day<before||until&&day>after)return false;
+        if((!since||day>since)&&(!until||day<until))return true;
+        const local=clock(ts);return (!since||local>=since)&&(!until||local<=until);
+    };
+}
 const addedAt = v => { const t = timestamp(v); return t && !t.startsWith("1970") ? t : null; };
 // Visit rows while parsing; large CSVs need not retain an intermediate table.
 function visitCsv(input,{strict=false,maxRows=Infinity}={},onHeader=()=>{},onRow=()=>{}) {
@@ -156,10 +178,11 @@ function memberPlatform(){
         return category;
     };
 }
-function historyEvent(r,intern=v=>v,identities=null,compactRows=false,platformOf=classifyPlatform){
+function historyEvent(r,intern=v=>v,identities=null,compactRows=false,platformOf=classifyPlatform,inRange=null){
     if(!r||typeof r!=="object")return null;
     const ts=timestamp(r.ts),title=text(r.master_metadata_track_name);
     if(!ts||!title)return null;
+    if(inRange&&!inRange(ts))return false;
     const uri=text(r.spotify_track_uri),artist=text(r.master_metadata_album_artist_name),album=text(r.master_metadata_album_album_name),ms=number(r.ms_played);
     const skipped=typeof r.skipped==="boolean"?r.skipped:null,shuffle=typeof r.shuffle==="boolean"?r.shuffle:null,country=text(r.conn_country);
     // Keep the existing identity format for compatibility with earlier backups.
@@ -307,7 +330,7 @@ function historySource(input,nativeLimit,batchSize){
 // Normalize/hash bounded batches; stage only new IDs until this member has
 // finished, preserving file-level atomicity. The final parameter allows parity
 // and same-run reference benchmarks of parsing, row allocation and encoding.
-export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true,cachePlatform=true,reuseAdjacent=true}={}){
+export async function collectHistory(input,existing,report=()=>{},intern=metadataPool().intern,nativeLimit=NATIVE_HISTORY_CHARS,reuseRows=true,reuseBuffer=true,{batchSize=512,profile=null,compactRows=false,joinDigests=true,cachePlatform=true,reuseAdjacent=true,inRange=null}={}){
     // Diagnostic knobs are bounded, internal-only; the production default stays 512.
     if(![128,256,512,1024,2048].includes(batchSize))throw Error("Invalid history batch size");
     const now=profile?()=>performance.now():null;
@@ -320,7 +343,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
     if(profile){const t=now();profile.source_ms=t-phase;phase=t;}
     const scratch=reuseBuffer&&typeof enc.encodeInto==="function"?new Uint8Array(4096):null;
     const platformOf=cachePlatform?memberPlatform():classifyPlatform;
-    let excluded=0,duplicates=0,done=0,recognized=false;
+    let excluded=0,duplicates=0,done=0,recognized=false,outsideRange=0;
     report({stage:"history",done:0,total});
     if(profile)phase=now();
     for(const data of batches()){
@@ -328,8 +351,8 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         const batch=[],identities=reuseRows?[]:null;
         for(const r of data){
             if(r&&typeof r==="object"&&"ts" in r&&"ms_played" in r)recognized=true;
-            const e=historyEvent(r,intern,identities,compactRows,platformOf);
-            if(e)batch.push(e);else excluded++;
+            const e=historyEvent(r,intern,identities,compactRows,platformOf,inRange);
+            if(e)batch.push(e);else if(e===false)outsideRange++;else excluded++;
         }
         done+=data.length;
         if(profile){const t=now();profile.normalize_ms+=t-phase;phase=t;}
@@ -347,7 +370,7 @@ export async function collectHistory(input,existing,report=()=>{},intern=metadat
         if(profile)phase=now();
     }
     if(done!==total||total&&!recognized)throw Error("Expected an Extended Streaming History JSON array");
-    return {staged,enriched,excluded,duplicates};
+    return {staged,enriched,excluded,duplicates,...(inRange?{outsideRange}:{})};
 }
 const sortedSeries = m => [...m].sort(([a],[b])=>a.localeCompare(b)).map(([label,ms])=>({label,ms}));
 const addCount=(m,k,n)=>m.set(k,(m.get(k)||0)+n);

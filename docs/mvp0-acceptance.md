@@ -69,6 +69,31 @@ Use the committed files in `tests/fixtures/mvp0/` in a fresh DEV session or the 
 
 For the owner publication rehearsal, publish once before importing the update, confirm the public totals stay unchanged until the second publication, and restore the earlier 10-minute archive. The owner working copy must still have 11 minutes. Do not publish your real archive during synthetic rehearsal. Reset DEV between unrelated trials rather than mixing demo and fixture data.
 
+## Inclusive listening import period
+
+In a **separate empty** DEV session or owner working database, use the synthetic
+file `tests/fixtures/mvp0/history-import-range.json`. Set the dates in the
+Import archives form, not the dashboard's temporary listening filters. Clear
+the date fields when you want an unrestricted import.
+
+| Import step | New events | Outside range | Duplicates | Archive total |
+|---|---:|---:|---:|---:|
+| Start and end 2026-12-31, Asia/Tokyo | 2 | 4 | 0 | 2 events / 5,000 ms |
+| Repeat the exact file and dates | 0 | 4 | 2 | 2 events / 5,000 ms |
+| Empty start, end 2026-12-31, UTC | 3 | 1 | 2 | 5 events / 10,000 ms |
+| Start 2026-12-31, empty end, UTC | 1 | 2 | 3 | 6 events / 15,000 ms |
+| Both dates empty; import again | 0 | — | 6 | 6 events / 15,000 ms |
+
+The 2027 event must not appear in unrestricted UTC stats, rankings, search or
+recap until the fourth step. In the owner edition, publish only the synthetic
+five-event version after step 3: public remains at 10,000 ms even when the
+working copy reaches 15,000 ms, until an explicit new publication. Try an
+inverted date range: the import must fail without changing existing data.
+The range applies only to newly imported listening, not existing rows,
+current collection snapshots or official Spotify summaries; the original file
+is unchanged and can be reimported with other bounds. The table intentionally
+uses a different timezone at step 3 to verify local-day boundaries.
+
 ## Manual product acceptance (owner, guided)
 
 Record pass/fail, browser, viewport and a short description. Use synthetic data for screenshots and bug reports; never submit private exports or credentials in public issues.
@@ -81,6 +106,7 @@ Record pass/fail, browser, viewport and a short description. Use synthetic data 
 | D04 | Search, inspect entity and playlist, export recap | Correct results and usable exports |
 | D05 | Download backup, reset, restore, reload | Restored content correct; reload clears temporary archive |
 | D06 | Research → Spotify identity audit using localized synthetic credits | Matching, candidate, ambiguous and missing ID coverage is correct; add/remove a verified localized alias, check ranking/entity consistency and backup roundtrip. Existing total duration and source data remain unchanged |
+| D07 | Run the inclusive listening import period rehearsal in DEV | Boundary dates and timezone correct; repeated and overlapping imports add no duplicates; unrestricted stats match stored history |
 | P01 | Open public site without credentials | Readable public archive, no login/admin/import controls |
 | P02 | Attempt direct write and private route | Rejected, no data modification |
 | A01 | Open owner URL, wrong then correct password | Wrong password rejected, correct password opens private workspace |
@@ -90,6 +116,7 @@ Record pass/fail, browser, viewport and a short description. Use synthetic data 
 | A05 | Refresh public statistics | Completion/error feedback; public data unchanged |
 | A06 | Connect a second private browser, revoke other sessions | Second session and old token rejected; current session survives |
 | A07 | Sign out and use browser Back | Login required; no authenticated API access |
+| A08 | Run the same import period rehearsal in owner, then publish synthetic data | No out-of-range rows in published stats; subsequent overlapping imports do not modify the public version until publication |
 | U01 | Try English/French and Mint/Copper | Readable, consistent UI and correct labels |
 | U02 | Use keyboard, focus indicators, skip link, forms | Main journeys usable without a mouse |
 | U03 | Test desktop and narrow mobile, including admin | No page-wide horizontal overflow; tables scroll locally |

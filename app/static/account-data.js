@@ -42,9 +42,9 @@ function item(i){
     const added=utc(i.addedDate);
     return {uri:u,title,artist:artist??null,album:album??null,duration:0,added:added&&!added.startsWith("1970")?added:null,release_date:null,isrc:null,album_uri:null,artist_uris:null,artwork:null};
 }
-export async function accountEvents(data){
+export async function accountEvents(data,inRange=null){
     rows(data);if(data.length&&!data.some(r=>r&&typeof r==="object"&&["endTime","trackName","msPlayed"].every(k=>Object.hasOwn(r,k))))throw Error("Unrecognized Account Data music history");
-    const counts=new Map(),events=[];let excluded=0;
+    const counts=new Map(),events=[];let excluded=0,outsideRange=0;
     // Bounded digest batches (no Promise per entire archive).
     let batch=[];
     const flush=async()=>{for(const r of await Promise.all(batch))events.push(r);batch=[];};
@@ -52,12 +52,13 @@ export async function accountEvents(data){
         const ts=typeof r?.endTime==="string"&&/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(r.endTime)?utc(r.endTime):null;
         const title=text(r?.trackName),artist=text(r?.artistName),ms=uint(r?.msPlayed);
         if(!ts||!title||!artist||ms===null){excluded++;continue;}
+        if(inRange&&!inRange(ts)){outsideRange++;continue;}
         const key=[ts,artist,title,ms],k=JSON.stringify(key),ordinal=counts.get(k)||0;
         counts.set(k,ordinal+1);
         batch.push(accountDigest(["account-minute",...key,ordinal]).then(id=>({id,ts,title,artist,ms,uri:null,album:null,skipped:null,shuffle:null,country:null,platform:null})));
         if(batch.length===512)await flush();
     }
-    if(batch.length)await flush();return {events,excluded};
+    if(batch.length)await flush();return {events,excluded,...(inRange?{outsideRange}:{})};
 }
 function operationHistory(v){
     const out=[];

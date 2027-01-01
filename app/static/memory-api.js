@@ -5,7 +5,7 @@ import {emptyNotes,validateNotes,mergeClassificationCsv,NOTE_BYTES} from "./rese
 import {captureSnapshot,snapshotView} from "./snapshots.js";
 import {validatePlaylistLabel} from "./playlist-name.js";
 // Development demo: imported contents exist only in this worker's memory.
-import {parsePlaylist,parseAlbums,collectHistory,metadataPool,statsForMetrics,playlistSummary,playlistDetail,playlistGrowth,importBudget,libraryCounts} from "./local-core.js";
+import {parsePlaylist,parseAlbums,collectHistory,listeningImportRange,metadataPool,statsForMetrics,playlistSummary,playlistDetail,playlistGrowth,importBudget,libraryCounts} from "./local-core.js";
 import {analysis,listeningJournal,insightsReducer,historyReducer} from "./analytics.js";
 import {qualityReducer,chronologicalView} from "./research.js";
 import {concentrationReducer} from "./concentration.js";
@@ -88,9 +88,9 @@ function storeAccountCollection(p){
     if(ops)accountFacts.set("playlist:"+p.id,ops);
     playlists.set(p.name,collection);invalidateLibrary();
 }
-async function importAccount(name,kind,data,result){
+async function importAccount(name,kind,data,result,inRange=null){
     if(kind==="music"){
-        const parsed=await accountEvents(data);let added=0,overlap=0,duplicates=0;
+        const parsed=await accountEvents(data,inRange);let added=0,overlap=0,duplicates=0;
         for(const r of parsed.events){
             if(covered(r.ts)){overlap++;continue;}
             if(events.has(r.id)){duplicates++;continue;}
@@ -98,6 +98,7 @@ async function importAccount(name,kind,data,result){
             accountIds.add(r.id);added++;
         }
         result.plays+=added;result.excluded+=parsed.excluded;result.duplicates+=duplicates;
+        if(inRange)result.outside_range+=parsed.outsideRange;
         result.account_overlap=(result.account_overlap||0)+overlap;
         if(added)invalidateHistory();
     }else if(kind==="playlists"){
@@ -133,10 +134,14 @@ function rememberHistory(key,summary){
 }
 const snapshot=()=>({...(accountIds.size||accountFacts.size?{account_data:{play_ids:[...accountIds],facts:[...accountFacts]}}:{}),playlists:[...playlists.values()],events:events.values(),wrapped:[...wrapped.values()],albums,...(wrappedDetails.size?{wrapped_details:[...wrappedDetails.values()]}:{}),...(notes.eras.length||notes.reviews.length||notes.classifications.length||notes.artist_aliases?.length?{research_notes:notes}:{}),snapshots:[...versions].map(([playlist_id,versions])=>({playlist_id,versions}))});
 export function clearMemory(){accountIds.clear();accountFacts.clear();extendedMin=extendedMax=null;recentHistory.clear();notes=emptyNotes();invalidateHistory();pool.clear();playlists.clear();invalidateLibrary();versions.clear();events.clear();wrapped.clear();wrappedDetails.clear();albums=[];nextId=1;demoActive=false;cache.clear();}
-async function importFile(filename,body,report){
+async function importFile(filename,body,report,{since="",until="",tz="UTC"}={}){
+    const inRange=listeningImportRange(since,until,tz);
+    // A member processed with one range must not suppress a later wider import.
+    const rangeKey=inRange?JSON.stringify([since,until,tz]):"";
     const blob=body instanceof Blob?body:new Blob([body]);
     if(blob.size>MAX_BYTES)throw Error("File exceeds 150 MiB");
     const result={playlists:0,entries:0,saved_albums:0,plays:0,excluded:0,duplicates:0,warnings:[]};let accepted=0;
+    if(inRange)result.outside_range=0;
     // Use one stable resource budget for this entire import; no mid-file
     // batch boundary changes or changes to progress and commit semantics.
     const budget=importBudget(globalThis.navigator);
@@ -157,24 +162,25 @@ async function importFile(filename,body,report){
         }else if(/\.json$/i.test(path)){
             const account=accountKind(name);
             if(account){
-                await importAccount(name,account,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),result);
+                await importAccount(name,account,JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)),result,inRange);
                 accepted++;cache.clear();return;
             }
-            const key=await historyMemberKey(bytes),seen=key===null?null:recentHistory.get(key);
+            const digest=await historyMemberKey(bytes),key=digest===null?null:digest+rangeKey,seen=key===null?null:recentHistory.get(key);
             const progress=p=>report({...p,entry,totalEntries,name:basename(path)});
             if(seen){
                 // History is append-only until clear/restore (which reset this
                 // index). A byte-identical member cannot add or enrich a row.
-                const total=seen.eligible+seen.excluded;
+                const total=seen.eligible+seen.excluded+(seen.outsideRange||0);
                 progress({stage:"history",done:0,total});
                 if(total)progress({stage:"history",done:total,total});
                 result.duplicates+=seen.eligible;result.excluded+=seen.excluded;
+                if(inRange)result.outside_range+=seen.outsideRange;
                 rememberHistory(key,seen);
                 accepted++;
                 return; // No mutation: keep demanded analytics cached.
             }
             const input=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
-            const parsed=await collectHistory(input,events,progress,pool.intern,budget.nativeLimit,true,true,{compactRows:true,batchSize:budget.batchSize});
+            const parsed=await collectHistory(input,events,progress,pool.intern,budget.nativeLimit,true,true,{compactRows:true,batchSize:budget.batchSize,inRange});
             if(parsed.staged.size){
                 invalidateHistory();
                 // commitStaged may take ownership of its input; observe bounds first.
@@ -185,7 +191,8 @@ async function importFile(filename,body,report){
             }
             for(const [id,platform] of parsed.enriched)events.getPacked(id).platform=platform;
             result.plays+=parsed.staged.size;result.excluded+=parsed.excluded;result.duplicates+=parsed.duplicates;
-            rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded});
+            if(inRange)result.outside_range+=parsed.outsideRange;
+            rememberHistory(key,{eligible:parsed.staged.size+parsed.duplicates,excluded:parsed.excluded,...(inRange?{outsideRange:parsed.outsideRange}:{})});
             // Byte-different files may normalize to exactly the same events.
             // Preserve completed analytics when neither rows nor metadata changed.
             if(!parsed.staged.size&&!parsed.enriched.size){accepted++;return;}
@@ -283,7 +290,7 @@ export async function memoryApi(path,options={},report=()=>{}){
         playlists.set(p.name,p);invalidateLibrary();invalidateHistory();for(const [id,e] of parsed.staged)events.setPacked(id,e);demoActive=true;cache.clear();return {ok:true};
     }
     if(route==="import"&&options.method==="POST"&&demoActive)throw Error("Clear the demo session before importing personal data.");
-    if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report);
+    if(route==="import"&&options.method==="POST")return importFile(p.get("filename")||"export.json",options.body,report,{since:p.get("since")??"",until:p.get("until")??"",tz:p.get("tz")??"UTC"});
     if(route==="wrapped"&&options.method==="POST"){
         if(demoActive)throw Error("Clear the demo session before importing personal data.");
         const values=JSON.parse(options.body);

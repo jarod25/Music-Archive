@@ -13,6 +13,9 @@ def run():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("files", nargs="*", type=Path, help="Spotify JSON/ZIP or Exportify CSV/ZIP")
     parser.add_argument("--db", type=Path, default=main.DB)
+    parser.add_argument("--since", default="", metavar="YYYY-MM-DD", help="Earliest local playback end date to import (inclusive)")
+    parser.add_argument("--until", default="", metavar="YYYY-MM-DD", help="Latest local playback end date to import (inclusive)")
+    parser.add_argument("--tz", default="UTC", help="IANA time zone for import dates (default UTC)")
     parser.add_argument("--wrapped", action="append", default=[], metavar="YEAR=MINUTES")
     parser.add_argument("--playlist-labels", type=Path, help="JSON object mapping original filename stems to custom display names (null resets a label)")
     parser.add_argument("--wrapped-details", type=Path, help="JSON array of manually transcribed official annual top lists")
@@ -20,6 +23,10 @@ def run():
     parser.add_argument("--precompute-stats", action="store_true", help="Prepare optional read-only dashboard results after checkpointing; stop the public service first")
     parser.add_argument("--precompute-analysis", action="store_true", help="Prepare bounded default analysis results offline; stop the public service first")
     args = parser.parse_args()
+    try:
+        main.listening_import_range(args.since, args.until, args.tz)
+    except ValueError as exc:
+        parser.error(str(exc))
     main.MODE = "admin"
     main.DB = args.db
     with main.connect():
@@ -27,7 +34,7 @@ def run():
     for path in args.files:
         if path.stat().st_size > main.MAX_BYTES:
             parser.error(f"{path.name}: file exceeds 150 MiB; extract the ZIP first")
-        print(json.dumps({"file": path.name, **main.import_archive(path.read_bytes(),path.name)},ensure_ascii=False))
+        print(json.dumps({"file": path.name, **main.import_archive(path.read_bytes(),path.name,since=args.since,until=args.until,tz=args.tz)},ensure_ascii=False))
     if args.wrapped:
         totals = {}
         for pair in args.wrapped:

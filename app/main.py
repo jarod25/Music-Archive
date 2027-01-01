@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from . import account_data
+from .import_range import listening_import_range
 from .engine import run_analysis, TIMEOUT_SECONDS
 from .identity_resolution import build_wire, IdentityResolver, IDENTITY_KINDS, name_key, identity_entity_clause
 from .owner_auth import load_owner_auth
@@ -475,9 +476,9 @@ def _member_platform_classifier(*, bounded=True):
     return category
 
 
-def import_json(c, raw, *, reuse_metadata=True):
+def import_json(c, raw, *, reuse_metadata=True, in_range=None, import_summary=None):
     vals = []
-    excluded = inserted = count = 0
+    excluded = inserted = count = outside_range = 0
     recognized = False
     # Same JSONEncoder defaults as json.dumps(..., ensure_ascii=False):
     # preserve every legacy SHA including arbitrary nested platform/reason values.
@@ -510,6 +511,9 @@ def import_json(c, raw, *, reuse_metadata=True):
         if not ts or not isinstance(title, str) or not title:
             excluded += 1
             continue
+        if in_range is not None and not in_range(ts):
+            outside_range += 1
+            continue
         uri, artist, album = (x if isinstance(x, str) and x else None for x in (uri, artist, album))
         ms = num(r.get("ms_played"))
         sk, sh, country = r.get("skipped"), r.get("shuffle"), r.get("conn_country")
@@ -526,6 +530,8 @@ def import_json(c, raw, *, reuse_metadata=True):
         raise ValueError("Unrecognized Extended Streaming History format")
     if vals:
         flush()
+    if import_summary is not None:
+        import_summary.update(outside_range=outside_range, duplicates=count-excluded-outside_range-inserted)
     return inserted, excluded
 
 # Defer only known non-unique secondary indexes for a large initial load.
@@ -551,10 +557,13 @@ def _defer_empty_history_indexes(c):
     return tuple(_HISTORY_SECONDARY_INDEXES.values())
 
 
-def import_archive(raw, filename):
+def import_archive(raw, filename, *, since="", until="", tz="UTC"):
+    in_range = listening_import_range(since, until, tz)
     if len(raw) > MAX_BYTES:
         raise ValueError("File exceeds 150 MiB")
     result = dict(playlists=0, entries=0, saved_albums=0, plays=0, excluded=0, warnings=[])
+    if in_range is not None:
+        result["outside_range"] = 0
     deferred_indexes = ()
     def process(c, path, blob):
         nonlocal deferred_indexes
@@ -573,14 +582,18 @@ def import_archive(raw, filename):
                         result["playlists"] += 1
             elif ext == ".json":
                 if account_kind:
-                    changes=account_data.import_member(c,name,json.loads(blob),timestamp,capture_snapshot)
+                    changes=account_data.import_member(c,name,json.loads(blob),timestamp,capture_snapshot,in_range=in_range)
                     for k,v in changes.items():
                         result[k]=result.get(k,0)+v
                 else:
-                    n, e = import_json(c, blob)
+                    import_summary = {}
+                    n, e = import_json(c, blob, in_range=in_range, import_summary=import_summary)
+                    replaced=account_data.reconcile(c)
                     result["plays"] += n
                     result["excluded"] += e
-                    replaced=account_data.reconcile(c)
+                    result["duplicates"] = result.get("duplicates", 0) + import_summary["duplicates"]
+                    if in_range is not None:
+                        result["outside_range"] += import_summary["outside_range"]
                     if replaced:
                         result["account_replaced"]=result.get("account_replaced",0)+replaced
             else:
@@ -628,7 +641,12 @@ def import_archive(raw, filename):
     return result
 
 @app.post("/api/import")
-async def upload(request: Request, filename: str = "export.json"):
+async def upload(request: Request, filename: str = "export.json", since: str = "", until: str = "", tz: str = "UTC"):
+    # Reject invalid parameters before buffering a potentially large upload.
+    try:
+        listening_import_range(since, until, tz)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     raw = bytearray()
     async for chunk in request.stream():
         if len(raw) + len(chunk) > MAX_BYTES:
@@ -636,7 +654,7 @@ async def upload(request: Request, filename: str = "export.json"):
         raw.extend(chunk)
     try:
         # The request buffer is exclusively owned here and is never mutated again.
-        return await run_in_threadpool(import_archive, raw, filename)
+        return await run_in_threadpool(import_archive, raw, filename, since=since, until=until, tz=tz)
     except (ValueError, zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:
         raise HTTPException(400, str(e)) from e
 
