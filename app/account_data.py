@@ -230,11 +230,14 @@ def reconcile(c):
     return len(ids)
 
 
-def import_music(c,data,normalize_ts):
+def import_music(c,data,normalize_ts, *, in_range=None):
     events,excluded=history_events(data)
     lo,hi=extended_bounds(c)
-    inserted=overlap=duplicates=0
+    inserted=overlap=duplicates=outside_range=0
     for r in events:
+        if in_range is not None and not in_range(r["ts"]):
+            outside_range+=1
+            continue
         if lo is not None and lo<=r["ts"][:16]<=hi:
             overlap+=1
             continue
@@ -245,7 +248,10 @@ def import_music(c,data,normalize_ts):
             c.execute("INSERT INTO account_play_ids VALUES (?)",(r["id"],))
         else:
             duplicates+=1
-    return dict(plays=inserted,excluded=excluded,account_overlap=overlap,duplicates=duplicates,account_members=1)
+    result=dict(plays=inserted,excluded=excluded,account_overlap=overlap,duplicates=duplicates,account_members=1)
+    if in_range is not None:
+        result["outside_range"]=outside_range
+    return result
 
 
 def store_collection(c,p,normalize_ts,capture_snapshot):
@@ -272,10 +278,10 @@ def store_collection(c,p,normalize_ts,capture_snapshot):
     return pid
 
 
-def import_member(c,name,data,normalize_ts,capture_snapshot):
+def import_member(c,name,data,normalize_ts,capture_snapshot, *, in_range=None):
     k=kind_for(name)
     if k=="music":
-        return import_music(c,data,normalize_ts)
+        return import_music(c,data,normalize_ts,in_range=in_range)
     if k=="playlists":
         ps=parse_playlists(data)
         for p in ps:

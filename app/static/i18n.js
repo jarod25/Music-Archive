@@ -1,5 +1,10 @@
 // English is the default. Translations are authored, not fetched or machine-translated at runtime.
 const fr = {
+    "Listening history import range (optional)":"Période d’import de l’historique d’écoute (facultative)",
+    "Only new listening events ending within these local dates are imported. Blank dates have no limit. Existing listening data is not deleted; other imported sources are unchanged. Reimport the original file later to add omitted events.":"Seules les nouvelles écoutes terminées entre ces dates locales sont importées. Une date vide signifie sans limite. Les écoutes existantes ne sont pas supprimées et les autres sources ne sont pas filtrées. Réimportez le fichier original pour ajouter ultérieurement les écoutes écartées.",
+    "Invalid import date range.":"Période d’import invalide.",
+    "Invalid import time zone.":"Fuseau horaire d’import invalide.",
+    "{n} listening events outside the import range":"{n} écoutes hors de la période d’import",
 "Sign out":"Se déconnecter",
 "Security sessions":"Sessions de sécurité",
 "Owner authentication required.":"Session propriétaire expirée. Reconnectez-vous.",

@@ -4,7 +4,7 @@ let input="";
 for await(const chunk of process.stdin)input+=chunk;
 const fixture=JSON.parse(input);
 const imports=[];
-for(const f of fixture.files)imports.push(await memoryApi("import?filename="+encodeURIComponent(f.name),{method:"POST",body:new Blob([f.text])}));
+for(const f of fixture.files)imports.push(await memoryApi("import?"+new URLSearchParams({...f.params,filename:f.name}),{method:"POST",body:new Blob([f.text])}));
 await memoryApi("wrapped",{method:"POST",body:JSON.stringify(fixture.wrapped)});
 if(fixture.notes)await memoryApi("research-notes",{method:"POST",body:JSON.stringify(fixture.notes)});
 const results=[];

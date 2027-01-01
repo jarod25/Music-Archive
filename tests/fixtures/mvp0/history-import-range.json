@@ -1,0 +1,8 @@
+[
+  {"ts":"2026-12-30T14:59:59.999Z","ms_played":1000,"master_metadata_track_name":"Before","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:before"},
+  {"ts":"2026-12-30T15:00:00Z","ms_played":2000,"master_metadata_track_name":"Start","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:start"},
+  {"ts":"2026-12-31T14:59:59.999Z","ms_played":3000,"master_metadata_track_name":"End","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:end"},
+  {"ts":"2026-12-31T15:00:00Z","ms_played":4000,"master_metadata_track_name":"After Tokyo","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:after"},
+  {"ts":"2026-12-31T23:59:59.999Z","ms_played":0,"master_metadata_track_name":"Zero","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:zero"},
+  {"ts":"2027-01-01T00:00:00Z","ms_played":5000,"master_metadata_track_name":"January","master_metadata_album_artist_name":"Range artist","spotify_track_uri":"spotify:track:january"}
+]

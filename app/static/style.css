@@ -150,6 +150,10 @@ td.number { white-space:nowrap; text-align:right; }
 .source p { margin:7px 0 14px; font-size:12px; }
 .upload { padding:20px; border:1px dashed var(--line); border-radius:8px; }
 .upload p { margin:12px 0; font-size:12px; }
+.import-range { min-width:0; border:1px solid var(--line); border-radius:7px; padding:12px; margin:16px 0; }
+.import-range legend { font-weight:600; padding:0 6px; }
+.import-range p { margin-bottom:0; }
+
 .file-picker { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
 .file-picker input { position:absolute; width:1px; height:1px; opacity:0; }
 .file-picker input:focus-visible + label { outline:2px solid var(--accent); outline-offset:3px; }

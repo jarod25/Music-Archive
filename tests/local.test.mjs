@@ -3030,3 +3030,52 @@ test("Spotify Account Data: playlist homonyms, projected history, library and of
     assert.deepEqual(await memoryApi("wrapped"),[{year:2025,minutes:2}]);
     clearMemory();
 });
+
+// Identical bytes under a changed import scope must not be mistaken for an
+// already-complete member. Synthetic fixtures also run against SQLite.
+test("inclusive import date range, same-file reimport and overlapping scopes",async()=>{
+    const {readFile}=await import("node:fs/promises");
+    const raw=await readFile(new URL("./fixtures/mvp0/history-import-range.json",import.meta.url));
+    clearMemory();
+    const upload=(params,body=raw,name="history.json")=>memoryApi("import?"+new URLSearchParams({filename:name,...params}),{method:"POST",body:new Blob([body])});
+    const counts=r=>[r.plays,r.outside_range,r.duplicates];
+    try{
+        const tokyo={since:"2026-12-31",until:"2026-12-31",tz:"Asia/Tokyo"};
+        assert.deepEqual(counts(await upload(tokyo)),[2,4,0]);
+        assert.equal((await memoryApi("stats")).total_ms,5000);
+        const progress=[];
+        const repeated=await memoryApi("import?"+new URLSearchParams({filename:"history.json",...tokyo}),{method:"POST",body:new Blob([raw])},p=>progress.push(p));
+        assert.deepEqual(counts(repeated),[0,4,2]);
+        assert.equal(progress.filter(p=>p.stage==="history").at(-1).total,6);
+        // Same ZIP member and same digest but wider bounds unlock new rows.
+        assert.deepEqual(counts(await upload({until:"2026-12-31",tz:"UTC"},makeZip(raw,8,"renamed.json"),"history.zip")),[3,1,2]);
+        assert.equal((await memoryApi("stats")).total_ms,10000);
+        assert.equal((await memoryApi("stats")).events,5);
+        assert.deepEqual((await memoryApi("stats")).available_years,["2026"]);
+        assert.deepEqual(counts(await upload({since:"2025-01-01",until:"2025-01-01"})),[0,6,0]);
+        assert.equal((await memoryApi("stats")).events,5);
+        assert.deepEqual(counts(await upload({since:"2026-12-31"})),[1,2,3]);
+        assert.equal((await memoryApi("stats")).total_ms,15000);
+        assert.equal((await upload({})).duplicates,6);
+        for(const params of [{since:"2026-02-30"},{until:"20261231"},{since:"2027-01-01",until:"2026-12-31"},{tz:"Unknown/Zone"},{until:"0000-01-01"},{until:"2026-12-31 "}]){
+            await assert.rejects(upload(params),/Invalid import/);
+            assert.equal((await memoryApi("stats")).events,6);
+        }
+    }finally{clearMemory();}
+});
+
+test("Account Data provisional history uses the same range and retains overlapping deduplication",async()=>{
+    clearMemory();
+    const rows=[
+        {endTime:"2027-01-02 14:59",trackName:"Account included",artistName:"A",msPlayed:1200},
+        {endTime:"2027-01-02 15:00",trackName:"Account excluded",artistName:"A",msPlayed:1500}
+    ];
+    const run=params=>memoryApi("import?"+new URLSearchParams({filename:"StreamingHistory_music_0.json",tz:"Asia/Tokyo",...params}),{method:"POST",body:new Blob([JSON.stringify(rows)])});
+    try{
+        const first=await run({until:"2027-01-02"});assert.deepEqual([first.plays,first.outside_range,first.duplicates],[1,1,0]);
+        assert.equal((await memoryApi("account-data")).supplemental_ms,1200);
+        const repeat=await run({until:"2027-01-02"});assert.deepEqual([repeat.plays,repeat.outside_range,repeat.duplicates],[0,1,1]);
+        const wider=await run({since:"2027-01-02"});assert.deepEqual([wider.plays,wider.outside_range,wider.duplicates],[1,0,1]);
+        assert.equal((await memoryApi("stats")).total_ms,2700);
+    }finally{clearMemory();}
+});

@@ -99,6 +99,13 @@ Availability depends on Exportify and Spotify API changes. Exportify source: [wa
 
 The export may take time. Its last timestamp determines the actual coverage. See [Understanding my data](https://support.spotify.com/article/understanding-my-data/). The ordinary Account Data export is supported as a separate, provisional source; see [Spotify Account Data import](docs/spotify-account-data.md).
 
+**Optional import period:** In **Import data**, set either or both inclusive dates and the time zone (UTC by default). For example, leave the start empty and set the end to 2026-12-31 in Asia/Tokyo to import recorded listening through the end of 2026 in Japan. The date is the playback end date in that zone; January events are not inserted. Blank bounds are unlimited. The selected range applies to all selected files and ZIP members, including provisional Spotify Account Data listening. Current playlist/library snapshots, official Wrapped and other Account Data summaries are imported independently, not reconstructed as of that date. Existing listening data is not deleted by the range; use an empty working archive if you need a strictly bounded first archive. Keep the original ZIP privately: reimport it with a different range to add skipped events without duplicating existing matching events. DEV and owner show counts of out-of-range events separately from duplicate and invalid events.
+
+The offline owner CLI supports the same selection:
+
+    python -m app.admin --db data/archive.sqlite3 --until 2026-12-31 --tz Asia/Tokyo /private/path/history.zip
+    python -m app.admin --db data/archive.sqlite3 --since 2026-12-01 --until 2026-12-31 --tz Asia/Tokyo /private/path/history.zip
+
 You can import new archives later: matching history events are deduplicated. The importer reports unsupported files and exclusions. Limits: 150 MiB per uploaded file, 600 MiB total declared uncompressed size per ZIP and 1,000 supported entries. Split very large archives into individual files.
 
 ## Music recap and global search
